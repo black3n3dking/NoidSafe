@@ -359,7 +359,7 @@ function topbar() {
         ),
         h('hr'),
         demo
-          ? [button('Skip 1 month', () => skip(DAY_BLOCKS * 30)), button('Use real NOID', () => setMode('node'))]
+          ? button('Use real NOID', () => setMode('node'))
           : [
               h('a', { href: '#/wallet' }, icon('settings'), 'Wallet settings'),
               !installed && h('a', { href: '#/get' }, icon('in'), 'Get the app'),
@@ -374,18 +374,17 @@ function topbar() {
     'div',
     { class: 'pill' },
     demo &&
-      h(
-        'button',
-        {
-          type: 'button',
-          class: 'chip',
-          title: 'Move the practice network forward one day',
-          onclick: () => skip(DAY_BLOCKS),
-        },
-        icon('skip'),
-        h('span', {}, 'Skip 1 day'),
+      menu(
+        [h('span', { class: 'net practice' }), 'Practice'],
+        'Practice',
+        [
+          h('p', { class: 'menu-note' }, 'Pretend money. Move time forward to see how a safe behaves.'),
+          button('Skip 1 day', () => skip(DAY_BLOCKS)),
+          button('Skip 1 month', () => skip(DAY_BLOCKS * 30)),
+          button('Use real NOID', () => setMode('node')),
+        ],
+        'right practice',
       ),
-    demo && h('span', { class: 'chip still hide-small' }, h('span', { class: 'net practice' }), 'Practice'),
     safe &&
       h(
         'a',
@@ -772,7 +771,7 @@ function walletPage() {
           'Save',
           async () => {
             const v = address.value.trim().replace(/\/+$/, '');
-            if (v && !/^https:\/\/[^/]+$|^http:\/\/(localhost|127\.0\.0\.1|10\.0\.2\.2)(:\d+)?$/.test(v))
+            if (v && !/^https:\/\/[^/]+$|^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(v))
               throw new Error('Enter an address that starts with https://');
             server.set(v === server.fixed ? '' : v);
             location.reload();

@@ -1,0 +1,202 @@
+// The Cloudflare Worker, with stand-ins for what Cloudflare provides: it must answer like the server, and refuse the same things.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { worker } from '../../hosting/cloudflare/worker.js';
+import { HEADERS } from '../gateway.js';
+import { encodeAddress } from '../public/js/address.js';
+import { contractAddress, encodeOpening } from '../public/js/contract.js';
+import { Network, remoteProver } from '../public/js/network.js';
+import { DAY_BLOCKS, NOID, NO_CAP, buildSafe } from '../public/js/safe.js';
+
+const wasm = new WebAssembly.Module(readFileSync(new URL('../public/core.wasm', import.meta.url)));
+const SITE = 'https://safe.example.org';
+
+function cloud() {
+  const boxes = new Map();
+  let count = 0;
+  const limits = { READS: Infinity, CHANGES: Infinity, CARDS: Infinity, STORED: Infinity, COSTLY: Infinity };
+  const limiter = (name) => ({ limit: async () => ({ success: limits[name]-- > 0 }) });
+
+  const env = {
+    NOID_RPC: 'https://one.example,https://two.example',
+    LISTS: {
+      get: async (key) => boxes.has(key) && { etag: boxes.get(key).etag, text: async () => boxes.get(key).body },
+      delete: async (key) => void boxes.delete(key),
+      put: async (key, body, { onlyIf }) => {
+        const old = boxes.get(key)?.etag;
+        if (onlyIf instanceof Headers ? old : onlyIf.etagMatches !== old) return null;
+        boxes.set(key, { body, etag: `e${++count}` });
+        return { etag: `e${count}` };
+      },
+    },
+    READS: limiter('READS'),
+    CHANGES: limiter('CHANGES'),
+    CARDS: limiter('CARDS'),
+    STORED: limiter('STORED'),
+    COSTLY: limiter('COSTLY'),
+    ASSETS: {
+      fetch: async (request) =>
+        new URL(request.url).pathname === '/index.html'
+          ? new Response('<!doctype html>', { headers: { 'content-type': 'text/html' } })
+          : new Response('secret detail', { status: 404 }),
+    },
+  };
+
+  const { fetch } = worker(wasm);
+  const ask = (path, init, site = SITE) => fetch(new Request(site + path, init), env);
+  const post = (path, body, headers = {}) =>
+    ask(path, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', ...headers },
+      body: typeof body === 'string' ? body : JSON.stringify(body),
+    });
+
+  return { ask, post, limits };
+}
+
+test('lists: the same answers as the server', async () => {
+  const { post, limits } = cloud();
+  const secret = 'cd'.repeat(32);
+  const lists = (question, headers) => post('/lists', question, headers);
+  const made = await (await lists({ do: 'list.put', secret, tag: null, body: 'sealed' })).json();
+
+  assert.deepEqual((await (await lists({ do: 'list.get', secret })).json()).result, {
+    tag: made.result.tag,
+    body: 'sealed',
+  });
+  assert.equal((await lists({ do: 'list.put', secret, tag: null, body: 'again' })).status, 409);
+  assert.equal((await lists({ do: 'list.get', secret }, { origin: 'https://evil.example' })).status, 403);
+  assert.equal((await lists({ do: 'list.put', secret, body: 'x'.repeat(700_000) })).status, 413);
+  assert.equal((await lists({ do: 'card.put', address: 'o1x', card: 'false' })).status, 400);
+  assert.equal((await lists({ do: 'list.drop', secret })).status, 200);
+  assert.equal((await (await lists({ do: 'list.get', secret })).json()).result, null);
+
+  limits.STORED = 3; // pieces of 16 KB
+  assert.equal((await lists({ do: 'list.put', secret, tag: null, body: 'x'.repeat(60_000) })).status, 429);
+  limits.STORED = 3;
+  assert.equal((await lists({ do: 'list.put', secret, tag: null, body: 'x'.repeat(30_000) })).status, 200);
+  limits.STORED = Infinity;
+  limits.CARDS = 0;
+  assert.equal((await lists({ do: 'card.put', address: 'o1x', card: 'false' })).status, 429);
+  limits.READS = 0;
+  assert.equal((await lists({ do: 'list.get', secret })).status, 429);
+});
+
+test('pages: the app with its security headers, and nothing else', async () => {
+  const { ask } = cloud();
+  const home = await ask('/');
+
+  assert.equal(home.status, 200);
+  assert.equal(await home.text(), '<!doctype html>');
+  for (const [name, value] of Object.entries(HEADERS)) assert.equal(home.headers.get(name), value);
+
+  const none = await ask('/wrangler.toml');
+  assert.equal(none.status, 404);
+  assert.ok(!(await none.text()).includes('secret detail'));
+  assert.equal((await ask('/', { method: 'DELETE' })).status, 405);
+  assert.equal((await ask('/rpc')).status, 405);
+
+  const old = await ask('/#/start', {}, 'http://safe.example.org');
+  assert.equal(old.status, 301);
+  assert.equal(old.headers.get('location').split('#')[0], 'https://safe.example.org/');
+});
+
+test('blockchain: only public questions, and the second node when the first is gone', async (t) => {
+  const { ask, post, limits } = cloud();
+  const asked = [];
+
+  t.mock.method(globalThis, 'fetch', async (url, { body }) => {
+    asked.push(String(url));
+    if (String(url).startsWith('https://one')) throw new Error('gone');
+    return new Response(`{"id":${JSON.parse(body).id},"result":{"creation_id": 18446744073709551615}}`);
+  });
+
+  const answers = await (
+    await post('/rpc', [
+      { method: 'getSlot', params: [1] },
+      { method: 'walletSend', params: [] },
+    ])
+  ).json();
+  assert.equal(answers[0].result.creation_id, '18446744073709551615', 'large numbers stay exact');
+  assert.match(answers[1].error, /does not use/);
+  assert.deepEqual([...new Set(asked)], ['https://one.example', 'https://two.example']);
+
+  assert.equal((await post('/rpc', [])).status, 400);
+  assert.equal((await post('/rpc', Array(65).fill({ method: 'getSlot', params: [1] }))).status, 400);
+  assert.equal((await post('/rpc', 'not json')).status, 400);
+  const many = (n, method = 'getTx') =>
+    post(
+      '/rpc',
+      Array.from({ length: n }, (_, i) => ({ method, params: [i] })),
+    );
+  limits.READS = 3;
+  assert.equal((await many(24)).status, 200, 'three times eight questions');
+  limits.READS = 3;
+  assert.equal((await many(25)).status, 429);
+  limits.READS = Infinity;
+  limits.COSTLY = 2;
+  assert.equal((await many(3, 'walletWatchObject')).status, 429);
+  limits.COSTLY = 2;
+  const same = Array.from({ length: 64 }, () => ({ method: 'prepareNativeIntent', params: [{ action: 'inspect' }] }));
+  assert.equal((await post('/rpc', same)).status, 429, 'equal questions count as well');
+  limits.READS = 0;
+  assert.equal((await ask('/health')).status, 429);
+  assert.equal((await post('/rpc', [{ method: 'getSlot', params: [1] }])).status, 429);
+});
+
+test('proving is left to the device', async (t) => {
+  const { ask, post } = cloud();
+  t.mock.method(globalThis, 'fetch', async () => new Response('{"result":{"tip_height":5}}'));
+  assert.deepEqual(await (await ask('/health')).json(), { ok: true, height: 5, prover: false });
+  assert.notEqual((await post('/prove', 'x', { 'content-type': 'application/octet-stream' })).status, 200);
+
+  const asked = [];
+  const prove = remoteProver({
+    fetcher: async (url) => {
+      asked.push(url);
+      return Response.json({ prover: false });
+    },
+  });
+  for (let i = 0; i < 2; i++) await assert.rejects(prove(new Uint8Array(1)), /does not prove/);
+  assert.deepEqual(asked, ['/health'], 'asked once, and no job was sent');
+});
+
+test('a node that keeps no history is asked for it once a minute, not at every look', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+  const [child, mum, aunt] = [1, 2, 3].map((n) => encodeAddress(new Uint8Array(32).fill(n)));
+  const { definition } = buildSafe({
+    beneficiary: child,
+    signers: [aunt],
+    recovery: mum,
+    limit: 100 * NOID,
+    period: 30 * DAY_BLOCKS,
+    maxRequest: NO_CAP,
+    start: 5_000,
+    endHeight: 5_000 + 365 * DAY_BLOCKS,
+    maxFee: NOID,
+  });
+
+  let watched = 0;
+  let keeps = false;
+  const net = new Network(async (method) => {
+    if (method === 'getObjectInstances') return { slots: [], next_slot: null };
+    assert.equal(method, 'walletWatchObject');
+    watched++;
+    if (!keeps) throw Object.assign(new Error('Not here.'), { code: 'unsupported' });
+    return {
+      opening_hex: Buffer.from(encodeOpening(definition)).toString('hex'),
+      address: contractAddress(definition),
+    };
+  });
+
+  for (let i = 0; i < 10; i++) await net.coins(definition);
+  assert.equal(watched, 1);
+
+  keeps = true;
+  t.mock.timers.tick(61_000);
+  for (let i = 0; i < 10; i++) await net.coins(definition);
+  t.mock.timers.tick(61_000);
+  await net.coins(definition);
+  assert.equal(watched, 2, 'and never again once it keeps the history');
+});

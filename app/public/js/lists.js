@@ -85,8 +85,11 @@ export const cardAnchor = (address, { key, box }) => hash(`NoidSafe card 1|${add
 export async function readCard(signer, address, text) {
   try {
     const { key, box, proof } = JSON.parse(text);
+    if (![key, box, proof].every((x) => typeof x === 'string')) return null; // a list with one text in it looks the same below
     if (!/^[0-9a-f]{64}$/.test(key) || !/^[0-9a-f]{64}$/.test(box)) return null;
-    const signed = await signer.signedBy(un64(proof));
+    const bytes = un64(proof);
+    if (b64(bytes) !== proof) return null; // the same proof, written longer
+    const signed = await signer.signedBy(bytes);
     const anchor = await cardAnchor(address, { key, box });
     return signed.owner === address && signed.anchor === anchor ? { key: unhex(key), box } : null;
   } catch {
@@ -263,7 +266,7 @@ export function myLists({ store, ask, signer, introduce, accounts, addAccounts, 
       const code = await openNote(pair, note).catch(() => null);
       if (!code || invite(code)) handled.push(note); // the rest stays there until there is room
     }
-    return handled.length && (() => ask({ do: 'inbox.drop', secret, notes: handled }));
+    return handled.length && (async () => ask({ do: 'inbox.drop', secret, ids: await Promise.all(handled.map(hash)) }));
   }
 
   /** Tell everybody in the safes made on this device. Who has no card yet is tried again later. */
@@ -329,7 +332,7 @@ export function myLists({ store, ask, signer, introduce, accounts, addAccounts, 
     }
     await push(secret, tag, ask);
     tell();
-    for (const done of received) await done(); // removed from the inbox only once it is safely in the list
+    for (const done of received) await done().catch(() => {}); // next time then; removed from the inbox only once it is safely in the list
     for (const account of accounts()) await publish(account, ask);
     await deliver(ask);
     await push(secret, store.read('list.tag', null), ask);

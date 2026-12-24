@@ -88,7 +88,9 @@ small {
   outline: 3px solid var(--ring);
   outline-offset: 2px;
 }
-main {
+/* The page takes the focus after a change of screen, for screen readers. It is nothing to press. */
+main:focus,
+main:focus-visible {
   outline: none;
 }
 .icon {
@@ -1296,6 +1298,10 @@ dialog footer {
   }
   .only-small {
     display: inline-flex;
+  }
+  .menu.practice > summary > .icon,
+  .menu.practice > summary > svg {
+    display: none;
   }
   .hide-small {
     display: none;

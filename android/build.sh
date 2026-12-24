@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Builds the Android app with the SDK's own tools. No Gradle needed.
 #   ./build.sh https://your-noidsafe-server        release (unsigned unless KEYSTORE, KEY_ALIAS and KEYSTORE_PASS are set)
-#   ./build.sh http://10.0.2.2:4747 debug          test build for the emulator, using a server on this computer
+#   ./build.sh https://your-noidsafe-server debug  test build, which may also use a server without https
 set -euo pipefail
 cd "$(dirname "$0")"
 

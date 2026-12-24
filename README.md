@@ -1,6 +1,7 @@
 <p align="center"><img src="brand/noidsafe-logo.svg" width="96" alt=""></p>
 <h1 align="center">NoidSafe</h1>
 <p align="center">Look after them, even when you're gone.</p>
+<p align="center"><a href="https://noidsafe.com">noidsafe.com</a> · <a href="SECURITY.md">Security</a> · <a href="CHANGELOG.md">Changes</a></p>
 
 NoidSafe is a family safe on the [Parano1d](https://parano1d.org) blockchain. You put NOID aside for someone you love. They can take out a little at a time, for as many years as you choose. If life needs more, the guardians you chose can approve a larger amount, or you decide that nobody can. Once a safe exists, nobody can change its rules.
 
@@ -25,8 +26,8 @@ NoidSafe is a family safe on the [Parano1d](https://parano1d.org) blockchain. Yo
 | [`desktop`](desktop) | Windows app (Tauri) with the built-in node |
 | [`android`](android) | Android app around the same web app |
 | [`contracts`](contracts) | Source of the guardian contract |
-| [`hosting`](hosting) | Docker setup, an optional Cloudflare Worker, and a check that a live site matches this source |
-| [`scripts`](scripts) | Version numbering |
+| [`hosting`](hosting) | The website as a Cloudflare Worker, a Docker setup, and a check that a live site matches this source |
+| [`scripts`](scripts) | Version numbering, and the fingerprints of released apps |
 
 ## Quick start
 
@@ -37,7 +38,7 @@ cd core && cargo build --release --bins
 cd ../app && npm start
 ```
 
-Open http://127.0.0.1:4747 and choose practice money. For the real network, run a Parano1d node on `127.0.0.1:9601`, or set `NOID_RPC` to a comma-separated list of nodes. Public nodes work, but keep no safe history and list no tokens. The encrypted lists go to `app/data`; choose another folder with `NOIDSAFE_DATA`, or `none` to keep none.
+Open the address it prints and choose practice money. For the real network, run a Parano1d node next to it, or set `NOID_RPC` to a comma-separated list of nodes. Public nodes work, but keep no safe history and list no tokens. The encrypted lists go to `app/data`; choose another folder with `NOIDSAFE_DATA`, or `none` to keep none.
 
 ## Build
 
@@ -47,7 +48,7 @@ Open http://127.0.0.1:4747 and choose practice money. For the real network, run 
 cd desktop
 npm install
 ./get-node.sh <parano1d-core-…-windows-x86_64.zip>
-./build.sh
+SERVER=https://your-server ./build.sh
 ```
 
 **Android.** Needs the Android SDK and JDK 17. Set `KEYSTORE`, `KEY_ALIAS` and `KEYSTORE_PASS` to sign it.
@@ -58,24 +59,44 @@ cd android && ./build.sh https://your-server
 
 **WebAssembly core.** `./core/build-wasm.sh` rebuilds `app/public/core.wasm`.
 
-**Hosting.** Put the official Linux node in `hosting/node/`, then `DOMAIN=safe.example.org docker compose -f hosting/compose.yml up -d`. Run `node hosting/verify-site.mjs https://safe.example.org` regularly from another computer. Behind Cloudflare, set `TRUSTED_PROXIES` as described in the [`Caddyfile`](hosting/Caddyfile). The encrypted lists can live on Cloudflare instead of on that server, see [`wrangler.toml`](hosting/cloudflare/wrangler.toml).
+## Hosting
+
+**Cloudflare.** The Worker in [`hosting/cloudflare`](hosting/cloudflare) is the whole website: the app, the connection to public Parano1d nodes, and the encrypted lists. People's own devices do the proving, in a second or two on a computer. [`wrangler.toml`](wrangler.toml) says what to prepare first. Connect the repository in Cloudflare with the build command `npm --prefix app test` and the deploy command `npx wrangler@4.177.0 deploy`, and every push to `main` updates the site. That build runs the tests that need no Rust; look at GitHub for the result of all of them. To try it on your own computer: `npx wrangler@4.177.0 dev --var HTTPS:off`.
+
+**Your own server.** Put the official Linux node in `hosting/node/`, then `DOMAIN=safe.example.org docker compose -f hosting/compose.yml up -d`. This also runs a node of your own. Behind Cloudflare, set `TRUSTED_PROXIES` as described in the [`Caddyfile`](hosting/Caddyfile).
+
+Run `node hosting/verify-site.mjs https://safe.example.org` regularly from another computer.
 
 ## Release
 
 The website links to the Windows and Android apps on the GitHub releases page, and lets people check their download against the fingerprint in [`downloads.js`](app/public/js/downloads.js).
 
-1. Switch on [immutable releases](https://docs.github.com/en/code-security/concepts/supply-chain-security/immutable-releases) in the repository settings, so a published file can never be replaced.
-2. Build both apps. Android needs your own signing key; keep it offline, because losing it means no more updates.
-3. `node scripts/release.mjs owner/repository windows=setup.exe android=NoidSafe.apk` records the fingerprints.
-4. Create a draft release with the tag it prints, attach exactly these files, and publish it. Then commit `downloads.js` and update the website.
+1. Once: switch on [immutable releases](https://docs.github.com/en/code-security/concepts/supply-chain-security/immutable-releases) in the repository settings, so a published file can never be replaced. Make an environment called `release` that only `main` may use, with the Android signing key as the secrets `KEYSTORE_BASE64` and `KEYSTORE_PASS` (alias `noidsafe`).
 
-Anybody can also check a download with GitHub's own tool: `gh release verify-asset v2.2.1 setup.exe --repo owner/repository`.
+   ```sh
+   keytool -genkeypair -keystore noidsafe.keystore -alias noidsafe -keyalg RSA -keysize 4096 -validity 10000 -dname "CN=NoidSafe"
+   base64 -w0 noidsafe.keystore   # this text is KEYSTORE_BASE64
+   ```
+
+   Everybody can read the name in `-dname`, so put nothing personal there. Keep copies of the key offline: without it, installed apps can never be updated, and whoever has it can sign false ones.
+2. On GitHub, run the **Release** workflow. It builds both apps from this source, signs a [proof of origin](https://docs.github.com/en/actions/security-for-github-actions/using-artifact-attestations/using-artifact-attestations-to-establish-provenance-for-builds) for each file, and makes a draft release.
+3. Download the files from the draft, check and try them, then publish it.
+4. `node scripts/release.mjs owner/repository windows=NoidSafe_<version>_x64-setup.exe android=NoidSafe_<version>.apk` records the fingerprints of exactly these files. Do not rename them. Commit `downloads.js`, and the website offers them.
+
+Anybody can check that a file was built by that workflow, from the `main` branch, and never changed. The name of the file tells the version.
+
+```sh
+gh attestation verify NoidSafe_<version>.apk --repo black3n3dking/NoidSafe \
+  --signer-workflow black3n3dking/NoidSafe/.github/workflows/release.yml --source-ref refs/heads/main
+```
 
 ## Test
 
 ```sh
 cd app && npm test
 ```
+
+Without the programs from `core`, the tests that need real proofs are skipped. GitHub runs all of them on every push.
 
 The rules in JavaScript must match `test/vectors.json`, which was produced by Parano1d's official Rust code at commit `6a483f5`. The wallet tests run whole families on a private stand-in network that verifies every real proof with the official code. The attack tests act as a thief with a stolen key.
 

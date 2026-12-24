@@ -13,8 +13,8 @@ There is no shared pot, no owner, no administrator and no upgrade switch. Every 
 | One person's 24 words or unlocked wallet | That wallet, and up to the limit from safes that are for that person (each deposit in a safe has its own limit). From the end date also what is left, if that person was chosen to get it | Touch any other family, or raise the limit |
 | One guardian's key | Nothing by itself. It can approve a waiting request, but the money still only moves on to the next guardian or to the person the safe is for | Pay themselves |
 | The person's key **and every guardian's key** | The whole safe | Touch any other safe |
-| The NoidSafe server | No money for itself. It can refuse to work, show a wrong balance or history, and see which addresses are asked about. If it lies without a break for more than three hours, or says that a payment arrived which it holds back, somebody may send it again | Sign, change a payment, move the dates of a safe by more than a few days, open a list, or learn a key |
-| A copy of the stored lists | No money. It shows which addresses use NoidSafe, because the card of an address holds that address | Open a list or a note, or see a name, a safe or an amount |
+| The NoidSafe server | No money for itself. It can refuse to work, show a wrong balance or history, and see which addresses and safes are asked about. If it lies without a break for more than three hours, or says that a payment arrived which it holds back, somebody may send it again | Sign, change a payment, move the dates of a safe by more than a few days, open a list, or learn a key |
+| A copy of the stored lists | No money. It shows which addresses use NoidSafe, because the card of an address holds that address, how many sealed notes wait for each, and when they came | Open a list or a note, or see a name, a safe or an amount |
 | **The code on the website** | Wallets that are used on the website while the altered code is live | Reach the Windows and Android apps, which carry their own code |
 | A safe code | Nothing. It shows a safe's rules and balance | Move money |
 | A safes file | Nothing. It is encrypted, and only the 24 words open it | Move money |
@@ -48,7 +48,7 @@ The key is encrypted with your password (AES-256-GCM, PBKDF2-SHA256 with 600,000
 
 - **Your list of safes, accounts and contacts** is encrypted on your device (AES-256-GCM) with a key made from your 24 words, before it is stored online. The server keeps it under the hash of a second secret, also made from the words, so nobody who copies the storage can look up whose it is. Switching this off in Wallet settings deletes the online copy. Do that on each of your devices, because another one that still keeps the list online puts it back.
 - **Telling others about a safe.** Your app seals the safe's code for each person it names (X25519, AES-256-GCM). Their public key is on a card, signed by their own wallet in a form that no payment has. Your app checks it, so neither the server nor a stranger can put a different key in its place. A new safe is only added after the person has agreed, and a note cannot change a safe that is already there. Anybody who knows an address can ask whether it has a card, and so whether it uses NoidSafe.
-- **What a server can still see:** the internet address of a visitor, the wallet and safe addresses the app asks the blockchain about, and how often. While you use it, it could also connect your list with your addresses, though it cannot open the list. It writes no log of any of this. The Windows app can use only its own node (Settings). Until that node has caught up, a Windows app without a NoidSafe server asks two public nodes, `rpc1` and `rpc2.no1dwallet.tech`.
+- **What a server can still see:** the internet address of a visitor, the wallet addresses the app asks the blockchain about, the rules of the safes you open (for whom, how much, until when, which guardians), and how often. While you use it, it could also connect your list with your addresses, though it cannot open the list. Our code writes no log of any of this. The website runs on Cloudflare, which handles all its traffic and could see the same. It passes the questions about the blockchain on, without your internet address, to two public nodes that others run (`rpc1` and `rpc2.no1dwallet.tech`). We cannot promise what Cloudflare or they record. It also asks CoinGecko for the price, which says nothing about you, and `tradedata.parano1d.org` for the name of a token you hold, without saying who asks. The Windows app can use only its own node (Settings). Otherwise the Windows app also asks those two public nodes, CoinGecko and the token-name site directly whenever its own node or our server is not ready or is slow, and they then see your internet address.
 - **On your own device** the list is not encrypted, because the app shows it before you type your password. Lock the device itself.
 - X25519 protects the note about a safe, never money. If it were broken one day, somebody who had kept such a note could read the rules of that safe.
 
@@ -65,6 +65,7 @@ The key is encrypted with your password (AES-256-GCM, PBKDF2-SHA256 with 600,000
 | `app/test/lists-attacks.test.js`: copied storage, false cards, a payment used as a card, floods of notes | All refused |
 | `app/test/wallet.test.js`: real proofs, a dishonest prover, lost records, words, expired payments | All pass |
 | `app/test/protect.test.js`: backups, passwords, server headers and limits | All pass |
+| `app/test/cloudflare.test.js`: the Cloudflare Worker, foreign websites, limits, private methods | All refused |
 | Known holes in all third-party packages (OSV database) | None. Four are no longer maintained: `bincode`, which comes with Parano1d's code, and three `zbus`/`zvariant` packages that only Linux uses |
 
 Run them with `cd app && npm test`.
@@ -74,9 +75,10 @@ Run them with `cd app && npm test`.
 - **A stolen key cannot be replaced.** The thief keeps getting the limit until the safe ends. A lost key without the 24 words means nobody can use the limit until the end.
 - **A thief can also be a nuisance.** With the person's key they can push most of a guarded safe into a request. The money stays locked until every guardian approves or the end date comes. Guardians should call the person first; the app says so.
 - **A computer with a virus is not safe** while the wallet is unlocked, as with every wallet without separate hardware.
-- **The website can only be as honest as its server.** `hosting/verify-site.mjs` compares the live site with this source. Use the Windows app for larger amounts.
+- **The website can only be as honest as its server,** and whoever controls our GitHub or Cloudflare account controls the website. `hosting/verify-site.mjs` compares the live site with this source. Use the Windows app for larger amounts.
+- **Strangers can send you false notes.** Anybody who knows your address can fill your inbox, which delays real invitations. The app throws false notes away, senders try again, and a safe code always works.
 - **The online list depends on a server.** If ours is gone, the list is still on your devices, and any of them fills a new server again. Whoever wants a copy of their own can save a safes file.
-- **The Windows installer is not signed** with a publisher certificate yet, so Windows shows a warning. Check the download on the website under “Get the app”, and for larger amounts compare its SHA-256 with `app/public/js/downloads.js` in the public source as well. A website that was tampered with could show a false one.
+- **The Windows installer is not signed** with a publisher certificate yet, so Windows shows a warning. Check the download on the website under “Get the app”, and for larger amounts compare its SHA-256 with `app/public/js/downloads.js` in the public source as well, or check its signed proof of origin (see Release in the README). A website that was tampered with could show a false one.
 - Parano1d itself is young. A fault in the network would affect every safe on it.
 
 ## Before large sums

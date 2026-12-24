@@ -525,13 +525,16 @@ export function walletTransport({ gateway, prove, signer, book, unlock, now = Da
   async function sign(index, txid, request) {
     if (signer.signHere) return signer.signHere(index, txid, request); // the Windows app proves by itself
 
-    const by = async (prover) => signer.finish(await prover(await signer.begin(index, txid, request)));
-    try {
-      return hex(await by(prove));
-    } catch (e) {
-      if (e.locked) throw e;
-      return hex(await by(signer.proveHere)); // slower, but needs no server
-    }
+    const job = await signer.begin(index, txid, request);
+    const proof = await prove(job).catch(() => null);
+    if (proof)
+      try {
+        return hex(await signer.finish(proof));
+      } catch (e) {
+        if (e.locked) throw e;
+        return hex(await signer.finish(await signer.proveHere(await signer.begin(index, txid, request)))); // a false proof
+      }
+    return hex(await signer.finish(await signer.proveHere(job))); // slower on some phones, but needs no server
   }
 
   /** Prove that this wallet owns an address, for its card in lists.js. What is signed looks like a payment to itself, but it

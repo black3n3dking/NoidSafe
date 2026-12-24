@@ -1,0 +1,123 @@
+# Builds the apps of the current version from this source, signs a proof of where they come from, and puts them in a draft
+# release. Nothing is public until somebody publishes the draft. Start it by hand: Actions, Release, Run workflow.
+name: Release
+on:
+  workflow_dispatch:
+permissions: {}
+concurrency: release
+env:
+  SERVER: https://noidsafe.com
+jobs:
+  windows:
+    if: github.ref == 'refs/heads/main'
+    runs-on: windows-2025
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Get the official Parano1d node and check it
+        run: |
+          curl -fsSLo node.zip https://github.com/ignotusnemo/parano1d/releases/download/v2.1.0/parano1d-core-v2.1.0-windows-x86_64.zip
+          desktop/get-node.sh "$PWD/node.zip"
+      - name: Build
+        working-directory: desktop
+        run: |
+          npm ci
+          ./build.sh
+          mkdir out && cp target/release/bundle/nsis/NoidSafe_*-setup.exe out/
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows
+          path: desktop/out/*
+          if-no-files-found: error
+
+  # The signing key is a secret of the "release" environment, so only this job on main can use it. Without the key there is no
+  # Android app, because an unsigned one cannot be installed.
+  android:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment: release
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 17
+      - name: Build and sign
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASS: ${{ secrets.KEYSTORE_PASS }}
+          KEY_ALIAS: noidsafe
+        run: |
+          mkdir out
+          if [ -z "$KEYSTORE_BASE64" ]; then
+            echo "::warning::No signing key, so no Android app."
+            echo "No Android app in this release." > out/none.txt
+            exit
+          fi
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "build-tools;36.0.0" "platforms;android-36" > /dev/null
+          export KEYSTORE="$RUNNER_TEMP/release.keystore"
+          trap 'rm -f "$KEYSTORE"' EXIT
+          base64 -d <<< "$KEYSTORE_BASE64" > "$KEYSTORE"
+          android/build.sh "$SERVER"
+          cp android/build/release/NoidSafe.apk "out/NoidSafe_$(node scripts/version.mjs).apk"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: android
+          path: out/*
+
+  draft:
+    needs: [windows, android]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: apps
+          merge-multiple: true
+      - name: Check the files, and that this version has no release yet
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          rm -f apps/none.txt
+          version=$(node scripts/version.mjs)
+          if gh release view "v$version" > /dev/null 2>&1 || gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/v$version" > /dev/null 2>&1; then
+            echo "::error::Version $version has a release, a draft or a tag already."
+            exit 1
+          fi
+          files=(windows="apps/NoidSafe_${version}_x64-setup.exe")
+          if [ -f "apps/NoidSafe_$version.apk" ]; then files+=(android="apps/NoidSafe_$version.apk"); fi
+          node scripts/release.mjs "$GITHUB_REPOSITORY" "${files[@]}"
+      - name: Sign a proof that these files were built here, from this source
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: apps/*
+      - name: Make the draft, and show the fingerprints
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(node scripts/version.mjs)
+          { echo '```'; (cd apps && sha256sum -- *); echo '```'; } | tee fingerprints.md >> "$GITHUB_STEP_SUMMARY"
+          gh release create "v$version" apps/* --draft --target "$GITHUB_SHA" --title "NoidSafe $version" --notes-file fingerprints.md

@@ -11,6 +11,7 @@ import { readCard } from './public/js/lists.js';
 
 const MAX = { list: 512 * 1024, card: 160 * 1024, note: 24 * 1024 };
 const NOTES = 200;
+const INBOX = 2.5 * 1024 * 1024; // characters in one inbox, room for that many ordinary notes
 const TRIES = 5;
 
 export const MAX_ASK = 600 * 1024;
@@ -63,7 +64,8 @@ const actions = {
   async 'card.put'(store, { address, card }, core) {
     const key = `card-${await digest(checked(address, 100))}`;
     if (!(await readCard(core, address, checked(card, MAX.card)))) refuse(400, 'Bad request.');
-    await edit(store, key, () => [card]);
+    const { key: open, box, proof } = JSON.parse(card); // and nothing else that somebody added
+    await edit(store, key, () => [JSON.stringify({ key: open, box, proof })]);
     return true;
   },
 
@@ -82,10 +84,10 @@ const actions = {
 
   async 'inbox.add'(store, { box, note }) {
     if (!isHash(box)) refuse(400, 'Bad request.');
-    checked(note, MAX.note);
+    if (!/^[A-Za-z0-9+/]+=*$/.test(checked(note, MAX.note))) refuse(400, 'Bad request.');
     // A full inbox takes nothing more until its owner has read it. The sender tries again, so false notes push nothing out.
     await edit(store, `inbox-${box}`, (notes) =>
-      notes.length < NOTES || notes.includes(note)
+      (notes.length < NOTES && notes.reduce((sum, n) => sum + n.length, note.length) <= INBOX) || notes.includes(note)
         ? [...notes.filter((n) => n !== note), note]
         : refuse(429, 'This inbox is full.'),
     );
@@ -102,18 +104,26 @@ const actions = {
     return true;
   },
 
-  async 'inbox.drop'(store, { secret, notes }) {
-    if (!Array.isArray(notes)) refuse(400, 'Bad request.');
+  /** `ids` are the hashes of the notes, so that this question stays small however much somebody put in. */
+  async 'inbox.drop'(store, { secret, ids }) {
+    if (!Array.isArray(ids) || ids.length > NOTES) refuse(400, 'Bad request.');
     const key = await placeOf('inbox', secret);
-    if (await store.read(key)) await edit(store, key, (all) => all.filter((n) => !notes.includes(n)));
+    const found = await store.read(key);
+    if (!found) return true;
+    const gone = new Set();
+    for (const note of JSON.parse(found.body)) if (ids.includes(await digest(note))) gone.add(note);
+    if (gone.size) await edit(store, key, (all) => all.filter((n) => !gone.has(n)));
     return true;
   },
 };
 
-export const changes = (ask) => !/\.get$/.test(ask?.do);
+/** What is asked for. Anything that is not exactly the name of an action is refused here, before the limits look at it. */
+export const asked = (ask) =>
+  typeof ask?.do === 'string' && Object.hasOwn(actions, ask.do) ? ask.do : refuse(400, 'Bad request.');
+
+export const changes = (ask) => !asked(ask).endsWith('.get');
 
 /** Answers one question. Throws an error with a `status` when it is refused. `core` is the wallet core, which checks cards. */
 export async function answer(store, ask, core) {
-  if (!Object.hasOwn(actions, ask?.do ?? '')) refuse(400, 'Bad request.');
-  return actions[ask.do](store, ask, core);
+  return actions[asked(ask)](store, ask, core);
 }

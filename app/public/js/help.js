@@ -57,7 +57,7 @@ const TOPICS = [
       ],
       [
         'Can NoidSafe see my safes?',
-        'Your list is locked on your device before it is stored, with a key made from your 24 words. We cannot open it, and neither can somebody who copies our storage. When the app reads the blockchain through our server, that server does see which addresses it asks about. The Windows app can use only its own node instead.',
+        'Your list is locked on your device before it is stored, with a key made from your 24 words. We cannot open it, and neither can somebody who copies our storage. When the app reads the blockchain through our server, that server, and the public nodes behind it, do see which addresses and which safes it asks about. The Windows app can use only its own node instead.',
       ],
       [
         'I forgot my password.',

@@ -10,8 +10,9 @@ import { extname, join, normalize, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { brotliCompressSync, constants, gzipSync } from 'node:zlib';
 import { fileStore } from './list-files.js';
-import { MAX_ASK, answer, changes } from './lists.js';
+import { MAX_ASK, answer, asked, changes } from './lists.js';
 import { cardChecker } from './card-check.js';
+import { APPS, HEADERS, MAX_CALLS, MAX_JOB, MAX_RPC, createGateway, limiter, visitor } from './gateway.js';
 
 const HERE = fileURLToPath(new URL('.', import.meta.url));
 const ROOT = join(HERE, 'public');
@@ -26,87 +27,12 @@ const TYPES = {
   '.webmanifest': 'application/manifest+json',
 };
 
-// Public blockchain reads, plus sending something that is already signed. Nothing here can reach the node's own wallet.
-// Visitors who ask the same thing at the same moment share one answer. "tip" answers may also be reused for a second.
-const TIP = new Set(['getContractProtocol', 'getEpochAnchor', 'estimateFeeDetailed']);
-
-const READS = new Set([
-  ...TIP,
-  'getNativeHoldings',
-  'getNativeMarket',
-  'getObjectInstances',
-  'walletListObjectStates',
-  'walletListObjectReceipts',
-  'getSlotsByOwner',
-  'getSlot',
-  'getTx',
-  'getMempoolEntry',
-  'walletWatchObject',
-]);
-
-const EACH = new Set(['getSlotHintsSalted', 'submitTxIntent']);
-const TOKENS = new Set(['getNativeHoldings', 'getNativeMarket']);
-const HISTORY = new Set(['walletWatchObject', 'walletListObjectStates', 'walletListObjectReceipts']);
-
-const PRICE =
-  process.env.NOIDSAFE_PRICE_URL ??
-  'https://api.coingecko.com/api/v3/simple/price?ids=parano1d&vs_currencies=usd&include_last_updated_at=true';
-
-const MEDIA = process.env.NOIDSAFE_MEDIA_URL ?? 'https://tradedata.parano1d.org';
-const HOUR = 3_600_000;
-
-export const HEADERS = {
-  'content-security-policy': [
-    "default-src 'none'",
-    "script-src 'self' 'wasm-unsafe-eval'",
-    "style-src 'self'",
-    "img-src 'self'",
-    "connect-src 'self'",
-    "worker-src 'self'",
-    "manifest-src 'self'",
-    "base-uri 'none'",
-    "form-action 'none'",
-    "frame-ancestors 'none'",
-  ].join('; '),
-  'x-content-type-options': 'nosniff',
-  'referrer-policy': 'no-referrer',
-  'cross-origin-opener-policy': 'same-origin',
-  'strict-transport-security': 'max-age=63072000; includeSubDomains',
-  'permissions-policy': 'camera=(), microphone=(), geolocation=(), payment=(), usb=()',
-};
-
-const APPS = ['http://tauri.localhost', 'https://tauri.localhost', 'https://noidsafe.app.internal']; // the Windows and Android apps
-
-const MAX_CALLS = 64;
-const MAX_RPC = 2 << 20;
-const MAX_JOB = 2 << 20;
-
 const PROVER = [
   process.env.NOIDSAFE_PROVER,
   join(HERE, 'noidsafe-prover'),
   join(HERE, '../core/target/release/noidsafe-prover'),
   join(HERE, '../core/target/release/noidsafe-prover.exe'),
 ].find((p) => p && existsSync(p));
-
-/** Each visitor may burst, then settles to a steady rate. */
-function limiter(burst, perSecond) {
-  const seen = new Map();
-  return (who, cost = 1) => {
-    const now = Date.now();
-    const b = seen.get(who) ?? { left: burst, at: now };
-
-    b.left = Math.min(burst, b.left + ((now - b.at) / 1000) * perSecond);
-    b.at = now;
-    // Forget those who are back to full, so nobody can reset the rest.
-    if (seen.size > 50_000)
-      for (const [k, v] of seen)
-        if (v.left + ((now - v.at) / 1000) * perSecond >= burst || seen.size > 100_000) seen.delete(k);
-    seen.set(who, b);
-    if (b.left < cost) return false;
-    b.left -= cost;
-    return true;
-  };
-}
 
 async function read(req, max) {
   const parts = [];
@@ -117,20 +43,6 @@ async function read(req, max) {
   }
   return Buffer.concat(parts);
 }
-
-/** One home connection can use billions of IPv6 addresses, so those count together. */
-const visitor = (ip) => {
-  const s = String(ip ?? '').replace(/^::ffff:(?=\d+\.)/i, '');
-  if (!s.includes(':')) return s;
-
-  const [a, b = ''] = s.split('::');
-  const left = a ? a.split(':') : [];
-  const right = b ? b.split(':') : [];
-
-  return [...left, ...(s.includes('::') ? Array(Math.max(0, 8 - left.length - right.length)).fill('0') : []), ...right]
-    .slice(0, 4)
-    .join(':');
-};
 
 const label = (name) => {
   try {
@@ -164,120 +76,12 @@ export function createServer({
   const cards = limiter(limits.cards ?? 30, limits.cardsPerSecond ?? 0.02); // checking one takes a moment
   const core = cardChecker();
   const watches = limiter(limits.watches ?? 400, limits.watchesPerSecond ?? 0.1);
-  const cache = new Map();
   const files = new Map();
   const line = [];
   const plans = limiter(limits.plans ?? 40, limits.plansPerSecond ?? 0.2);
-  const names = new Map();
+  const { call } = createGateway({ nodeUrls, timeout, reuse, watches, plans });
 
-  let id = 0;
   let proving = 0;
-  let best = 0;
-  let price = null;
-  let asking = null;
-  let triedAt = 0;
-  let gotAt = 0;
-
-  async function ask(url, method, params) {
-    const r = await fetch(url, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      signal: AbortSignal.timeout(timeout),
-      body: JSON.stringify({ jsonrpc: '2.0', id: ++id, method: `paranoid_${method}`, params }),
-    });
-
-    // Creation numbers can be larger than JavaScript can count, so they travel as text.
-    return JSON.parse((await r.text()).replace(/"creation_id":\s*(\d+)/g, '"creation_id":"$1"'));
-  }
-
-  async function relay(method, params) {
-    for (let i = 0; i < nodeUrls.length; i++) {
-      const at = (best + i) % nodeUrls.length;
-      let answer;
-      try {
-        answer = await ask(nodeUrls[at], method, params);
-      } catch {
-        continue;
-      }
-      best = at;
-      if (!answer.error) return { result: answer.result };
-      const text = String(answer.error.data ?? answer.error.message ?? 'unknown error');
-      if (
-        answer.error.code === -32601 ||
-        ((HISTORY.has(method) || TOKENS.has(method) || method === 'prepareNativeIntent') &&
-          /not allowed|not permitted|not available|unsupported|forbidden|blocked/i.test(text))
-      )
-        return { error: 'This server does not keep that history.', code: 'unsupported' };
-      return { error: `The network said: ${text.slice(0, 300)}` };
-    }
-    return { error: 'The Parano1d network cannot be reached right now.', code: 'offline' };
-  }
-
-  /** The market price, asked for at most every five minutes whatever the number of visitors. */
-  async function usd() {
-    if (PRICE && Date.now() - triedAt > (gotAt === triedAt && triedAt ? 5 * 60_000 : 30_000)) {
-      triedAt = Date.now();
-      asking = fetch(PRICE, { signal: AbortSignal.timeout(8000) })
-        .then((r) => r.json())
-        .then(({ parano1d: p }) => {
-          if (p.usd > 0 && Number.isFinite(p.usd) && Date.now() / 1000 - p.last_updated_at < 86_400) {
-            price = { usd: p.usd, at: p.last_updated_at * 1000 };
-            gotAt = triedAt;
-          }
-        })
-        .catch(() => {});
-    }
-    await asking;
-    return { result: price }; // with its date, so an old price is shown as old
-  }
-
-  /** A token's published name. The app checks it against the blockchain, so this server cannot invent one. */
-  async function tokenInfo([hash]) {
-    if (!/^[0-9a-f]{64}$/.test(hash)) return { error: 'Bad request.' };
-    if (!names.has(hash)) {
-      if (names.size > 5000) names.clear();
-      names.set(
-        hash,
-        fetch(`${MEDIA}/metadata/${hash}.json`, { signal: AbortSignal.timeout(8000), redirect: 'error' })
-          .then(async (r) => {
-            const t = r.ok ? await r.text() : '';
-            return t.length < 20_000 ? JSON.parse(t || 'null') : null;
-          })
-          .catch(() => null),
-      );
-      names.get(hash).then((v) => setTimeout(() => names.delete(hash), v ? 24 * HOUR : 10 * 60_000).unref());
-    }
-    return { result: await names.get(hash) };
-  }
-
-  async function plan([owner, request]) {
-    if (request?.action !== 'transfer_token' || typeof owner !== 'string')
-      return { error: 'NoidSafe does not use that method.' };
-    return relay('prepareNativeIntent', [owner, request]);
-  }
-
-  function call(c, who) {
-    if (c?.method === 'price') return usd();
-    if (c?.method === 'tokenInfo' && Array.isArray(c.params)) return tokenInfo(c.params);
-    if (c?.method === 'prepareNativeIntent' && Array.isArray(c.params))
-      return plans(who) ? plan(c.params) : { error: 'Too many payments at once. Wait a minute.' };
-    const each = EACH.has(c?.method);
-    if (!(each || READS.has(c?.method)) || !Array.isArray(c.params))
-      return { error: 'NoidSafe does not use that method.' };
-    const key = !each && JSON.stringify([c.method, c.params]);
-    if (key && cache.has(key)) return cache.get(key);
-    if (c.method === 'walletWatchObject' && !watches(who))
-      return { error: 'Too many safes were opened at once. Try again in a few minutes.' };
-    const answer = relay(c.method, c.params);
-    if (key) {
-      cache.set(key, answer);
-      answer.then((a) => {
-        if (TIP.has(c.method) && !a.error && reuse) setTimeout(() => cache.delete(key), reuse).unref();
-        else cache.delete(key);
-      });
-    }
-    return answer;
-  }
 
   function prove(job) {
     if (!prover) return Promise.reject(Object.assign(new Error('This server has no prover.'), { status: 503 }));
@@ -356,7 +160,7 @@ export function createServer({
     };
 
     try {
-      if (hosts ? !hosts.includes(name) : !/^(127\.0\.0\.1|localhost|10\.0\.2\.2)$/.test(name))
+      if (hosts ? !hosts.includes(name) : !/^(127\.0\.0\.1|localhost)$/.test(name))
         return reply(403, { error: 'Request refused.' });
       const path = decodeURIComponent(new URL(req.url, 'http://x').pathname);
       if (path === '/rpc' || path === '/prove' || path === '/lists') {
@@ -401,7 +205,8 @@ export function createServer({
           if (!questions(who)) return reply(429, { error: 'Too many requests. Wait a moment.' });
           const body = await read(req, MAX_ASK);
           const ask = JSON.parse(body);
-          if (ask?.do === 'card.put' && !cards(who)) return reply(429, { error: 'Too many requests. Wait a moment.' });
+          if (asked(ask) === 'card.put' && !cards(who))
+            return reply(429, { error: 'Too many requests. Wait a moment.' });
           if (changes(ask) && !(updates(who) && room(who, body.length)))
             return reply(429, { error: 'Too many requests. Wait a moment.' });
           return reply(200, {

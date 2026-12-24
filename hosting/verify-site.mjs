@@ -38,7 +38,7 @@ const page = Buffer.from(await home.arrayBuffer());
 
 if (hash(page) !== hash(await readFile(`${root}index.html`))) wrong.push('/: DIFFERENT from index.html');
 
-const { HEADERS } = await import('../app/server.js');
+const { HEADERS } = await import('../app/gateway.js');
 for (const [name, value] of Object.entries(HEADERS))
   if (home.headers.get(name) !== value) wrong.push(`the header ${name} is missing or different`);
 

@@ -5,11 +5,10 @@ import { mkdirSync, mkdtempSync, readdirSync, rmSync, rmdirSync } from 'node:fs'
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileStore } from '../list-files.js';
-import { worker } from '../../hosting/cloudflare/worker.js';
 import { emptyBook } from '../public/js/wallet.js';
 import { openNote, sealNote } from '../public/js/lists.js';
 import { validateRecord } from '../public/js/store.js';
-import { answer, family, make, skip, wasm, world } from './people.js';
+import { answer, family, make, skip, world } from './people.js';
 
 test('the 24 words alone bring back every safe, contact and account', { skip }, async (t) => {
   const { server, device } = await world(t);
@@ -143,7 +142,7 @@ test('files: whole boxes, no lost changes, a limit, and nothing outside the fold
   const box = 'ab'.repeat(32);
 
   await Promise.all(
-    Array.from({ length: 20 }, (_, i) => answer(store, { do: 'inbox.add', box, note: `note ${i}` }).catch(() => null)),
+    Array.from({ length: 20 }, (_, i) => answer(store, { do: 'inbox.add', box, note: `note${i}` }).catch(() => null)),
   );
   const kept = JSON.parse((await store.read(`inbox-${box}`)).body);
   assert.equal(new Set(kept).size, kept.length);
@@ -159,56 +158,6 @@ test('files: whole boxes, no lost changes, a limit, and nothing outside the fold
   assert.ok(
     readdirSync(folder).every((f) => /^inbox-[0-9a-f]{64}$/.test(f)),
     'no parts are left behind',
-  );
-});
-
-test('Cloudflare gives the same answers', async (t) => {
-  const boxes = new Map();
-  let count = 0;
-
-  const bucket = {
-    get: async (key) => boxes.has(key) && { etag: boxes.get(key).etag, text: async () => boxes.get(key).body },
-    delete: async (key) => void boxes.delete(key),
-    put: async (key, body, { onlyIf }) => {
-      const old = boxes.get(key)?.etag;
-      if (onlyIf instanceof Headers ? old : onlyIf.etagMatches !== old) return null;
-      boxes.set(key, { body, etag: `e${++count}` });
-      return { etag: `e${count}` };
-    },
-  };
-
-  let allowed = true;
-  const limit = { limit: async () => ({ success: allowed }) };
-  const env = { LISTS: bucket, READS: limit, CHANGES: limit };
-
-  const post = (body, headers = {}) =>
-    worker(new WebAssembly.Module(wasm)).fetch(
-      new Request('https://safe.example.org/lists', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json', ...headers },
-        body: JSON.stringify(body),
-      }),
-      env,
-    );
-
-  const secret = 'cd'.repeat(32);
-  const made = await (await post({ do: 'list.put', secret, tag: null, body: 'sealed' })).json();
-  assert.deepEqual((await (await post({ do: 'list.get', secret })).json()).result, {
-    tag: made.result.tag,
-    body: 'sealed',
-  });
-  assert.equal((await post({ do: 'list.put', secret, tag: null, body: 'again' })).status, 409);
-  assert.equal((await post({ do: 'list.get', secret }, { origin: 'https://evil.example' })).status, 403);
-  assert.equal((await post({ do: 'list.put', secret, body: 'x'.repeat(700_000) })).status, 413);
-  assert.equal((await post({ do: 'card.put', address: 'o1x', card: 'false' })).status, 400);
-  assert.equal((await post({ do: 'list.drop', secret })).status, 200);
-  assert.equal((await (await post({ do: 'list.get', secret })).json()).result, null);
-  await post({ do: 'list.put', secret, tag: null, body: 'sealed' });
-  allowed = false;
-  assert.equal((await post({ do: 'list.get', secret })).status, 429);
-  assert.ok(
-    [...boxes.keys()].every((k) => !k.includes(secret)),
-    'the secret itself is never stored',
   );
 });
 

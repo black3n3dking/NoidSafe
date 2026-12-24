@@ -5,6 +5,7 @@ import { cardAnchor, readCard, sealNote } from '../public/js/lists.js';
 import { readShareCode, shareCode } from '../public/js/store.js';
 import { decodeAddress } from '../public/js/address.js';
 import { cardChecker } from '../card-check.js';
+import { changes } from '../lists.js';
 import { answer, core, family, make, skip, world } from './people.js';
 
 test('whoever copies the storage learns nothing about a family', { skip }, async (t) => {
@@ -136,7 +137,7 @@ test('a stranger who floods somebody with notes stops nothing', { skip }, async 
     answer(server, { do: 'inbox.add', box: card.box, note: await sealNote(Buffer.from(card.key, 'hex'), code) });
 
   const junk = (i) => {
-    const raw = { ...base, terms: { ...base.terms, start: base.terms.start + i }, junk: 'j'.repeat(11_000) };
+    const raw = { ...base, terms: { ...base.terms, start: base.terms.start + i }, junk: 'j'.repeat(2_000) };
     return `noidsafe1:${Buffer.from(JSON.stringify(raw)).toString('base64url')}`;
   };
 
@@ -207,4 +208,53 @@ test('a check of cards that hangs is given up, and too many at once are refused'
   const answers = await Promise.allSettled(Array.from({ length: 60 }, () => busy.signedBy(new Uint8Array(10))));
   assert.equal(answers.filter((a) => /Too many/.test(a.reason?.message)).length, 10);
   assert.ok(answers.every((a) => a.status === 'rejected' && !/The check failed/.test(a.reason.message)));
+});
+
+test('the largest false notes do not stop somebody from telling others about a safe', { skip }, async (t) => {
+  const { server, device } = await world(t);
+  const [zuri, mum, aunt] = [await device(), await device(), await device()];
+  for (const person of [zuri, mum, aunt]) assert.ok(await person.lists.sync());
+
+  const card = JSON.parse((await answer(server, { do: 'card.get', address: mum.address }))[0]);
+  let taken = 0;
+  for (let i = 0; i < 120; i++) {
+    const note = String(i).padEnd(24 * 1024, 'x');
+    await answer(server, { do: 'inbox.add', box: card.box, note }).then(
+      () => taken++,
+      (e) => assert.match(e.message, /full/),
+    );
+  }
+  assert.ok(taken > 25 && taken < 120, 'an inbox has a size');
+
+  make(mum, family(zuri.address, mum.address, aunt.address));
+  assert.ok(await mum.lists.sync(), 'and the list still works');
+  assert.deepEqual(JSON.parse(server.boxes.get(`inbox-${card.box}`).body), [], 'false notes are thrown away');
+  assert.ok(await zuri.lists.sync());
+  assert.equal(zuri.lists.waiting().length, 1);
+});
+
+test('nothing can be added to a card, and odd requests do not avoid the limits', { skip }, async (t) => {
+  const { server, device } = await world(t);
+  const zuri = await device();
+  assert.ok(await zuri.lists.sync());
+
+  const place = { do: 'card.get', address: zuri.address };
+  const [real] = await answer(server, place);
+  const padded = JSON.stringify({ ...JSON.parse(real), more: 'x'.repeat(10_000) });
+  await answer(server, { do: 'card.put', address: zuri.address, card: padded });
+  assert.deepEqual(await answer(server, place), [real]);
+
+  // The signature covers the text of a card, and a list with one text in it turns into the same text.
+  const own = JSON.parse(real);
+  for (const part of ['key', 'box', 'proof']) {
+    const odd = JSON.stringify({ ...own, [part]: [own[part]] });
+    await assert.rejects(answer(server, { do: 'card.put', address: zuri.address, card: odd }), /Bad request/);
+  }
+  const longer = JSON.stringify({ ...own, proof: `${own.proof}   ` });
+  await assert.rejects(answer(server, { do: 'card.put', address: zuri.address, card: longer }), /Bad request/);
+  assert.deepEqual(await answer(server, place), [real]);
+  await assert.rejects(answer(server, { do: 'inbox.add', box: own.box, note: '\u0000'.repeat(100) }), /Bad request/);
+
+  for (const odd of [['card.put'], ['list.get'], { a: 1 }, 7, null, undefined, 'constructor'])
+    assert.throws(() => changes({ do: odd }), /Bad request/);
 });

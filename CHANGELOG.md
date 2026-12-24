@@ -1,5 +1,21 @@
 # Changelog
 
+## 2.2.2 (24 December 2026)
+
+### Added
+- The whole website can run as one Cloudflare Worker, updated by every push.
+- GitHub runs all tests on every push, and builds the apps with a signed proof of origin.
+
+### Fixed
+- Somebody who knew an address could fill its inbox so that its online list stopped working.
+- Somebody could swap a person's public card for an altered copy, so that new safes did not reach that person until their app repaired it.
+- Limits could be avoided with a request in an unusual form.
+
+### Changed
+- Practice: moving time forward is now in the Practice menu, away from the real functions.
+- When the server cannot prove a payment, the device proves the one already prepared. Before, it started again and took twice as long.
+- The server and the Worker share the code that talks to the network.
+
 ## 2.2.1 (24 December 2026)
 
 First public version.
@@ -11,7 +27,6 @@ First public version.
 - The reminder about the 24 words stays until they are proven, not until a click.
 - The review shows when the limit starts again.
 - A page with the Windows and Android apps, and a check that a download is exactly the published file.
-- An optional Cloudflare Worker that keeps the encrypted lists.
 - The words are asked for again after a month, then twice a year.
 - A look at who and what is in a safe code before it is added.
 - A warning when a recipient's name comes from somebody else's code.

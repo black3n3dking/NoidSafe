@@ -92,9 +92,19 @@ export function either(first, second, wait = 1200) {
   });
 }
 
-export const remoteProver =
-  ({ base = '', fetcher = (...a) => fetch(...a) } = {}) =>
-  async (job) => {
+/** A server that can prove is quicker for most phones. One that cannot says so once, and is never sent a job. */
+export function remoteProver({ base = '', fetcher = (...a) => fetch(...a) } = {}) {
+  let able = null;
+
+  const ask = () =>
+    fetcher(`${base}/health`, { signal: AbortSignal.timeout(5000) })
+      .then((r) => r.json())
+      .then(({ prover }) => prover !== false)
+      .catch(() => true);
+
+  return async (job) => {
+    if (!(await (able ??= ask()))) throw new Error('This server does not prove.');
+
     const post = () =>
       fetcher(`${base}/prove`, {
         method: 'POST',
@@ -110,6 +120,7 @@ export const remoteProver =
     if (answer.length > MAX_PROOF) throw new Error('The prover sent something else.');
     return answer;
   };
+}
 
 const EDGE = 4; // a signed call must still mean the same thing if it is confirmed a few blocks late
 
@@ -126,7 +137,7 @@ export class Network {
   constructor(rpc, { checkHeight = async () => {} } = {}) {
     this.rpc = rpc;
     this.checkHeight = checkHeight;
-    this.registered = new Map();
+    this.registered = new Map(); // the terms a node was told, and until when it need not hear them again
   }
 
   async status() {
@@ -161,11 +172,12 @@ export class Network {
   /** Give the node the terms so it keeps their history, and insist that it derives the same address we did. */
   async register(definition) {
     const opening = toHex(encodeOpening(definition));
-    if (this.registered.has(opening)) return opening;
+    if (this.registered.get(opening) > Date.now()) return opening;
     const info = await this.optional('walletWatchObject', [opening], null);
     if (info && (info.opening_hex !== opening || info.address !== contractAddress(definition)))
       throw new Error('The node disagrees about these contract terms. Nothing was sent.');
-    if (info) this.registered.set(opening, true);
+    // Public nodes keep no history. The own node of the Windows app may, once it has caught up, so ask again now and then.
+    this.registered.set(opening, info ? Infinity : Date.now() + 60_000);
     return opening;
   }
 

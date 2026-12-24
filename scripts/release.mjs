@@ -1,6 +1,6 @@
 // Records the finished apps of a release in app/public/js/downloads.js, so the website links to them and can check them.
-//   node scripts/release.mjs owner/repository windows=path/to/setup.exe android=path/to/NoidSafe.apk
-// Then publish exactly these files as the release that is printed, and commit downloads.js afterwards.
+//   node scripts/release.mjs owner/repository windows=path/to/NoidSafe_<version>_x64-setup.exe android=path/to/NoidSafe_<version>.apk
+// The version comes from the file's name, and the name becomes part of the link, so never rename the files.
 import { createHash } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { basename } from 'node:path';
@@ -14,9 +14,10 @@ const stop = (text) => {
 
 const [repository, ...files] = process.argv.slice(2);
 if (!/^[\w.-]+\/[\w.-]+$/.test(repository ?? '') || !files.length)
-  stop('node scripts/release.mjs owner/repository windows=setup.exe android=NoidSafe.apk');
+  stop(
+    'node scripts/release.mjs owner/repository windows=NoidSafe_<version>_x64-setup.exe android=NoidSafe_<version>.apk',
+  );
 
-const { version } = JSON.parse(readFileSync(at('app/package.json'), 'utf8'));
 const { DOWNLOADS } = await import('../app/public/js/downloads.js');
 const list = { ...DOWNLOADS };
 
@@ -27,6 +28,7 @@ for (const pair of files) {
 
   if (!/^[\w.-]+$/.test(file)) stop(`Give ${file} a name without spaces or special characters.`);
   if (!file.endsWith(ending)) stop(`The ${id} app must end in ${ending}.`);
+  const [, version] = file.match(/^NoidSafe_(\d+\.\d\.\d)[_.]/) ?? stop(`${file} should be called NoidSafe_<version>…`);
   if (/[\\/]debug[\\/]/.test(path))
     stop('That is a test build. Everybody can sign one, so it must never be published.');
   const bytes = readFileSync(path);
@@ -52,6 +54,5 @@ ${entry('android')}
 };
 `,
 );
-console.log(`Publish as v${version} on https://github.com/${repository}/releases/new`);
-for (const id of ['windows', 'android'])
-  if (list[id]?.version === version) console.log(`  ${list[id].file}  ${list[id].sha256}`);
+for (const { version, file, sha256 } of Object.values(list).filter(Boolean))
+  console.log(`v${version}  ${file}  ${sha256}`);

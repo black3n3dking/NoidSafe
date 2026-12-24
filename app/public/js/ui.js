@@ -47,7 +47,6 @@ const ICONS = {
   trash: 'M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13',
   clock: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18M12 7v5l3 2',
   share: 'M12 15V4M8 8l4-4 4 4M5 13v6h14v-6',
-  skip: 'M5 6l7 6-7 6zM13 6l7 6-7 6z',
 };
 
 export const icon = (name) =>

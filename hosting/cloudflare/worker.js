@@ -1,11 +1,18 @@
-// Keeps the sealed lists on Cloudflare, in front of the NoidSafe server. It answers /lists by itself and passes everything
-// else on. The storage (an R2 bucket) belongs to the Cloudflare account and is never public. See wrangler.toml.
+// The whole NoidSafe website on Cloudflare: the app, public blockchain data, and the sealed lists. It holds no keys and no
+// accounts. Unlike app/server.js it does not prove: that takes a second or two of computing, during which the same copy of the
+// Worker could answer nobody else. The device does it instead. See wrangler.toml.
 import { loadCore } from '../../app/public/js/signer.js';
-import { MAX_ASK, answer, changes } from '../../app/lists.js';
+import { MAX_ASK, answer, asked, changes } from '../../app/lists.js';
+import { APPS, HEADERS, MAX_CALLS, MAX_RPC, createGateway, visitor } from '../../app/gateway.js';
 
-let ready = null;
+const memory = { best: 0, price: null, triedAt: 0, gotAt: 0 }; // lasts as long as Cloudflare keeps this copy of the Worker
 
-const APPS = ['http://tauri.localhost', 'https://tauri.localhost', 'https://noidsafe.app.internal']; // the Windows and Android apps
+const UNIT = 16 * 1024; // what somebody stores is counted in pieces of this size
+const COSTLY = new Set(['walletWatchObject', 'prepareNativeIntent']); // questions that are much work for a node
+
+const refuse = (status, message) => {
+  throw Object.assign(new Error(message), { status });
+};
 
 const bucketStore = (bucket) => ({
   async read(key) {
@@ -22,49 +29,106 @@ const bucketStore = (bucket) => ({
   },
 });
 
-/** `core` is the wallet core (app/public/core.wasm), which checks cards. */
-export const worker = (core) => ({
-  async fetch(request, env) {
-    const url = new URL(request.url);
-    if (url.pathname !== '/lists') return fetch(request);
+/** Reads a request, and stops as soon as it is larger than it may be. */
+async function read(request, max) {
+  const parts = [];
+  let size = 0;
 
+  for await (const part of request.body ?? []) {
+    size += part.length;
+    if (size > max) refuse(413, 'Request is too large.');
+    parts.push(part);
+  }
+  return new Uint8Array(await new Blob(parts).arrayBuffer());
+}
+
+/** `module` is the wallet core (app/public/core.wasm). Here it only checks cards. */
+export function worker(module) {
+  let made = null;
+  const core = async () => (made ??= await loadCore(module));
+
+  const allowed = async (limit, who, times = 1) => {
+    for (let i = 0; i < times; i++)
+      if (!(await limit.limit({ key: who })).success) refuse(429, 'Too many requests. Wait a moment.');
+  };
+
+  async function lists(request, env, who) {
+    const body = await read(request, MAX_ASK);
+    const ask = JSON.parse(new TextDecoder().decode(body));
+    if (asked(ask) === 'card.put') await allowed(env.CARDS, who);
+    if (changes(ask)) {
+      await allowed(env.CHANGES, who);
+      await allowed(env.STORED, who, Math.ceil(body.length / UNIT));
+    }
+    return { result: await answer(bucketStore(env.LISTS), ask, await core()) };
+  }
+
+  async function rpc(request, env, who) {
+    const calls = JSON.parse(new TextDecoder().decode(await read(request, MAX_RPC)));
+    if (!Array.isArray(calls) || !calls.length || calls.length > MAX_CALLS) refuse(400, 'Bad request.');
+    await allowed(env.READS, who, Math.ceil(calls.length / 8) - 1); // the first eight are paid for already
+    await allowed(env.COSTLY, who, calls.filter((c) => COSTLY.has(c?.method)).length);
+    const { call } = createGateway({ nodeUrls: env.NOID_RPC.split(','), shared: false, memory });
+    return Promise.all(calls.map((c) => call(c, who)));
+  }
+
+  async function page(request, url, env) {
+    if (request.method !== 'GET' && request.method !== 'HEAD') refuse(405, 'Not allowed.');
+    const found = await env.ASSETS.fetch(
+      url.pathname === '/' ? new Request(new URL('/index.html', url), request) : request,
+    );
+    if (found.status !== 200 && found.status !== 304) refuse(404, 'Not found.');
+    const answer = new Response(found.body, found);
+    for (const [name, value] of Object.entries(HEADERS)) answer.headers.set(name, value);
+    answer.headers.set('cache-control', 'no-cache');
+    return answer;
+  }
+
+  async function fetch(request, env) {
+    const url = new URL(request.url);
+    if (url.protocol === 'http:' && env.HTTPS !== 'off')
+      return Response.redirect(url.href.replace('http:', 'https:'), 301);
+
+    const who = visitor(request.headers.get('cf-connecting-ip'));
     const origin = request.headers.get('origin');
     const guest = APPS.includes(origin);
+    const share = guest ? { 'access-control-allow-origin': origin, vary: 'origin' } : {};
+    const always = { ...HEADERS, ...share, 'cache-control': 'no-store' };
 
-    const headers = {
-      'content-type': 'application/json',
-      'cache-control': 'no-store',
-      'x-content-type-options': 'nosniff',
-      ...(guest && { 'access-control-allow-origin': origin, vary: 'origin' }),
-    };
-
-    const reply = (status, value) => new Response(JSON.stringify(value), { status, headers });
-
-    if (origin && !guest && origin !== url.origin) return reply(403, { error: 'Request refused.' });
-    if (request.method === 'OPTIONS' && guest)
-      return new Response(null, {
-        status: 204,
-        headers: {
-          ...headers,
-          'access-control-allow-methods': 'POST',
-          'access-control-allow-headers': 'content-type',
-          'access-control-max-age': '86400',
-        },
-      });
-    if (request.method !== 'POST') return reply(405, { error: 'Use POST.' });
-    if (!/^application\/json\b/.test(request.headers.get('content-type') ?? ''))
-      return reply(415, { error: 'Bad request.' });
+    const reply = (status, value) =>
+      new Response(JSON.stringify(value), { status, headers: { ...always, 'content-type': 'application/json' } });
 
     try {
-      const text = Number(request.headers.get('content-length') ?? 0) > MAX_ASK ? '' : await request.text();
-      if (!text || text.length > MAX_ASK) return reply(413, { error: 'Request is too large.' });
-      const ask = JSON.parse(text);
-      const key = request.headers.get('cf-connecting-ip') ?? '';
-      const limit = changes(ask) ? env.CHANGES : env.READS;
-      if (!(await limit.limit({ key })).success) return reply(429, { error: 'Too many requests. Wait a moment.' });
-      return reply(200, { result: await answer(bucketStore(env.LISTS), ask, await (ready ??= loadCore(core))) });
+      if (url.pathname === '/health' && request.method === 'GET') {
+        await allowed(env.READS, who);
+        const { call } = createGateway({ nodeUrls: env.NOID_RPC.split(','), shared: false, memory });
+        const tip = await call({ method: 'getContractProtocol', params: [] });
+        return reply(tip.error ? 503 : 200, { ok: !tip.error, height: tip.result?.tip_height ?? null, prover: false });
+      }
+
+      const work = { '/rpc': rpc, '/lists': lists }[url.pathname];
+      if (!work) return await page(request, url, env);
+
+      if (origin && !guest && origin !== url.origin) refuse(403, 'Request refused.');
+      if (request.method === 'OPTIONS' && guest)
+        return new Response(null, {
+          status: 204,
+          headers: {
+            ...share,
+            'access-control-allow-methods': 'POST',
+            'access-control-allow-headers': 'content-type',
+            'access-control-max-age': '86400',
+          },
+        });
+      if (request.method !== 'POST') refuse(405, 'Use POST.');
+
+      if (request.headers.get('content-type')?.split(';')[0] !== 'application/json') refuse(415, 'Bad request.');
+      await allowed(env.READS, who);
+      return reply(200, await work(request, env, who));
     } catch (e) {
       return reply(e.status ?? 400, { error: e.status ? e.message : 'Bad request.' });
     }
-  },
-});
+  }
+
+  return { fetch };
+}

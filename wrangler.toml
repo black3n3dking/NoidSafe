@@ -1,0 +1,62 @@
+# The whole website on Cloudflare Workers. Connect this repository in Cloudflare, and every push to main updates it.
+# Before the first time:
+#   1. The Workers Paid plan, because checking a signed card takes more computing time than the free one allows.
+#   2. An R2 bucket called noidsafe-lists. Leave public access off: it holds the sealed lists.
+#   3. Your own domain in the same Cloudflare account, and its name under `routes`.
+#   4. A spending alert, also for R2. The limits below are for each visitor, not for everybody together.
+#   5. In Cloudflare the Worker is called noidsafe as well, its root directory is that of the repository, and only main is built.
+#   6. "Always Use HTTPS" for the domain.
+# This file holds no keys, and none belong in it.
+name = "noidsafe"
+main = "hosting/cloudflare/index.js"
+compatibility_date = "2026-12-01"
+workers_dev = false
+preview_urls = false
+routes = [{ pattern = "noidsafe.com", custom_domain = true }]
+
+[vars]
+# Parano1d nodes, tried in order. Put your own first if you run one.
+NOID_RPC = "https://rpc1.no1dwallet.tech,https://rpc2.no1dwallet.tech"
+
+[assets]
+directory = "app/public"
+binding = "ASSETS"
+run_worker_first = true # it adds the security headers
+html_handling = "none"
+
+# Requests hold secrets, so nothing about them is logged.
+[observability]
+enabled = false
+
+[limits]
+cpu_ms = 5000
+
+[[r2_buckets]]
+binding = "LISTS"
+bucket_name = "noidsafe-lists"
+
+# For each visitor and minute.
+[[ratelimits]]
+name = "READS" # one for each request, and one more for every eight questions in it
+namespace_id = "1001"
+simple = { limit = 400, period = 60 }
+
+[[ratelimits]]
+name = "CHANGES"
+namespace_id = "1002"
+simple = { limit = 30, period = 60 }
+
+[[ratelimits]]
+name = "CARDS"
+namespace_id = "1003"
+simple = { limit = 12, period = 60 }
+
+[[ratelimits]]
+name = "COSTLY"
+namespace_id = "1004"
+simple = { limit = 240, period = 60 }
+
+[[ratelimits]]
+name = "STORED" # in pieces of 16 KB, so one full list a minute
+namespace_id = "1005"
+simple = { limit = 40, period = 60 }
