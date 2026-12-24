@@ -1,4 +1,5 @@
 // Where to get the Windows and Android apps, and a check that a download is exactly the file we published.
+import { SERVER } from './config.js';
 import { DOWNLOADS, REPOSITORY } from './downloads.js';
 import { published } from './fingerprint.js';
 import { action, card, copyButton, h, icon } from './ui.js';
@@ -19,7 +20,6 @@ const APPS = [
 ];
 
 const release = (version) => `https://github.com/${REPOSITORY}/releases/tag/v${version}`;
-const address = ({ version, file }) => `https://github.com/${REPOSITORY}/releases/download/v${version}/${file}`;
 const outside = { target: '_blank', rel: 'noopener noreferrer' };
 
 function appCard({ id, name, text, note }) {
@@ -37,7 +37,12 @@ function appCard({ id, name, text, note }) {
             h(
               'div',
               { class: 'buttons' },
-              h('a', { class: 'button primary', href: address(file), ...outside }, icon('in'), `Download for ${name}`),
+              h(
+                'a',
+                { class: 'button primary', href: `${SERVER}/download/${file.file}`, ...(SERVER && outside) },
+                icon('in'),
+                `Download for ${name}`,
+              ),
             ),
             h('p', { class: 'hint' }, `Version ${file.version}, ${Math.ceil(file.size / 1_000_000)} MB. ${note}`),
             h(
@@ -51,11 +56,7 @@ function appCard({ id, name, text, note }) {
               ),
               copyButton(file.sha256),
             ),
-            h(
-              'p',
-              { class: 'hint' },
-              h('a', { href: release(file.version), ...outside }, 'See this release on GitHub'),
-            ),
+            h('p', { class: 'hint' }, h('a', { href: release(file.version), ...outside }, 'Also on GitHub')),
           ]
         : h('p', { class: 'hint' }, 'Not published yet.'),
     ),

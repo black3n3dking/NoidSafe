@@ -69,7 +69,7 @@ Run `node hosting/verify-site.mjs https://safe.example.org` regularly from anoth
 
 ## Release
 
-The website links to the Windows and Android apps on the GitHub releases page, and lets people check their download against the fingerprint in [`downloads.js`](app/public/js/downloads.js).
+The website offers the Windows and Android apps, and lets people check their download against the fingerprint in [`downloads.js`](app/public/js/downloads.js). The Worker copies each file from its GitHub release into its R2 storage, which only accepts it with that fingerprint. Until the copy is there, the download comes from GitHub.
 
 1. Once: switch on [immutable releases](https://docs.github.com/en/code-security/concepts/supply-chain-security/immutable-releases) in the repository settings, so a published file can never be replaced. Make an environment called `release` that only `main` may use, with the Android signing key as the secrets `KEYSTORE_BASE64` and `KEYSTORE_PASS` (alias `noidsafe`).
 
@@ -82,7 +82,7 @@ The website links to the Windows and Android apps on the GitHub releases page, a
 
 2. On GitHub, run the **Release** workflow. It builds both apps from this source, signs a [proof of origin](https://docs.github.com/en/actions/security-for-github-actions/using-artifact-attestations/using-artifact-attestations-to-establish-provenance-for-builds) for each file, and makes a draft release.
 3. Download the files from the draft, check and try them, then publish it.
-4. `node scripts/release.mjs owner/repository windows=NoidSafe_<version>_x64-setup.exe android=NoidSafe_<version>.apk` records the fingerprints of exactly these files. Do not rename them. Commit `downloads.js`, and the website offers them.
+4. `node scripts/release.mjs owner/repository windows=NoidSafe_<version>_x64-setup.exe android=NoidSafe_<version>.apk` records the fingerprints of exactly these files. Do not rename them. Commit and push `downloads.js`. The website offers them at once, and has its own copy within about ten minutes.
 
 Anybody can check that a file was built by that workflow, from the `main` branch, and never changed. The name of the file tells the version.
 

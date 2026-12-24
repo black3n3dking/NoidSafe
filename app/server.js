@@ -12,6 +12,8 @@ import { brotliCompressSync, constants, gzipSync } from 'node:zlib';
 import { fileStore } from './list-files.js';
 import { MAX_ASK, answer, asked, changes } from './lists.js';
 import { cardChecker } from './card-check.js';
+import { REPOSITORY } from './public/js/downloads.js';
+import { releaseFile, requested } from './public/js/fingerprint.js';
 import { APPS, HEADERS, MAX_CALLS, MAX_JOB, MAX_RPC, createGateway, limiter, visitor } from './gateway.js';
 
 const HERE = fileURLToPath(new URL('.', import.meta.url));
@@ -228,6 +230,11 @@ export function createServer({
       if (path === '/health') {
         const a = await call({ method: 'getContractProtocol', params: [] }, 'health');
         return reply(a.error ? 503 : 200, { ok: !a.error, height: a.result?.tip_height ?? null, prover: !!prover });
+      }
+      const app = requested(path);
+      if (app) {
+        res.writeHead(302, { ...HEADERS, location: releaseFile(REPOSITORY, app), 'cache-control': 'no-store' });
+        return res.end();
       }
       const f = await file(path);
       if (!f) return reply(404, { error: 'Not found.' });

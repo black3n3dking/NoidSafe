@@ -1,7 +1,8 @@
 # The whole website on Cloudflare Workers. Connect this repository in Cloudflare, and every push to main updates it.
 # Before the first time:
 #   1. The Workers Paid plan, because checking a signed card takes more computing time than the free one allows.
-#   2. An R2 bucket called noidsafe-lists. Leave public access off: it holds the sealed lists.
+#   2. An R2 bucket called noidsafe-lists. Leave public access off: it holds the sealed lists. The
+#      Windows and Android apps are kept there too, and the Worker hands out only those.
 #   3. Your own domain in the same Cloudflare account, and its name under `routes`.
 #   4. A spending alert, also for R2. The limits below are for each visitor, not for everybody together.
 #   5. In Cloudflare the Worker is called noidsafe as well, its root directory is that of the repository, and only main is built.
@@ -27,6 +28,10 @@ html_handling = "none"
 # Requests hold secrets, so nothing about them is logged.
 [observability]
 enabled = false
+
+# Every ten minutes: copies newly published apps from GitHub into the storage, so the website can offer them.
+[triggers]
+crons = ["*/10 * * * *"]
 
 [limits]
 cpu_ms = 5000

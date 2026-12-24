@@ -2984,7 +2984,7 @@ function planLines(deposit, limit, period, total) {
     h(
       'p',
       { class: 'headline' },
-      lasts < period ? 'Less than one limit' : enough ? `The full ${span(total)}` : span(lasts),
+      lasts < period ? `Less than ${span(period)}` : enough ? `The full ${span(total)}` : span(lasts),
     ),
     h('div', { class: `bar ${enough ? 'good' : ''}` }, bar),
     h('p', { class: 'muted' }, `If ${noid(limit)} is spent ${periodText(period)}.`),
@@ -3099,8 +3099,9 @@ function createPage() {
             autocapitalize: 'none',
             oninput: (e) => {
               p.address = e.target.value.trim();
-              if (!p.name && knownNames[p.address]) {
-                p.name = knownNames[p.address];
+              const known = ownAccount(p.address) || (!p.name && knownNames[p.address]);
+              if (known) {
+                p.name = known;
                 e.target.parentNode.firstChild.value = p.name;
               }
               drawSide();
@@ -3112,6 +3113,8 @@ function createPage() {
     );
   }
 
+  /** An own account keeps its name everywhere, or the same address would show under two names. */
+  const ownAccount = (address) => status.addresses.find((a) => a.address === address)?.name;
   const knownNames = { ...book(), ...Object.fromEntries(status.addresses.map((a) => [a.address, a.name])) };
 
   const need = (ok, message) => {
@@ -3120,6 +3123,7 @@ function createPage() {
 
   const personOk = (p, label) => {
     if (mode === 'demo') return need(isAddress(p.address), `Choose ${label}.`);
+    p.name = ownAccount(p.address) || p.name;
     need(p.name.trim(), `Enter a name for ${label}.`);
     need(isAddress(p.address), `Check the address of ${label}. It should start with o1.`);
   };
@@ -3213,6 +3217,7 @@ function createPage() {
       inputmode: 'decimal',
       'aria-label': 'Limit',
       placeholder: '10',
+      onclick: (e) => !d.limit.trim() && e.target.select(), // typing replaces the calculated limit
       oninput: (e) => {
         d.limit = e.target.value;
         drawSide();
@@ -3224,7 +3229,7 @@ function createPage() {
       'The recipient can spend up to the limit.',
       () => [
         h('label', {}, 'Safe name', text('name', { maxlength: 40, placeholder: 'Name' })),
-        who(d.spender, 'Recipient', 'Their address is under Receive in their NoidSafe.'),
+        who(d.spender, 'Recipient', 'Choose an account or a contact, or paste an address.'),
       ],
       () => {
         need(d.name.trim(), 'Enter a safe name.');

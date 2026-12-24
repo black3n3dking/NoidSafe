@@ -1,6 +1,7 @@
 // The Cloudflare Worker, with stand-ins for what Cloudflare provides: it must answer like the server, and refuse the same things.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { worker } from '../../hosting/cloudflare/worker.js';
 import { HEADERS } from '../gateway.js';
@@ -12,7 +13,7 @@ import { DAY_BLOCKS, NOID, NO_CAP, buildSafe } from '../public/js/safe.js';
 const wasm = new WebAssembly.Module(readFileSync(new URL('../public/core.wasm', import.meta.url)));
 const SITE = 'https://safe.example.org';
 
-function cloud() {
+function cloud(published) {
   const boxes = new Map();
   let count = 0;
   const limits = { READS: Infinity, CHANGES: Infinity, CARDS: Infinity, STORED: Infinity, COSTLY: Infinity };
@@ -43,7 +44,7 @@ function cloud() {
     },
   };
 
-  const { fetch } = worker(wasm);
+  const { fetch, scheduled } = worker(wasm, published);
   const ask = (path, init, site = SITE) => fetch(new Request(site + path, init), env);
   const post = (path, body, headers = {}) =>
     ask(path, {
@@ -52,7 +53,7 @@ function cloud() {
       body: typeof body === 'string' ? body : JSON.stringify(body),
     });
 
-  return { ask, post, limits };
+  return { ask, post, limits, env, collect: () => scheduled(null, env) };
 }
 
 test('lists: the same answers as the server', async () => {
@@ -100,6 +101,69 @@ test('pages: the app with its security headers, and nothing else', async () => {
   const old = await ask('/#/start', {}, 'http://safe.example.org');
   assert.equal(old.status, 301);
   assert.equal(old.headers.get('location').split('#')[0], 'https://safe.example.org/');
+});
+
+test('downloads: the published app from our own storage, and only with its fingerprint', async (t) => {
+  const real = Buffer.from('the real app');
+  const file = {
+    version: '9.9.9',
+    file: 'NoidSafe_9.9.9.apk',
+    size: real.length,
+    sha256: createHash('sha256').update(real).digest('hex'),
+  };
+  const { ask, env, collect } = cloud({ repository: 'some/where', apps: { windows: null, android: file } });
+  const kept = new Map();
+  const look = async (key) => kept.get(key) ?? null;
+  Object.assign(env.LISTS, {
+    get: look,
+    head: async (key) => (kept.has(key) ? { size: kept.get(key).size } : null),
+    put: async (key, body, { sha256 }) => {
+      const bytes = Buffer.from(await new Response(body).arrayBuffer());
+      if (createHash('sha256').update(bytes).digest('hex') !== sha256) throw new Error('checksum');
+      kept.set(key, { body: bytes, size: bytes.length });
+    },
+  });
+
+  let release = () => new Response('a false app');
+  const asked = [];
+  t.mock.method(globalThis, 'fetch', async (url) => {
+    asked.push(url);
+    return release();
+  });
+
+  const path = `/download/${file.file}`;
+  await collect();
+  assert.equal(kept.size, 0, 'a changed file is not kept');
+  release = () => new Response('gone', { status: 404 });
+  await collect();
+
+  const away = await ask(path);
+  assert.deepEqual(
+    [away.status, away.headers.get('location')],
+    [302, 'https://github.com/some/where/releases/download/v9.9.9/NoidSafe_9.9.9.apk'],
+  );
+
+  release = () => new Response(real);
+  asked.length = 0;
+  await collect();
+  await collect();
+  assert.equal(asked.length, 1, 'GitHub is asked only once');
+  for (const method of ['GET', 'HEAD', 'GET']) {
+    const got = await ask(path, { method });
+    assert.equal(got.status, 200);
+    assert.equal(got.headers.get('content-disposition'), 'attachment; filename="NoidSafe_9.9.9.apk"');
+    assert.equal(got.headers.get('content-length'), String(real.length));
+    assert.equal(await got.text(), method === 'GET' ? 'the real app' : '');
+  }
+
+  for (const other of [
+    '/download/other.exe',
+    '/download/',
+    `/download/list-${file.sha256}`,
+    `/download/app-${file.sha256}`,
+  ])
+    assert.equal((await ask(other)).status, 404);
+  assert.equal((await ask(path, { method: 'POST' })).status, 405);
 });
 
 test('blockchain: only public questions, and the second node when the first is gone', async (t) => {

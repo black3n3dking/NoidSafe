@@ -1,5 +1,20 @@
 # Changelog
 
+## 2.2.4 (24 December 2026)
+
+### Added
+
+- The Windows and Android apps can be downloaded from the website itself. Its copy is only accepted with the fingerprint of the file on GitHub.
+
+### Changed
+
+- The recipient field says that one of your own accounts can be chosen.
+
+### Fixed
+
+- Typing into the calculated spending limit replaces it. Before, the new digits were mixed into the old ones.
+- An own account shows under one name while a safe is created. Before, the review could show two.
+
 ## 2.2.3 (24 December 2026)
 
 ### Added

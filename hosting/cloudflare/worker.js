@@ -2,8 +2,11 @@
 // accounts. Unlike app/server.js it does not prove: that takes a second or two of computing, during which the same copy of the
 // Worker could answer nobody else. The device does it instead. See wrangler.toml.
 import { loadCore } from '../../app/public/js/signer.js';
+import { DOWNLOADS, REPOSITORY } from '../../app/public/js/downloads.js';
+import { requested } from '../../app/public/js/fingerprint.js';
 import { MAX_ASK, answer, asked, changes } from '../../app/lists.js';
 import { APPS, HEADERS, MAX_CALLS, MAX_RPC, createGateway, visitor } from '../../app/gateway.js';
+import { collect, download } from './downloads.js';
 
 const memory = { best: 0, price: null, triedAt: 0, gotAt: 0 }; // lasts as long as Cloudflare keeps this copy of the Worker
 
@@ -43,7 +46,7 @@ async function read(request, max) {
 }
 
 /** `module` is the wallet core (app/public/core.wasm). Here it only checks cards. */
-export function worker(module) {
+export function worker(module, { repository = REPOSITORY, apps = DOWNLOADS } = {}) {
   let made = null;
   const core = async () => (made ??= await loadCore(module));
 
@@ -72,8 +75,18 @@ export function worker(module) {
     return Promise.all(calls.map((c) => call(c, who)));
   }
 
-  async function page(request, url, env) {
+  async function app(request, file, env, who) {
+    await allowed(env.READS, who);
+    const answer = await download(request, env.LISTS, repository, file);
+    for (const [name, value] of Object.entries(HEADERS)) answer.headers.set(name, value);
+    answer.headers.set('cache-control', 'no-cache');
+    return answer;
+  }
+
+  async function page(request, url, env, who) {
     if (request.method !== 'GET' && request.method !== 'HEAD') refuse(405, 'Not allowed.');
+    const file = requested(url.pathname, apps);
+    if (file) return app(request, file, env, who);
     const found = await env.ASSETS.fetch(
       url.pathname === '/' ? new Request(new URL('/index.html', url), request) : request,
     );
@@ -107,7 +120,7 @@ export function worker(module) {
       }
 
       const work = { '/rpc': rpc, '/lists': lists }[url.pathname];
-      if (!work) return await page(request, url, env);
+      if (!work) return await page(request, url, env, who);
 
       if (origin && !guest && origin !== url.origin) refuse(403, 'Request refused.');
       if (request.method === 'OPTIONS' && guest)
@@ -130,5 +143,7 @@ export function worker(module) {
     }
   }
 
-  return { fetch };
+  const scheduled = (event, env) => collect(env.LISTS, repository, apps);
+
+  return { fetch, scheduled };
 }
