@@ -1,0 +1,13 @@
+{
+  "identifier": "main",
+  "description": "The NoidSafe window may only call NoidSafe's own commands, and move, resize and close itself.",
+  "windows": ["main"],
+  "permissions": [
+    "core:event:default",
+    "core:window:default",
+    "core:window:allow-minimize",
+    "core:window:allow-toggle-maximize",
+    "core:window:allow-close",
+    "core:window:allow-start-dragging"
+  ]
+}

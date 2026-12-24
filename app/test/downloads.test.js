@@ -1,0 +1,28 @@
+// The download page only ever points at the files that were recorded, and recognises nothing else.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { DOWNLOADS, REPOSITORY } from '../public/js/downloads.js';
+import { published } from '../public/js/fingerprint.js';
+
+test('only the exact published file is recognised', async () => {
+  const file = new TextEncoder().encode('the real app');
+  const list = { windows: { sha256: createHash('sha256').update(file).digest('hex') }, android: null };
+
+  assert.equal(await published(file, list), 'windows');
+  file[0] ^= 1;
+  assert.equal(await published(file, list), null);
+  assert.equal(await published(new Uint8Array(), { windows: null, android: null }), null);
+});
+
+test('what is recorded is complete', () => {
+  for (const [id, file] of Object.entries(DOWNLOADS)) {
+    if (!file) continue;
+    assert.match(REPOSITORY, /^[\w.-]+\/[\w.-]+$/);
+    assert.match(file.version, /^\d+\.\d\.\d$/);
+    assert.match(file.file, /^[\w.-]+$/);
+    assert.ok(file.file.endsWith({ windows: '.exe', android: '.apk' }[id]));
+    assert.match(file.sha256, /^[0-9a-f]{64}$/);
+    assert.ok(file.size > 100_000);
+  }
+});

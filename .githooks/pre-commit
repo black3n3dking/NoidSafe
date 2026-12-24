@@ -1,0 +1,23 @@
+#!/bin/sh
+# Every commit gets the next version number, unless this commit already sets one.
+# Switch on once per clone: git config core.hooksPath .githooks
+set -e
+FILES="app/package.json app/public/js/version.js desktop/Cargo.toml desktop/Cargo.lock desktop/tauri.conf.json android/AndroidManifest.xml"
+
+number() { sed -n 's/.*"version": "\([^"]*\)".*/\1/p' | head -n 1; }
+before=$(git show HEAD:app/package.json 2>/dev/null | number || true)
+staged=$(git show :app/package.json | number)
+
+if [ "$before" != "$staged" ]; then
+  node scripts/version.mjs
+  exit
+fi
+
+# The new number is written into these files, so half-finished edits in them would slip into the commit.
+if ! git diff --quiet -- $FILES; then
+  echo "Stage or put aside your changes in the files that carry the version first:" >&2
+  git diff --name-only -- $FILES >&2
+  exit 1
+fi
+node scripts/version.mjs next
+git add $FILES

@@ -1,0 +1,241 @@
+// Saved safes and settings on this device. Safes hold public terms only. The wallet key is stored encrypted, by keys.js.
+import { allowance, buildSafe, withState } from './safe.js';
+import { buildTransactions } from './history.js';
+
+const KEEP_STATES = 40;
+
+const text = (v, max = 40) =>
+  String(v ?? '')
+    .replace(/[\u0000-\u001f\u007f\u200b-\u200f\u202a-\u202e\u2066-\u2069]/g, '')
+    .trim()
+    .slice(0, max);
+
+export function validateRecord(raw) {
+  const t = raw?.terms ?? {};
+
+  const terms = Object.fromEntries(
+    ['beneficiary', 'recovery', 'signers', 'start', 'period', 'endHeight', 'limit', 'maxFee', 'maxRequest'].map((k) => [
+      k,
+      t[k],
+    ]),
+  );
+
+  const built = buildSafe(terms);
+
+  const states = (Array.isArray(raw.states) ? raw.states : [])
+    .slice(-KEEP_STATES)
+    .filter(
+      (s) =>
+        Array.isArray(s) &&
+        s.length === 2 &&
+        s.every((x) => /^(0|[1-9]\d{0,15})$/.test(x)) &&
+        Number(s[0]) <= terms.limit,
+    )
+    .map((s) => [...s]);
+
+  const names = {};
+  for (const a of [terms.beneficiary, terms.recovery, ...terms.signers])
+    if (raw.names?.[a]) names[a] = text(raw.names[a]);
+  return {
+    id: built.address,
+    name: text(raw.name) || 'Family safe',
+    network: raw.network === 'node' ? 'node' : 'demo',
+    terms,
+    names,
+    states,
+  };
+}
+
+export class Store {
+  /** `onChange` hears about every change to the safes and contacts, for lists.js. */
+  constructor(storage, onChange = () => {}) {
+    this.storage = storage;
+    this.onChange = onChange;
+  }
+
+  read(key, fallback) {
+    try {
+      return JSON.parse(this.storage.getItem(`noidsafe.${key}`)) ?? fallback;
+    } catch {
+      return fallback;
+    }
+  }
+
+  write(key, value) {
+    this.storage.setItem(`noidsafe.${key}`, JSON.stringify(value));
+    if (key === 'safes' || key === 'book.node') this.onChange();
+  }
+
+  drop(key) {
+    this.storage.removeItem(`noidsafe.${key}`);
+  }
+
+  list(network) {
+    return this.read('safes', []).flatMap((r) => {
+      try {
+        const v = validateRecord(r);
+        return v.network === network ? [v] : [];
+      } catch {
+        return [];
+      }
+    });
+  }
+
+  get(network, id) {
+    return this.list(network).find((s) => s.id === id);
+  }
+
+  /** When a safe was added (above zero) or taken off the list (below), so that other devices can follow. */
+  mark(id, added) {
+    const marks = this.read('list.marks', {});
+    this.write('list.marks', { ...marks, [id]: added ? Date.now() : -Date.now() });
+  }
+
+  save(record) {
+    if (record.network === 'node' && !this.get('node', record.id)) this.mark(record.id, true);
+    const others = this.read('safes', []).filter((r) => !(r.id === record.id && r.network === record.network));
+    this.write('safes', [...others, record]);
+  }
+
+  addState(record, state) {
+    const key = state.join();
+    record.states = [...record.states.filter((s) => s.join() !== key), state.map(String)].slice(-KEEP_STATES);
+    this.save(record);
+  }
+
+  /** Add a safe from a code or backup, keeping what this device already knows. */
+  merge(record) {
+    const old = this.get(record.network, record.id);
+    if (!old) return this.save(record);
+    for (const s of record.states) if (!old.states.some((x) => x.join() === s.join())) this.addState(old, s);
+  }
+
+  remove(record) {
+    if (record.network === 'node') this.mark(record.id, false);
+    this.write(
+      'safes',
+      this.read('safes', []).filter((r) => !(r.id === record.id && r.network === record.network)),
+    );
+  }
+
+  clear(network) {
+    this.write(
+      'safes',
+      this.read('safes', []).filter((r) => r.network !== network),
+    );
+  }
+}
+
+const CODE = 'noidsafe1:';
+const SHARED = 3; // states in a code
+
+export function shareCode({ name, network, terms, names, states }) {
+  const bytes = new TextEncoder().encode(
+    JSON.stringify({ name, network, terms, names, states: states.slice(-SHARED) }),
+  );
+
+  return (
+    CODE +
+    btoa(String.fromCharCode(...bytes))
+      .replace(/\+/g, '-')
+      .replace(/\//g, '_')
+      .replace(/=+$/, '')
+  );
+}
+
+export function readShareCode(code) {
+  const s = String(code).trim();
+  if (!s.startsWith(CODE) || s.length > 20_000) throw new Error('That is not a NoidSafe code.');
+  let raw;
+  try {
+    raw = JSON.parse(
+      new TextDecoder('utf-8', { fatal: true }).decode(
+        Uint8Array.from(atob(s.slice(CODE.length).replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0)),
+      ),
+    );
+  } catch {
+    throw new Error('This code is damaged. Ask for it to be sent again.');
+  }
+  const record = validateRecord(raw);
+  record.states = record.states.slice(-SHARED); // whoever wrote the code cannot push out what this device knows
+  return record;
+}
+
+/** Where a safe's money is. A coin that cannot be seen is rarely lost: it may still be on its way in, or a block may have arrived between two questions.
+ *  here: visible (or collected). arriving: sent, not in a block yet. failed: never went in. settling: gone for a moment. lost: moved on without this device. */
+const ARRIVE = 20;
+const SETTLE = 3; // blocks
+
+export function placeOf(store, record, view, height, book = {}) {
+  const key = `place.${record.id}`;
+  const known = store.read(key, {});
+
+  if (record.network !== 'node' || view.history.some((t) => t.kind === 'collect')) return 'here';
+  if (view.coins.length) {
+    if (!known.seen || known.missing != null) store.write(key, { seen: true });
+    return 'here';
+  }
+  if (known.seen) {
+    if (known.missing == null || known.missing > height) store.write(key, { seen: true, missing: height });
+    return height < (known.missing ?? height) + SETTLE ? 'settling' : 'lost';
+  }
+  const [paid] = store.read(`funding.node.${record.id}`, []);
+  if (!paid) return !record.states.length && height < record.terms.start + ARRIVE ? 'arriving' : 'lost'; // a code shared right after creating
+  if (book.activity?.some((a) => a.txid === paid.txid && a.status === 'expired')) return 'failed';
+  return book.pending?.some((p) => p.txid === paid.txid) || height < paid.height + ARRIVE ? 'arriving' : 'lost';
+}
+
+/** The same view, filled in so that nobody sees an empty safe while the network catches up. */
+export function settled(store, record, view, height, book) {
+  const place = placeOf(store, record, view, height, book);
+  const last = place === 'settling' && store.read(`last.${record.id}`, null);
+
+  if (last?.coins?.length) return { ...view, coins: last.coins, total: last.total, place };
+  if (place !== 'arriving' && place !== 'failed') return { ...view, place };
+  return {
+    ...view,
+    place,
+    total: place === 'arriving' ? store.read(`funding.node.${record.id}`, []).reduce((n, f) => n + f.amount, 0) : 0,
+    history: view.history.map((t) => (t.kind === 'deposit' ? { ...t, status: place } : t)),
+  };
+}
+
+/** Read the live position of a safe: money still inside, and requests waiting at each signer. */
+export async function readSafe(network, store, record, height) {
+  const built = buildSafe(record.terms);
+  if (record.network === 'node') {
+    for (const s of await network.knownStates(built.definition))
+      if (!record.states.some((x) => x.join() === s.join())) store.addState(record, s);
+  }
+  const candidates = [built.definition.state, ...record.states.slice(-8)];
+  const unique = [...new Map(candidates.map((s) => [s.join(), s])).values()];
+
+  const [pockets, requests, safeCalls, gateCalls] = await Promise.all([
+    Promise.all(unique.map((s) => network.coins(withState(built.definition, s)))),
+    Promise.all(built.gates.map((g) => network.coins(g.definition))),
+    network.history(built.definition),
+    Promise.all(built.gates.map((g) => network.history(g.definition))),
+  ]);
+  const coins = pockets
+    .flat()
+    .map((c) => ({ ...c, ...allowance(record.terms, c.definition.state, height + 1) }))
+    .sort((a, b) => b.available - a.available || b.amount - a.amount);
+  const waiting = requests.flatMap((list, stage) =>
+    list.map((c) => ({ ...c, stage, signer: built.gates[stage].signer })),
+  );
+
+  return {
+    built,
+    coins,
+    total: coins.reduce((n, c) => n + c.amount, 0),
+    requests: waiting,
+    ...buildTransactions(
+      record,
+      built,
+      safeCalls,
+      gateCalls,
+      waiting,
+      store.read(`funding.${record.network}.${record.id}`, []),
+    ),
+  };
+}

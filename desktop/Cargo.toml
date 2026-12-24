@@ -1,0 +1,26 @@
+[package]
+name = "noidsafe"
+version = "2.2.1"
+edition = "2021"
+license = "Apache-2.0"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+noidsafe-core = { path = "../core" }
+tauri = { version = "2", features = [] }
+tauri-plugin-single-instance = "2"
+reqwest = { version = "0.12", default-features = false, features = ["native-tls", "json"] }
+tokio = { version = "1", features = ["time", "sync"] }
+futures-util = "0.3"
+serde_json = "1"
+hex = "0.4"
+zeroize = "1"
+win32job = "2"
+
+[profile.release]
+lto = "thin"
+strip = true
+
+[workspace]

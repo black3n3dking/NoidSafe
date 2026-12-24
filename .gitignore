@@ -1,0 +1,28 @@
+# Dependencies and build output
+node_modules/
+target/
+build/
+desktop/gen/
+*.log
+
+# The Parano1d node is downloaded and verified by desktop/get-node.sh
+desktop/bin/*.exe
+
+# People's sealed lists, and the node for hosting. Neither ever belongs in the code
+/app/data/
+/hosting/node/
+.wrangler/
+
+# Secrets and signing keys
+.dev.vars
+.env*
+*.keystore
+*.jks
+*.pfx
+*.pem
+
+# Editors and systems
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db

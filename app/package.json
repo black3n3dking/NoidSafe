@@ -1,0 +1,15 @@
+{
+  "name": "noidsafe",
+  "version": "2.2.1",
+  "private": true,
+  "license": "Apache-2.0",
+  "type": "module",
+  "description": "A family safe with spending limits and co-approval, built on Parano1d contracts",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "start": "node server.js",
+    "test": "node --test \"test/*.test.js\""
+  }
+}

@@ -1,0 +1,9 @@
+# Only the code goes into the image: no build output, node programs, lists or keys.
+*
+!app/package.json
+!app/*.js
+!app/public
+!core/Cargo.toml
+!core/Cargo.lock
+!core/rust-toolchain.toml
+!core/src

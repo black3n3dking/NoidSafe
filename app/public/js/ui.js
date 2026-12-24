@@ -1,0 +1,284 @@
+// Small building blocks: elements, icons, avatars, menus, dialogs and number formats.
+import { copyText } from './platform.js';
+import { BLOCK_SECONDS, DAY_BLOCKS, NOID } from './safe.js';
+
+export const $ = (id) => document.getElementById(id);
+export function h(tag, props = {}, ...children) {
+  const node = document.createElement(tag);
+  for (const [k, v] of Object.entries(props ?? {})) {
+    if (v == null || v === false) continue;
+    if (k.startsWith('on')) node.addEventListener(k.slice(2), v);
+    else if (k === 'value') node.value = v;
+    else node.setAttribute(k, v === true ? '' : v);
+  }
+  node.append(...children.flat(9).filter((c) => c != null && c !== false && c !== ''));
+  return node;
+}
+
+export function svg(tag, props, ...children) {
+  const node = document.createElementNS('http://www.w3.org/2000/svg', tag);
+  for (const [k, v] of Object.entries(props)) node.setAttribute(k, v);
+  node.append(...children);
+  return node;
+}
+
+const ICONS = {
+  overview: 'M4 7h14a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h11M16 13.5h.01',
+  swap: 'M4 8h15l-4-4M20 16H5l4 4',
+  book: 'M6 3h12a1 1 0 0 1 1 1v16a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1M12 11.5a2 2 0 1 0 0-4 2 2 0 0 0 0 4M8.5 16.5c.7-3 6.300-3 7 0',
+  settings:
+    'M4 7h9M17 7h3M4 17h3M11 17h9M15 9.500a2.500 2.500 0 1 0 0-5 2.500 2.500 0 0 0 0 5M9 19.500a2.500 2.500 0 1 0 0-5 2.500 2.500 0 0 0 0 5',
+  plan: 'M4 19h16M5 15l5-5 3 3 6-7',
+  help: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18M9.500 9.500a2.500 2.500 0 1 1 3.500 2.300c-.7.300-1 .8-1 1.700M12 16.800h.01',
+  plus: 'M12 5v14M5 12h14',
+  bell: 'M6 16V11a6 6 0 0 1 12 0v5l1.500 2h-15zM10 21h4',
+  wallet: 'M4 7h15a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V6a2 2 0 0 1 2-2h11M16 13.500h.01',
+  down: 'M7 10l5 5 5-5',
+  right: 'M10 7l5 5-5 5',
+  out: 'M7 17L17 7M9 7h8v8',
+  in: 'M17 7L7 17M15 17H7V9',
+  check: 'M5 12.500l4.500 4.500L19 7.500',
+  pen: 'M5 19l1-4L16 5l3 3L9 18z',
+  copy: 'M9 9h10v11H9zM5 15V4h10',
+  close: 'M6 6l12 12M18 6L6 18',
+  user: 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8M5 20c1-6 13-6 14 0',
+  heart: 'M12 20S4 15 4 9.500A4 4 0 0 1 12 7a4 4 0 0 1 8 2.500C20 15 12 20 12 20',
+  lock: 'M6 11h12v9H6zM8.500 11V8a3.500 3.500 0 0 1 7 0v3',
+  trash: 'M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13',
+  clock: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18M12 7v5l3 2',
+  share: 'M12 15V4M8 8l4-4 4 4M5 13v6h14v-6',
+  skip: 'M5 6l7 6-7 6zM13 6l7 6-7 6z',
+};
+
+export const icon = (name) =>
+  svg('svg', { viewBox: '0 0 24 24', class: 'icon', 'aria-hidden': 'true' }, svg('path', { d: ICONS[name] }));
+export const logo = (size) => h('img', { src: '/logo.svg', alt: '', width: size, height: size });
+
+/** A picture derived from the address, so a swapped address looks different at a glance. */
+export function avatar(address, size = 32) {
+  let seed = 2166136261;
+  for (const c of address) seed = Math.imul(seed ^ c.charCodeAt(0), 16777619) >>> 0;
+
+  const next = () => {
+    seed ^= seed << 13;
+    seed ^= seed >>> 17;
+    seed ^= seed << 5;
+    return (seed >>>= 0) / 2 ** 32;
+  };
+
+  const hue = () => Math.floor(next() * 360);
+  const colors = [`hsl(${hue()} 60% 72%)`, `hsl(${hue()} 65% 42%)`, `hsl(${hue()} 70% 55%)`];
+  const cells = [svg('rect', { width: 8, height: 8, fill: colors[0] })];
+  for (let y = 0; y < 8; y++)
+    for (let x = 0; x < 4; x++) {
+      const pick = Math.floor(next() * 2.4);
+      if (pick)
+        for (const at of [x, 7 - x])
+          cells.push(svg('rect', { x: at, y, width: 1.02, height: 1.02, fill: colors[pick] }));
+    }
+  return svg(
+    'svg',
+    {
+      viewBox: '0 0 8 8',
+      width: size,
+      height: size,
+      class: 'avatar',
+      'aria-hidden': 'true',
+      'shape-rendering': 'crispEdges',
+    },
+    ...cells,
+  );
+}
+
+/** The logo's ring, showing what is left of the limit. */
+export function dial(share, face, label) {
+  const point = (deg) =>
+    `${(256 + 164 * Math.sin((deg * Math.PI) / 180)).toFixed(1)} ${(256 - 164 * Math.cos((deg * Math.PI) / 180)).toFixed(1)}`;
+
+  const arc = (a, b) => `M${point(a)}A164 164 0 0 1 ${point(b)}`;
+  const parts = [];
+  for (let i = 0; i < 3; i++) {
+    const from = i * 120 + 13;
+    const to = (i + 1) * 120 - 13;
+    const filled = Math.min(1, Math.max(0, share * 3 - i));
+
+    parts.push(svg('path', { class: 'track', d: arc(from, to) }));
+    if (filled > 0.01) parts.push(svg('path', { class: 'fill', d: arc(from, from + (to - from) * filled) }));
+  }
+  return h(
+    'div',
+    { class: 'dial' },
+    svg('svg', { viewBox: '72 72 368 368', role: 'img', 'aria-label': label }, ...parts),
+    h('div', { class: 'face' }, face),
+  );
+}
+
+export function money(micro, places = 6) {
+  const n = Math.floor(micro / 10 ** (6 - places));
+
+  const part = String(n % 10 ** places)
+    .padStart(places, '0')
+    .replace(/0+$/, '');
+
+  const whole = Math.floor(n / 10 ** places).toLocaleString('en-US');
+  return part && places ? `${whole}.${part}` : whole;
+}
+
+export const noid = (micro, places = 2) => `${money(micro, micro < NOID / 100 ? 6 : places)} NOID`;
+/* US dollars are only a guide next to the real amount. When no newer price can be reached, the last one stays, with its date. */
+const DAY = 86_400_000;
+let price = null;
+
+/** Cents only matter for small amounts. */
+const dollars = (v) => {
+  const digits = v >= 1000 ? 0 : 2;
+  return { style: 'currency', currency: 'USD', maximumFractionDigits: digits, minimumFractionDigits: digits };
+};
+
+export function usdText(micro) {
+  if (!price || !(micro >= 0)) return '';
+
+  const v = (micro / NOID) * price.usd;
+
+  const old =
+    Date.now() - price.at > DAY
+      ? ` on ${new Date(price.at).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}`
+      : '';
+
+  return (v > 0 && v < 0.01 ? '≈ under $0.01' : `≈ ${v.toLocaleString('en-US', dollars(v))}`) + old;
+}
+
+export const usd = (micro) => h('small', { class: 'usd num', 'data-micro': String(micro ?? 'none') }, usdText(micro));
+export function setPrice(p) {
+  price = p?.usd > 0 && Date.now() - p.at < 30 * DAY ? p : null;
+  for (const e of document.querySelectorAll('[data-micro]')) e.textContent = usdText(Number(e.dataset.micro));
+}
+
+export const both = (micro, places) => h('span', { class: 'both' }, noid(micro, places), usd(micro));
+/** Large amounts with quieter decimals. */
+export function amount(micro) {
+  const [whole, part] = money(micro, 2).split('.');
+  return h(
+    'div',
+    { class: 'worth' },
+    h('span', { class: 'amount num' }, whole, h('span', {}, `${part ? `.${part}` : ''} NOID`)),
+    usd(micro),
+  );
+}
+
+export function parseMoney(text) {
+  const s = String(text).trim().replace(/,/g, '');
+  if (!/^\d{1,9}(\.\d{1,6})?$/.test(s)) return null;
+  const [a, b = ''] = s.split('.');
+  return Number(a) * NOID + Number(b.padEnd(6, '0'));
+}
+
+export const PERIODS = [
+  ['day', DAY_BLOCKS, 'per day'],
+  ['week', DAY_BLOCKS * 7, 'per week'],
+  ['30 days', DAY_BLOCKS * 30, 'every 30 days'],
+  ['year', DAY_BLOCKS * 365, 'per year'],
+];
+export const periodText = (blocks) =>
+  PERIODS.find((p) => p[1] === blocks)?.[2] ?? `per ${blocks.toLocaleString('en-US')} blocks`;
+export function span(blocks) {
+  const minutes = Math.max(1, Math.round((blocks * BLOCK_SECONDS) / 60));
+  const days = Math.round(minutes / 1440);
+
+  const say = (n, unit) => `${n} ${unit}${n === 1 ? '' : 's'}`;
+  if (minutes < 60) return say(minutes, 'minute');
+  if (minutes < 48 * 60) return say(Math.round(minutes / 60), 'hour');
+  return days < 90
+    ? say(days, 'day')
+    : days < 730
+      ? say(Math.round(days / 30.44), 'month')
+      : `${(days / 365.25).toFixed(1).replace(/\.0$/, '')} years`;
+}
+
+export const short = (a) => `${a.slice(0, 7)}…${a.slice(-5)}`;
+export const explain = (e) => e?.message || 'Something went wrong.';
+
+export function toast(message) {
+  $('toast').replaceChildren(h('p', {}, message));
+  clearTimeout(toast.timer);
+  toast.timer = setTimeout(() => $('toast').replaceChildren(), 5000);
+}
+
+/** A button that runs once at a time and reports any problem. */
+export function action(
+  label,
+  run,
+  { kind = '', disabled = false, busy = 'Working…', lead = null, problem = null } = {},
+) {
+  const button = h('button', { type: 'button', class: kind, disabled }, lead && icon(lead), h('span', {}, label));
+  button.addEventListener('click', async () => {
+    if (button.disabled) return;
+    button.disabled = true;
+    button.lastChild.textContent = busy;
+    if (problem) problem.textContent = '';
+    try {
+      await run();
+    } catch (e) {
+      if (e.quiet) return;
+      if (problem) problem.textContent = explain(e);
+      else toast(explain(e));
+    } finally {
+      button.disabled = disabled;
+      button.lastChild.textContent = label;
+    }
+  });
+  return button;
+}
+
+export const iconButton = (name, label, run) =>
+  h('button', { type: 'button', class: 'icon-button', 'aria-label': label, title: label, onclick: run }, icon(name));
+export const copyButton = (text, what = 'Address') =>
+  iconButton('copy', `Copy ${what.toLowerCase()}`, async () => {
+    try {
+      await copyText(text);
+      toast(`${what} copied.`);
+    } catch {
+      toast('Your browser blocked copying. Select the text instead.');
+    }
+  });
+export function openDialog(title, body, ...buttons) {
+  const d = $('dialog');
+  d.replaceChildren(
+    h('header', {}, h('h2', { id: 'dialog-title' }, title), iconButton('close', 'Close', closeDialog)),
+    h('div', { class: 'body stack' }, body),
+    ...(buttons.length ? [h('footer', {}, buttons)] : []),
+  );
+  if (!d.open) d.showModal();
+}
+
+export const closeDialog = () => $('dialog').close();
+export const button = (label, run, kind = '') => h('button', { type: 'button', class: kind, onclick: run }, label);
+export const rows = (list) =>
+  h(
+    'dl',
+    {},
+    list.filter(Boolean).map(([k, v]) => h('div', {}, h('dt', {}, k), h('dd', { class: 'num' }, v))),
+  );
+export const card = (title, aside, ...body) =>
+  h('section', { class: 'card' }, title && h('div', { class: 'card-head' }, h('h2', {}, title), aside), body);
+export const empty = (name, text, ...more) =>
+  h('div', { class: 'empty' }, h('span', { class: 'round' }, icon(name)), h('p', {}, text), more);
+export function menu(face, label, items, cls = '') {
+  return h(
+    'details',
+    { class: `menu ${cls}` },
+    h('summary', { 'aria-label': label }, face, icon('down')),
+    h('div', { class: 'menu-list' }, items),
+  );
+}
+document.addEventListener('click', (e) => {
+  for (const m of document.querySelectorAll('details.menu[open]'))
+    if (!m.contains(e.target) || e.target.closest('.menu-list a, .menu-list button')) m.open = false;
+});
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape')
+    for (const m of document.querySelectorAll('details.menu[open]')) {
+      m.open = false;
+      m.firstChild.focus();
+    }
+});

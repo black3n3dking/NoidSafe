@@ -1,0 +1,11 @@
+{
+  "name": "noidsafe-desktop",
+  "private": true,
+  "scripts": {
+    "build": "tauri build",
+    "dev": "tauri dev"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2"
+  }
+}

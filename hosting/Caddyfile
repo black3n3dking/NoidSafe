@@ -1,0 +1,15 @@
+# Https for NoidSafe. The server limits every visitor separately, so it must learn the real address of each one.
+# Behind Cloudflare, set TRUSTED_PROXIES to its published ranges (https://www.cloudflare.com/ips/), separated by spaces, and let the
+# firewall accept web traffic only from them. Without that, all visitors would look like one.
+{
+	servers {
+		trusted_proxies static {$TRUSTED_PROXIES:127.0.0.1/32}
+		client_ip_headers CF-Connecting-IP
+	}
+}
+
+{$DOMAIN} {
+	reverse_proxy node:4747 {
+		header_up X-Forwarded-For {client_ip}
+	}
+}

@@ -1,0 +1,9 @@
+build/
+gen/
+node_modules/
+target/
+app/public/core.wasm
+app/public/js/words.js
+app/test/vectors.json
+package-lock.json
+*.md

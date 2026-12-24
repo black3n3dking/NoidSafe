@@ -1,0 +1,144 @@
+// The reminder to protect the money goes away only after proof, passwords must be hard to guess, and codes cannot pretend.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { covered, safesState, wordsState } from '../public/js/backup.js';
+import { lockKey, newKey, openBackup, sealBackup, weakPassword } from '../public/js/keys.js';
+import { Store } from '../public/js/store.js';
+import { createServer } from '../server.js';
+
+const memory = () => {
+  const m = new Map();
+  return { getItem: (k) => m.get(k) ?? null, setItem: (k, v) => m.set(k, v), removeItem: (k) => m.delete(k) };
+};
+
+const safe = (id, limit = 5) => ({ id, network: 'node', terms: { limit } });
+const DAY = 86_400_000;
+
+test('saving is not enough: the safes file counts only once it was opened and holds everything', () => {
+  const store = new Store(memory());
+  const accounts = [{ index: 0 }];
+
+  assert.ok(safesState(store, [], accounts).ok, 'without safes there is nothing to save');
+  let safes = [safe('a')];
+  let s = safesState(store, safes, accounts);
+  assert.deepEqual([s.ok, s.kept, s.old], [false, false, false]);
+  store.write('backup.keptOf', s.contents);
+  s = safesState(store, safes, accounts);
+  assert.deepEqual([s.ok, s.kept], [false, true], 'saved, not proven');
+  store.write('backup.of', s.contents);
+  store.write('backup.checked', Date.now());
+  assert.ok(safesState(store, safes, accounts).ok);
+  safes = [...safes, safe('b')];
+  s = safesState(store, safes, accounts);
+  assert.deepEqual([s.ok, s.old], [false, true], 'a new safe asks for a new file');
+  assert.equal(safesState(store, [safe('a')], [...accounts, { index: 1 }]).ok, false, 'and so does a new account');
+  // An older version marked this as done after a click on Copy. That is asked for again.
+  const old = new Store(memory());
+  old.write('backup.of', safesState(old, [safe('a')], accounts).contents);
+  assert.deepEqual(
+    [safesState(old, [safe('a')], accounts).ok, safesState(old, [safe('a')], accounts).kept],
+    [false, true],
+  );
+});
+
+test('an old, foreign or damaged safes file is never accepted as proof', async () => {
+  const key = newKey();
+  const accounts = [{ index: 0 }];
+  const one = await sealBackup(key, { v: 1, accounts, safes: [safe('a')] });
+
+  assert.ok(covered(await openBackup(key, one), [safe('a')], accounts));
+  assert.ok(!covered(await openBackup(key, one), [safe('a'), safe('b', 6)], accounts));
+  assert.ok(!covered(await openBackup(key, one), [safe('a', 6)], accounts), 'same name, other rules');
+  assert.ok(!covered(await openBackup(key, one), [safe('a')], [...accounts, { index: 1 }]));
+  for (const junk of [null, {}, { safes: [null], accounts: [null] }]) assert.ok(!covered(junk, [safe('a')], accounts));
+  await assert.rejects(openBackup(newKey(), one), /other words/);
+  await assert.rejects(openBackup(key, one.slice(0, -12)));
+  await assert.rejects(openBackup(key, one.slice(0, 60) + (one[60] === 'A' ? 'B' : 'A') + one.slice(61)));
+});
+
+test('the words are asked for again after a month, then twice a year', () => {
+  const store = new Store(memory());
+  const now = Date.now();
+
+  assert.deepEqual(wordsState(store, now), { ok: false, checked: 0, due: false });
+  store.write('backedUp', true);
+  store.write('words.checked', now);
+  assert.equal(wordsState(store, now + 29 * DAY).due, false);
+  assert.equal(wordsState(store, now + 31 * DAY).due, true);
+  store.write('words.later', now + 38 * DAY);
+  assert.equal(wordsState(store, now + 32 * DAY).due, false);
+  store.write('words.checked', now + 39 * DAY);
+  store.write('words.again', true);
+  assert.equal(wordsState(store, now + 39 * DAY + 100 * DAY).due, false);
+  assert.equal(wordsState(store, now + 39 * DAY + 190 * DAY).due, true);
+  const old = new Store(memory());
+  old.write('backedUp', true); // from a version that kept no date
+  assert.deepEqual(wordsState(old, now), { ok: true, checked: 0, due: false });
+  assert.equal(wordsState(old, now + 31 * DAY).due, true);
+});
+
+test('passwords that a thief tries first are refused', async () => {
+  for (const p of [
+    'short',
+    '12345678',
+    '11111111',
+    'aaaaaaaaaa',
+    'password',
+    'Password1!',
+    'p@ssw0rd2026',
+    'qwertyuiop'.slice(0, 6) + '1234',
+    'abcdefgh',
+    'abababab',
+    '87654321',
+    '19901225',
+    'iloveyou',
+    'NoidSafe2026',
+    'kenya2026',
+    'Bitcoin123',
+  ]) {
+    assert.ok(weakPassword(p), p);
+    await assert.rejects(lockKey(newKey(), p));
+  }
+  for (const p of [
+    'correct horse battery',
+    'mango river lamp seven',
+    'tR7#kq9Lw2',
+    'family practice words',
+    'test password',
+    'Watoto wangu wawili',
+    'masterful giraffe',
+  ])
+    assert.equal(weakPassword(p), null, p);
+});
+
+test('the server sends every protection header and counts one home as one visitor', async (t) => {
+  const app = createServer({ nodeUrls: ['http://127.0.0.1:1'], proxy: true, limits: { calls: 2, callsPerSecond: 0 } });
+  const base = await new Promise((r) => app.listen(0, '127.0.0.1', () => r(`http://127.0.0.1:${app.address().port}`)));
+  t.after(() => {
+    app.close();
+    app.closeAllConnections();
+  });
+  const page = await fetch(base);
+  for (const [k, v] of [
+    ['content-security-policy', /default-src 'none'.*frame-ancestors 'none'/],
+    ['strict-transport-security', /max-age=63072000/],
+    ['x-content-type-options', /nosniff/],
+    ['permissions-policy', /camera=\(\)/],
+    ['referrer-policy', /no-referrer/],
+  ])
+    assert.match(page.headers.get(k), v);
+
+  const ask = (from) =>
+    fetch(`${base}/rpc`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-forwarded-for': from },
+      body: '[{"method":"price","params":[]}]',
+    }).then((r) => r.status);
+
+  assert.equal(await ask('2001:db8:1:2::1'), 200);
+  assert.equal(await ask('2001:db8:1:2:ffff::9'), 200);
+  assert.equal(await ask('2001:db8:1:2:abcd:1:2:3'), 429, 'another address of the same home');
+  assert.equal(await ask('2001:db8:1:3::1'), 200);
+  assert.equal(await ask('203.0.113.7'), 200);
+  assert.equal(await ask('203.0.113.8'), 200);
+});

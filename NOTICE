@@ -1,0 +1,6 @@
+NoidSafe
+Copyright 2026 The NoidSafe authors
+
+The wallet core (core/, app/public/core.wasm, and the Windows app) contains compiled code of Parano1d, and the Windows app
+comes with the Parano1d node. Both are used under the Apache License 2.0. The notices of Parano1d and of the works it is
+based on are in desktop/bin/PARANO1D-NOTICE, and its licence is in desktop/bin/PARANO1D-LICENSE.

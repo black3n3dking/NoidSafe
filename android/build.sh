@@ -1,0 +1,76 @@
+#!/usr/bin/env bash
+# Builds the Android app with the SDK's own tools. No Gradle needed.
+#   ./build.sh https://your-noidsafe-server        release (unsigned unless KEYSTORE, KEY_ALIAS and KEYSTORE_PASS are set)
+#   ./build.sh http://10.0.2.2:4747 debug          test build for the emulator, using a server on this computer
+set -euo pipefail
+cd "$(dirname "$0")"
+
+SERVER=${1:?server address}
+KIND=${2:-release}
+SDK=${ANDROID_HOME:-$LOCALAPPDATA/Android/Sdk}
+TOOLS=$SDK/build-tools/36.0.0
+JAR=$SDK/platforms/android-36/android.jar
+OUT=build/$KIND
+
+if [ "$KIND" != debug ] && [[ "$SERVER" != https://* ]]; then
+  echo "A release needs an https server."
+  exit 1
+fi
+
+# The web app, with the address of its server. The phone needs no service worker.
+mkdir -p "$OUT"/{gen/app/noidsafe,assets,classes,res/xml}
+rm -rf "$OUT"/assets/public "$OUT"/classes/*
+cp -r ../app/public "$OUT"/assets/public
+rm -f "$OUT"/assets/public/sw.js
+cat > "$OUT"/assets/public/js/config.js <<EOF
+export const SERVER = '$SERVER';
+EOF
+
+# What the app may load and reach.
+CSP="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self'"
+CSP="$CSP; connect-src 'self' https: $SERVER; worker-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'"
+cat > "$OUT"/gen/app/noidsafe/BuildInfo.java <<EOF
+package app.noidsafe;
+
+final class BuildInfo {
+  static final String CSP = "$CSP";
+}
+EOF
+
+# Only the test build may talk to a server without https.
+CLEAR=false
+DEBUG=()
+if [ "$KIND" = debug ]; then
+  CLEAR=true
+  DEBUG=(--debug-mode)
+fi
+cat > "$OUT"/res/xml/network.xml <<EOF
+<network-security-config><base-config cleartextTrafficPermitted="$CLEAR"/></network-security-config>
+EOF
+
+# Pictures and texts, then the code, then everything in one file.
+"$TOOLS"/aapt2 compile --dir res -o "$OUT"/res.zip
+"$TOOLS"/aapt2 compile --dir "$OUT"/res -o "$OUT"/network.zip
+"$TOOLS"/aapt2 link -o "$OUT"/base.apk -I "$JAR" --manifest AndroidManifest.xml "${DEBUG[@]}" "$OUT"/res.zip "$OUT"/network.zip
+
+javac -Xlint:-options -source 11 -target 11 -classpath "$JAR" -d "$OUT"/classes \
+  src/app/noidsafe/*.java "$OUT"/gen/app/noidsafe/*.java
+java -cp "$TOOLS"/lib/d8.jar com.android.tools.r8.D8 --release --min-api 28 --lib "$JAR" \
+  --output "$OUT" "$OUT"/classes/app/noidsafe/*.class
+
+(cd "$OUT" && jar uf base.apk classes.dex assets)
+"$TOOLS"/zipalign -f 4 "$OUT"/base.apk "$OUT"/NoidSafe.apk
+
+sign() { java -jar "$TOOLS"/lib/apksigner.jar sign "$@" "$OUT"/NoidSafe.apk; }
+
+if [ "$KIND" = debug ]; then
+  # A throwaway key for this computer. Its password protects nothing.
+  [ -f build/debug.keystore ] || keytool -genkeypair -keystore build/debug.keystore -storepass android -keypass android \
+    -alias debug -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=NoidSafe test build" 2>/dev/null
+  sign --ks build/debug.keystore --ks-pass pass:android
+elif [ -n "${KEYSTORE:-}" ]; then
+  sign --ks "$KEYSTORE" --ks-key-alias "$KEY_ALIAS" --ks-pass env:KEYSTORE_PASS
+else
+  echo "Not signed. Set KEYSTORE, KEY_ALIAS and KEYSTORE_PASS to sign it."
+fi
+ls -l "$OUT"/NoidSafe.apk

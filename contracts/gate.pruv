@@ -1,0 +1,29 @@
+// Stage 2. Key B approves the released money, which can only go to the fixed beneficiary.
+// If B never approves, the recovery key takes it back at the deadline.
+contract NoidGate {
+    param cosigner: address;
+    param beneficiary: address;
+    param recovery: address;
+    param refund_at: u64;
+    param max_fee: u64;
+
+    policy {
+        claim_authority = cosigner;
+        recovery_authority = recovery;
+        claim_recipient = beneficiary;
+        recovery_recipient = recovery;
+        deadline_height = refund_at;
+        max_fee_micronoid = max_fee;
+        max_payout_micronoid = 0;
+        min_retained_micronoid = 0;
+        claim_can_continue = false;
+        claim_can_close = true;
+        recovery_can_continue = false;
+        recovery_can_close = true;
+        unrestricted_payout_recipient = false;
+    }
+
+    call {
+        require terminal;
+    }
+}

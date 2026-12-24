@@ -1,0 +1,386 @@
+// Full family scenario on the practice network, and the local relay in front of a stand-in node.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import http from 'node:http';
+import { readFileSync } from 'node:fs';
+import { demoTransport } from '../public/js/demo.js';
+import { Network, nodeTransport } from '../public/js/network.js';
+import { Store, settled, readSafe, readShareCode, shareCode, validateRecord } from '../public/js/store.js';
+import { DAY_BLOCKS, NO_CAP, NOID, buildSafe } from '../public/js/safe.js';
+import { createServer } from '../server.js';
+
+const memory = () => {
+  const m = new Map();
+  return { getItem: (k) => m.get(k) ?? null, setItem: (k, v) => m.set(k, v) };
+};
+
+const fresh = () => {
+  let s;
+  return demoTransport(
+    () => s,
+    (v) => {
+      s = v;
+    },
+  );
+};
+
+async function family(rpc, signerCount = 2) {
+  const net = new Network(rpc);
+  const store = new Store(memory());
+
+  const { height, addresses } = await net.status();
+  const [parent, child, aunt, uncle, recovery] = addresses.map((a) => a.address);
+
+  const terms = {
+    beneficiary: child,
+    recovery,
+    signers: [aunt, uncle].slice(0, signerCount),
+    start: height,
+    period: DAY_BLOCKS,
+    endHeight: height + 365 * DAY_BLOCKS,
+    limit: 10 * NOID,
+    maxFee: NOID / 10,
+    maxRequest: NO_CAP,
+  };
+
+  const record = validateRecord({ name: 'Test', network: 'demo', terms, names: {}, states: [] });
+  store.save(record);
+  await rpc('walletSetActiveAddress', [0]);
+  await net.fund(buildSafe(terms).definition, 1000 * NOID);
+  const view = async () => readSafe(net, store, record, (await net.status()).height);
+
+  const act = async (who, coin, action) => {
+    await rpc('walletSetActiveAddress', [who]);
+    const r = await net.submit(coin, action, await net.preview(coin, action));
+    if (r.successor && coin.available !== undefined) store.addState(record, r.successor.state);
+    return r;
+  };
+
+  const balance = async (who) => {
+    await rpc('walletSetActiveAddress', [who]);
+    return (await net.status()).balance;
+  };
+
+  return { net, store, record, terms, view, act, balance, rpc, a: { parent, child, aunt, uncle, recovery } };
+}
+
+test('a family uses a safe from start to finish', async () => {
+  const f = await family(fresh());
+  let v = await f.view();
+  assert.equal(v.total, 1000 * NOID);
+
+  await f.act(1, v.coins[0], { payout: { address: f.a.child, amount: 6 * NOID } });
+  assert.equal(await f.balance(1), 6 * NOID);
+  v = await f.view();
+  assert.ok(v.coins[0].available < 4 * NOID);
+  await assert.rejects(f.act(1, v.coins[0], { payout: { address: f.a.child, amount: 6 * NOID } }));
+  await assert.rejects(f.act(1, v.coins[0], { payout: { address: f.a.child, amount: 50 * NOID } }));
+  await assert.rejects(f.act(1, v.coins[0], { terminal: true }));
+  await assert.rejects(f.act(2, v.coins[0], { payout: { address: f.a.aunt, amount: NOID } }));
+
+  await f.act(1, v.coins[0], { payout: { address: v.built.gates[0].address, amount: 50 * NOID } });
+  v = await f.view();
+  assert.deepEqual(
+    v.requests.map((r) => [r.stage, r.signer]),
+    [[0, f.a.aunt]],
+  );
+  await assert.rejects(f.act(3, v.requests[0], { terminal: true }), 'uncle cannot sign before aunt');
+  await assert.rejects(f.act(1, v.requests[0], { terminal: true }), 'child cannot approve');
+  await f.act(2, v.requests[0], { terminal: true });
+  v = await f.view();
+  assert.deepEqual(
+    v.requests.map((r) => r.stage),
+    [1],
+  );
+  assert.deepEqual(
+    v.queue.map((t) => [t.amount, t.stage, t.steps.map((s) => [s.what, s.by])]),
+    [
+      [
+        50 * NOID,
+        1,
+        [
+          ['Created', f.a.child],
+          ['Confirmed (1/2)', f.a.aunt],
+        ],
+      ],
+    ],
+  );
+  assert.deepEqual(
+    v.history.map((t) => t.kind),
+    ['payment'],
+  );
+  assert.equal(await f.balance(1), 6 * NOID);
+  await f.act(3, v.requests[0], { terminal: true });
+  v = await f.view();
+  assert.equal(v.requests.length + v.queue.length, 0);
+  assert.deepEqual(
+    v.history.map((t) => [t.kind, t.status, t.steps.at(-1).what]),
+    [
+      ['request', 'done', 'Executed'],
+      ['payment', 'done', 'Paid within the limit'],
+    ],
+  );
+  assert.ok((await f.balance(1)) > 55.9 * NOID);
+
+  f.rpc.skip(DAY_BLOCKS);
+  v = await f.view();
+  assert.equal(v.coins[0].available, 10 * NOID);
+  await assert.rejects(f.act(4, v.coins[0], { terminal: true }), 'recovery must wait for the end date');
+  f.rpc.skip(366 * DAY_BLOCKS);
+  v = await f.view();
+  await assert.rejects(f.act(1, v.coins[0], { payout: { address: f.a.child, amount: NOID } }));
+  await f.act(4, v.coins[0], { terminal: true });
+  assert.ok((await f.balance(4)) > 943 * NOID);
+  v = await f.view();
+  assert.equal(v.total, 0);
+  assert.equal(v.history[0].kind, 'collect');
+});
+
+test('requests of the same size keep separate records, and unapproved ones are recovered', async () => {
+  const f = await family(fresh());
+  for (let i = 0; i < 3; i++)
+    await f.act(1, (await f.view()).coins[0], {
+      payout: { address: (await f.view()).built.gates[0].address, amount: 50 * NOID },
+    });
+  await f.act(2, (await f.view()).queue[1].coin, { terminal: true });
+  let v = await f.view();
+  assert.deepEqual(v.queue.map((t) => t.stage).sort(), [0, 0, 1]);
+  await f.act(3, v.queue.find((t) => t.stage === 1).coin, { terminal: true });
+  f.rpc.skip(366 * DAY_BLOCKS);
+  await f.act(4, (await f.view()).queue[0].coin, { terminal: true });
+  v = await f.view();
+  assert.equal(v.queue.length, 1);
+  assert.deepEqual(v.history.map((t) => t.status).sort(), ['done', 'recovered']);
+  // Someone who only has the shared code, with no records, still sees what is waiting.
+  const { buildTransactions } = await import('../public/js/history.js');
+  assert.equal(buildTransactions(f.record, v.built, [], [[], []], v.requests).queue.length, 1);
+});
+
+test('shared codes carry the safe and cannot be tampered into a different one', async () => {
+  const f = await family(fresh());
+  f.record.names[f.a.aunt] = 'Aunt \u202e Amina';
+  const back = readShareCode(shareCode(f.record));
+  assert.equal(back.id, f.record.id);
+  assert.equal(back.names[f.a.aunt], 'Aunt  Amina');
+  assert.notEqual(validateRecord({ ...f.record, terms: { ...f.terms, limit: 11 * NOID } }).id, f.record.id);
+  for (const bad of ['', 'noidsafe1:', 'noidsafe1:!!!', 'hello', shareCode(f.record).slice(0, -9)])
+    assert.throws(() => readShareCode(bad));
+  assert.throws(() => validateRecord({ ...f.record, terms: { ...f.terms, signers: [f.a.child] } }));
+});
+
+test('a node that lies about terms or previews is caught', async () => {
+  const f = await family(fresh());
+  const coin = (await f.view()).coins[0];
+  await f.rpc('walletSetActiveAddress', [1]);
+
+  const lying = (change) =>
+    new Network(async (m, p) => {
+      const r = await f.rpc(m, p);
+      return m === change.on ? change.with(r) : r;
+    });
+
+  const pay = { payout: { address: f.a.child, amount: NOID } };
+  await assert.rejects(
+    lying({ on: 'walletWatchObject', with: (r) => ({ ...r, address: f.a.aunt }) }).preview(coin, pay),
+    /disagrees/,
+  );
+  await assert.rejects(
+    lying({ on: 'previewObjectCall', with: (r) => ({ ...r, payout: { ...r.payout, address: f.a.aunt } }) }).preview(
+      coin,
+      pay,
+    ),
+    /does not match/,
+  );
+  await assert.rejects(
+    lying({
+      on: 'previewObjectCall',
+      with: (r) => ({ ...r, successor: { ...r.successor, address: f.a.aunt } }),
+    }).preview(coin, pay),
+    /does not match/,
+  );
+  const reviewed = await f.net.preview(coin, pay);
+  await assert.rejects(f.net.submit(coin, pay, { ...reviewed, fee: reviewed.fee - 1 }), /changed/);
+});
+
+test('the server only relays public methods, and other websites cannot use it', async (t) => {
+  const seen = [];
+
+  const node = http.createServer(async (req, res) => {
+    let body = '';
+    for await (const c of req) body += c;
+    const { id, method } = JSON.parse(body);
+    seen.push({ method, origin: req.headers.origin });
+    res.end(
+      `{"jsonrpc":"2.0","id":${id},"result":${method.endsWith('getSlotsByOwner') ? '[{"slot_index":1,"creation_id":18446744073709551615,"value":5}]' : '{"tip_height":7}'}}`,
+    );
+  });
+
+  const listen = (s) => new Promise((r) => s.listen(0, '127.0.0.1', () => r(s.address().port)));
+
+  const app = createServer({
+    nodeUrls: ['http://127.0.0.1:1', `http://127.0.0.1:${await listen(node)}`],
+    origins: ['https://app.example'],
+    prover: null,
+    limits: { calls: 120, callsPerSecond: 0 },
+  });
+
+  const base = `http://127.0.0.1:${await listen(app)}`;
+  t.after(() => {
+    node.close();
+    app.close();
+    node.closeAllConnections();
+    app.closeAllConnections();
+  });
+
+  const send = (body, headers = {}, path = '/rpc') =>
+    fetch(base + path, {
+      method: 'POST',
+      body: JSON.stringify(body),
+      headers: { 'content-type': 'application/json', ...headers },
+    });
+
+  const rpc = nodeTransport({ base });
+  const ok = [{ method: 'getContractProtocol', params: [] }];
+
+  // The first node is down, so the second answers. Twenty visitors asking together cost one question.
+  const many = await Promise.all(Array.from({ length: 20 }, () => rpc('getContractProtocol')));
+  assert.ok(many.every((x) => x.tip_height === 7));
+  assert.equal(seen.length, 1);
+  assert.equal((await rpc('getSlotsByOwner', ['o1']))[0].creation_id, '18446744073709551615');
+  assert.ok(
+    seen.every((s) => s.origin === undefined),
+    'the node rejects requests that carry an origin',
+  );
+  const count = seen.length;
+  for (const method of [
+    'walletSend',
+    'walletCallObject',
+    'walletGetBalance',
+    'walletExportSecret',
+    'stop',
+    'constructor',
+    '__proto__',
+  ])
+    assert.match((await (await send([{ method, params: [] }])).json())[0].error, /does not use/);
+  assert.equal((await send(ok, { origin: 'https://evil.example' })).status, 403);
+  const guest = await send(ok, { origin: 'https://app.example' });
+  assert.equal(guest.headers.get('access-control-allow-origin'), 'https://app.example');
+  assert.equal((await send(ok, { 'content-type': 'text/plain' })).status, 415);
+  for (const bad of [{}, [], Array(65).fill(ok[0])]) assert.equal((await send(bad)).status, 400);
+  assert.equal((await send({ pad: 'x'.repeat(2_200_000) })).status, 413);
+  assert.equal(
+    (
+      await fetch(`${base}/prove`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/octet-stream' },
+        body: 'x',
+      })
+    ).status,
+    503,
+  );
+  await send(Array(60).fill(ok[0]));
+  assert.equal((await send(Array(60).fill(ok[0]))).status, 429);
+  assert.ok(seen.length <= count + 2);
+
+  const rebind = await new Promise((r) =>
+    http.get(`${base}/`, { headers: { host: 'evil.example' } }, (x) => {
+      x.resume();
+      r(x.statusCode);
+    }),
+  );
+
+  assert.equal(rebind, 403);
+  for (const p of ['/..%2fserver.js', '/%2e%2e/package.json', '/nope.js'])
+    assert.notEqual((await fetch(base + p)).status, 200);
+});
+
+test('the Windows app stays quick when the cloud or its own node is slow or gone', async () => {
+  const { either } = await import('../public/js/network.js');
+
+  const say = (v, ms) => () => new Promise((yes) => setTimeout(yes, ms, v));
+  const fail = (props) => () => Promise.reject(Object.assign(new Error('no'), props));
+  const never = () => new Promise(() => {});
+
+  let asked = 0;
+
+  const count = (f) => () => {
+    asked++;
+    return f();
+  };
+
+  const time = async (p) => {
+    const t = Date.now();
+    return [await p, Date.now() - t];
+  };
+
+  assert.equal(await either(say('cloud', 5), count(say('node', 5)), 100), 'cloud');
+  await new Promise((r) => setTimeout(r, 150));
+  assert.equal(asked, 0, 'a quick first answer asks nobody else');
+  let [v, ms] = await time(either(fail({ offline: true }), say('node', 5), 1000));
+  assert.equal(v, 'node');
+  assert.ok(ms < 300, 'gone: no waiting');
+  [v, ms] = await time(either(never, say('node', 5), 100));
+  assert.equal(v, 'node');
+  assert.ok(ms < 400, 'hanging: takes over');
+  assert.equal(await either(fail({ code: 'unsupported' }), say('node', 5), 100), 'node');
+  await assert.rejects(either(fail({}), count(say('node', 5)), 100), /no/); // a refusal is an answer
+  assert.equal(asked, 0);
+  await assert.rejects(either(fail({ offline: true }), fail({ code: 'unsupported' }), 100), (e) => e.offline === true);
+});
+
+test('a new safe opens at once and is never called lost while its money is on its way', () => {
+  const kept = new Map();
+  const store = new Store({ getItem: (k) => kept.get(k) ?? null, setItem: (k, v) => kept.set(k, v) });
+
+  const me = JSON.stringify(JSON.parse(readFileSync(new URL('./vectors.json', import.meta.url)))).match(
+    /o1[a-z0-9]{50,}/,
+  )[0];
+  const record = validateRecord({
+    name: 'Mine',
+    network: 'node',
+    states: [],
+    terms: {
+      beneficiary: me,
+      recovery: me,
+      signers: [],
+      start: 1000,
+      period: 86_400,
+      endHeight: 10_520_200,
+      limit: 590_000,
+      maxFee: 100_000,
+      maxRequest: 590_000,
+    },
+  });
+
+  const deposit = { kind: 'deposit', amount: 72e6, status: 'done' };
+  const none = { coins: [], total: 0, queue: [], history: [deposit] };
+  const full = { ...none, coins: [{ amount: 72e6 }], total: 72e6 };
+
+  const at = (view, height, book) => settled(store, record, view, height, book);
+  // Someone who only has the code, moments after the safe was made.
+  assert.equal(at({ ...none, history: [] }, 1001).place, 'arriving');
+  assert.equal(at({ ...none, history: [] }, 9000).place, 'lost');
+  // The person who made it. The record of the payment used to be mistaken for news, which showed "Finding your safe".
+  store.write(`funding.node.${record.id}`, [{ amount: 72e6, height: 1001, txid: 'ab', by: me }]);
+
+  const waiting = { pending: [{ txid: 'ab' }], activity: [] };
+  const first = at(none, 1000, waiting);
+
+  assert.deepEqual([first.place, first.total, first.history[0].status], ['arriving', 72e6, 'arriving']);
+  assert.equal(at(none, 1100, waiting).place, 'arriving', 'a busy network can take long');
+  assert.equal(
+    at(none, 1002, { pending: [], activity: [{ txid: 'ab', status: 'done' }] }).place,
+    'arriving',
+    'confirmed, but not read yet',
+  );
+  const failed = at(none, 1200, { pending: [], activity: [{ txid: 'ab', status: 'expired' }] });
+  assert.deepEqual([failed.place, failed.total], ['failed', 0]);
+  // Seen once: a gap between two answers keeps the last numbers, and only a lasting gap starts a search.
+  assert.equal(at(full, 1003).place, 'here');
+  store.write(`last.${record.id}`, full);
+  assert.deepEqual([at(none, 1004).place, at(none, 1004).total], ['settling', 72e6]);
+  assert.equal(at(full, 1005).place, 'here');
+  assert.equal(at(none, 1006).place, 'settling');
+  assert.equal(at(none, 1009).place, 'lost');
+  assert.equal(at({ ...none, history: [{ kind: 'collect' }] }, 1010).place, 'here');
+});

@@ -1,0 +1,87 @@
+# NoidSafe security
+
+Found a problem? Write to info@noidsafe.com and please give us time to fix it before telling others. Never send recovery words.
+
+**No outside expert has audited NoidSafe yet.** Everything below comes from the project's own tests. Until an independent audit is done, only put in what you can afford to lose.
+
+## If one account is hacked
+
+There is no shared pot, no owner, no administrator and no upgrade switch. Every safe is a contract of its own, with its own address made from its own rules.
+
+| Somebody gets… | They can take | They cannot |
+|---|---|---|
+| One person's 24 words or unlocked wallet | That wallet, and up to the limit from safes that are for that person (each deposit in a safe has its own limit). From the end date also what is left, if that person was chosen to get it | Touch any other family, or raise the limit |
+| One guardian's key | Nothing by itself. It can approve a waiting request, but the money still only moves on to the next guardian or to the person the safe is for | Pay themselves |
+| The person's key **and every guardian's key** | The whole safe | Touch any other safe |
+| The NoidSafe server | No money for itself. It can refuse to work, show a wrong balance or history, and see which addresses are asked about. If it lies without a break for more than three hours, or says that a payment arrived which it holds back, somebody may send it again | Sign, change a payment, move the dates of a safe by more than a few days, open a list, or learn a key |
+| A copy of the stored lists | No money. It shows which addresses use NoidSafe, because the card of an address holds that address | Open a list or a note, or see a name, a safe or an amount |
+| **The code on the website** | Wallets that are used on the website while the altered code is live | Reach the Windows and Android apps, which carry their own code |
+| A safe code | Nothing. It shows a safe's rules and balance | Move money |
+| A safes file | Nothing. It is encrypted, and only the 24 words open it | Move money |
+
+## Compared with Safe (formerly Gnosis Safe)
+
+| | Safe | NoidSafe |
+|---|---|---|
+| In use since | 2018, with very large sums | 2026, almost no real use |
+| Outside audits | Many, plus formal verification and a bug bounty | **None yet** |
+| Contract code | Shared by all safes, extendable with modules and guards | Separate rules in each safe, at most 16 steps, nothing to add or replace |
+| Changing owners after a stolen key | Yes | **No. The rules are fixed for good** |
+| Approvals | Any number out of the owners | Every guardian, one after another |
+| Spending limit | Optional module | Built into every safe |
+| Keys on a separate hardware device | Yes | **Not possible yet on Parano1d** |
+
+Safe's contracts were not what failed in the Bybit theft of February 2025. Attackers changed the code of its website, so people approved something other than what they saw. That is why NoidSafe's strongest form is the Windows app: its code is on your computer, and it reads the blockchain through its own node.
+
+## What protects a payment
+
+1. The app works out the transaction itself, reads recipient, amount and fee back from the finished bytes, and refuses any difference from what was asked.
+2. It checks what the network says about a safe against its own copy of the rules.
+3. The current block must fit the device's clock, or the built-in node on Windows. The end and the next reset of a safe are block numbers, so this keeps them honest.
+4. Blocks move on while you read, so a payment is worked out again when you press Send. It is only signed if recipient and amount are the same and the fee is not higher.
+5. A signed payment is written down before it leaves. If the server says it failed, the next attempt uses one of the same coins, so the network can only ever accept one of them. If those coins are gone but the network knows nothing of the payment, the app sends nothing more until it is certain, for three hours at most. A safe with several deposits waits just as long before it pays from another one, and always until the last payment from it is confirmed. The same happens if two of your devices pay at the same moment. After that the first payment is no longer valid. The attempt is still remembered for a month, and the app warns before the next payment if its coins turn out to be spent.
+6. The server that helps with the heavy step receives a masked job. Its answer is limited in size and verified with Parano1d's official code before anything is sent.
+
+The key is encrypted with your password (AES-256-GCM, PBKDF2-SHA256 with 600,000 rounds, the OWASP recommendation) and never leaves the device. Common passwords, simple patterns and single words are refused, but no list catches every weak one, so use three or four random words. The wallet locks after ten quiet minutes, also when the device slept meanwhile. Windows and Android keep the 24 words out of screenshots.
+
+## What protects your privacy
+
+- **Your list of safes, accounts and contacts** is encrypted on your device (AES-256-GCM) with a key made from your 24 words, before it is stored online. The server keeps it under the hash of a second secret, also made from the words, so nobody who copies the storage can look up whose it is. Switching this off in Wallet settings deletes the online copy. Do that on each of your devices, because another one that still keeps the list online puts it back.
+- **Telling others about a safe.** Your app seals the safe's code for each person it names (X25519, AES-256-GCM). Their public key is on a card, signed by their own wallet in a form that no payment has. Your app checks it, so neither the server nor a stranger can put a different key in its place. A new safe is only added after the person has agreed, and a note cannot change a safe that is already there. Anybody who knows an address can ask whether it has a card, and so whether it uses NoidSafe.
+- **What a server can still see:** the internet address of a visitor, the wallet and safe addresses the app asks the blockchain about, and how often. While you use it, it could also connect your list with your addresses, though it cannot open the list. It writes no log of any of this. The Windows app can use only its own node (Settings). Until that node has caught up, a Windows app without a NoidSafe server asks two public nodes, `rpc1` and `rpc2.no1dwallet.tech`.
+- **On your own device** the list is not encrypted, because the app shows it before you type your password. Lock the device itself.
+- X25519 protects the note about a safe, never money. If it were broken one day, somebody who had kept such a note could read the rules of that safe.
+
+## What we test
+
+| Test | Result on 24 December 2026 |
+|---|---|
+| `app/test/attack.test.js`: random calls by a thief who has the person's key, judged by our rules and by Parano1d's official code | 63,000 calls. Never more than the limit, both agree. In one harmless case (collecting exactly nothing after the end) ours is stricter |
+| Same file: calls on money that waits for a guardian | 7,200 calls. It only went forward to the person, or back at the end |
+| Same file: one changed bit in a real signed payment | 1,000 of 1,000 refused |
+| Same file: a stolen account against another family, another role, a repeated payment | All refused |
+| `app/test/liar.test.js`: a server that lies about blocks, keeps or hides payments of a wallet or a safe, loses answers, raises fees or sends oversized answers | Nothing was paid twice |
+| `app/test/lists.test.js`: the online list, two devices, a lost server, deletion | All pass |
+| `app/test/lists-attacks.test.js`: copied storage, false cards, a payment used as a card, floods of notes | All refused |
+| `app/test/wallet.test.js`: real proofs, a dishonest prover, lost records, words, expired payments | All pass |
+| `app/test/protect.test.js`: backups, passwords, server headers and limits | All pass |
+| Known holes in all third-party packages (OSV database) | None. Four are no longer maintained: `bincode`, which comes with Parano1d's code, and three `zbus`/`zvariant` packages that only Linux uses |
+
+Run them with `cd app && npm test`.
+
+## What we know is not solved
+
+- **A stolen key cannot be replaced.** The thief keeps getting the limit until the safe ends. A lost key without the 24 words means nobody can use the limit until the end.
+- **A thief can also be a nuisance.** With the person's key they can push most of a guarded safe into a request. The money stays locked until every guardian approves or the end date comes. Guardians should call the person first; the app says so.
+- **A computer with a virus is not safe** while the wallet is unlocked, as with every wallet without separate hardware.
+- **The website can only be as honest as its server.** `hosting/verify-site.mjs` compares the live site with this source. Use the Windows app for larger amounts.
+- **The online list depends on a server.** If ours is gone, the list is still on your devices, and any of them fills a new server again. Whoever wants a copy of their own can save a safes file.
+- **The Windows installer is not signed** with a publisher certificate yet, so Windows shows a warning. Check the download on the website under “Get the app”, and for larger amounts compare its SHA-256 with `app/public/js/downloads.js` in the public source as well. A website that was tampered with could show a false one.
+- Parano1d itself is young. A fault in the network would affect every safe on it.
+
+## Before large sums
+
+1. An independent audit of the contract, the signing code and the apps.
+2. A public bug bounty.
+3. A publisher certificate for Windows, and an offline signing key for Android.
+4. Replaceable keys and separate signing devices, as soon as Parano1d allows them.

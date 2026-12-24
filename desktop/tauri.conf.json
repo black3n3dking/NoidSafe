@@ -1,0 +1,50 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "NoidSafe",
+  "version": "2.2.1",
+  "identifier": "app.noidsafe.desktop",
+  "build": {
+    "frontendDist": "../app/public"
+  },
+  "app": {
+    "withGlobalTauri": true,
+    "windows": [
+      {
+        "label": "main",
+        "title": "NoidSafe",
+        "width": 1240,
+        "height": 840,
+        "minWidth": 380,
+        "minHeight": 600,
+        "center": true,
+        "additionalBrowserArgs": "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --disable-background-networking --disable-component-update --disable-domain-reliability --no-pings",
+        "decorations": false,
+        "shadow": true
+      }
+    ],
+    "security": {
+      "csp": "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self'; connect-src 'self' ipc: http://ipc.localhost https: http://127.0.0.1:*; worker-src 'self'; base-uri 'none'; form-action 'none'"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["nsis"],
+    "icon": ["icons/32x32.png", "icons/128x128.png", "icons/icon.ico"],
+    "externalBin": ["bin/parano1d"],
+    "resources": {
+      "bin/PARANO1D-LICENSE": "PARANO1D-LICENSE",
+      "bin/PARANO1D-NOTICE": "PARANO1D-NOTICE"
+    },
+    "shortDescription": "Look after them, even when you’re gone",
+    "licenseFile": null,
+    "windows": {
+      "nsis": {
+        "installMode": "currentUser",
+        "compression": "lzma"
+      },
+      "webviewInstallMode": {
+        "type": "downloadBootstrapper"
+      }
+    }
+  }
+}

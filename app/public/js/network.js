@@ -1,0 +1,338 @@
+// One client for both the practice network and a real node. Everything a node returns is checked against local rules.
+import { applyCall, contractAddress, encodeOpening, toHex } from './contract.js';
+import { DAY_BLOCKS, resetOf } from './safe.js';
+
+const PATIENCE = 20_000; // milliseconds for a question
+const PROVING = 45_000; // and for a proof
+const MAX_PROOF = 1 << 20; // bytes, more than ten times a real one
+
+/** Calls made at the same moment travel together, so a screen costs one round trip. */
+export function nodeTransport({ base = '', fetcher = (...a) => fetch(...a) } = {}) {
+  let waiting = [];
+
+  async function flush() {
+    const calls = waiting;
+    waiting = [];
+    try {
+      let response;
+      let body;
+
+      const post = () =>
+        fetcher(`${base}/rpc`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify(calls.map(({ method, params }) => ({ method, params }))),
+          signal: AbortSignal.timeout(PATIENCE),
+        });
+
+      try {
+        response = await post().catch(post); // a connection that went idle fails once; sending the same transaction twice is harmless
+      } catch {
+        throw Object.assign(new Error('You are offline. NoidSafe will reconnect by itself.'), { offline: true });
+      }
+      try {
+        body = await response.json();
+      } catch {
+        throw Object.assign(new Error('The NoidSafe server is not answering.'), { offline: true });
+      }
+      if (!Array.isArray(body))
+        throw Object.assign(new Error(body.error ?? 'The NoidSafe server is not answering.'), {
+          offline: response.status >= 500,
+        });
+      calls.forEach((c, i) => {
+        const a = body[i];
+        if (!a || a.error)
+          c.no(
+            Object.assign(new Error(a?.error ?? 'The server gave no answer.'), {
+              code: a?.code,
+              offline: a?.code === 'offline',
+            }),
+          );
+        else c.yes(a.result);
+      });
+    } catch (e) {
+      for (const c of calls) c.no(e);
+    }
+  }
+
+  return (method, params = []) =>
+    new Promise((yes, no) => {
+      if (waiting.push({ method, params, yes, no }) === 1) setTimeout(flush, 0);
+      else if (waiting.length === 60) flush();
+    });
+}
+
+/** Ask one source, and the other as well if the first is slow or cannot answer. A real answer, even a refusal, always counts. */
+export function either(first, second, wait = 1200) {
+  return new Promise((yes, no) => {
+    let left = 2;
+    let failed = null;
+    let started = false;
+    const cannot = (e) => e?.offline || e?.code === 'offline' || e?.code === 'unsupported';
+
+    const run = (ask, next) =>
+      ask().then(yes, (e) => {
+        if (!cannot(e)) return no(e);
+        if (!failed || e.offline) failed = e;
+        if (--left === 0) no(failed);
+        else next?.();
+      });
+    const other = () => {
+      if (!started) {
+        started = true;
+        clearTimeout(timer);
+        run(second);
+      }
+    };
+
+    const timer = setTimeout(other, wait);
+    run(first, other).finally(() => {
+      if (left === 2) clearTimeout(timer);
+    });
+  });
+}
+
+export const remoteProver =
+  ({ base = '', fetcher = (...a) => fetch(...a) } = {}) =>
+  async (job) => {
+    const post = () =>
+      fetcher(`${base}/prove`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/octet-stream' },
+        body: job,
+        signal: AbortSignal.timeout(PROVING),
+      });
+
+    const r = await post().catch(post);
+    if (!r.ok) throw new Error('The prover is busy.');
+    if (Number(r.headers?.get('content-length')) > MAX_PROOF) throw new Error('The prover sent something else.');
+    const answer = new Uint8Array(await r.arrayBuffer());
+    if (answer.length > MAX_PROOF) throw new Error('The prover sent something else.');
+    return answer;
+  };
+
+const EDGE = 4; // a signed call must still mean the same thing if it is confirmed a few blocks late
+
+const same = (a, b) =>
+  (a?.address ?? null) === (b?.address ?? null) && (a?.amount_micronoid ?? null) === (b?.amount_micronoid ?? null);
+
+function safeNumber(n) {
+  if (!Number.isSafeInteger(n) || n < 0) throw new Error('The node returned a number this app cannot handle safely.');
+  return n;
+}
+
+export class Network {
+  /** `checkHeight` refuses a block number that does not fit the clock. See clock.js. */
+  constructor(rpc, { checkHeight = async () => {} } = {}) {
+    this.rpc = rpc;
+    this.checkHeight = checkHeight;
+    this.registered = new Map();
+  }
+
+  async status() {
+    const [protocol, active, addresses, balance] = await Promise.all(
+      ['getContractProtocol', 'walletActiveAddress', 'walletListAddresses', 'walletGetBalance'].map((m) => this.rpc(m)),
+    );
+
+    if (protocol.abi_version !== 3 || !protocol.runtime_available)
+      throw new Error('The network connection is still catching up. Try again in a minute.');
+
+    const height = safeNumber(protocol.tip_height);
+    await this.checkHeight(height);
+    return {
+      height,
+      active: active.address,
+      addresses,
+      balance: safeNumber(balance.spendable_micronoid),
+      total: safeNumber(balance.balance_micronoid),
+    };
+  }
+
+  /** Some servers offer fewer methods. Those only cost us history, never correctness. */
+  async optional(method, params, otherwise) {
+    try {
+      return await this.rpc(method, params);
+    } catch (e) {
+      if (e.code === 'unsupported') return otherwise;
+      throw e;
+    }
+  }
+
+  /** Give the node the terms so it keeps their history, and insist that it derives the same address we did. */
+  async register(definition) {
+    const opening = toHex(encodeOpening(definition));
+    if (this.registered.has(opening)) return opening;
+    const info = await this.optional('walletWatchObject', [opening], null);
+    if (info && (info.opening_hex !== opening || info.address !== contractAddress(definition)))
+      throw new Error('The node disagrees about these contract terms. Nothing was sent.');
+    if (info) this.registered.set(opening, true);
+    return opening;
+  }
+
+  async coins(definition) {
+    const opening = await this.register(definition);
+    const found = [];
+    for (let from = 0, page = 0; from !== null && page < 20; page++) {
+      const r = await this.rpc('getObjectInstances', [opening, from, 256]);
+      for (const c of r.slots)
+        if (!c.empty)
+          found.push({
+            slot: safeNumber(c.slot_index),
+            creationId: String(c.creation_id),
+            amount: safeNumber(c.value),
+            definition,
+          });
+      from = r.next_slot ?? null;
+    }
+    return found;
+  }
+
+  async knownStates(definition) {
+    const r = await this.optional('walletListObjectStates', [await this.register(definition), null, 64], {
+      states: [],
+    });
+
+    return r.states.filter((x) => x.has_balance).map((x) => x.object.state.map(String));
+  }
+
+  /** Calls this node has kept for these rules, whatever the counters were at the time. */
+  async history(definition) {
+    const opening = await this.register(definition);
+    const found = [];
+
+    for (let cursor = null, page = 0; page < 10; page++) {
+      const r = await this.optional('walletListObjectReceipts', [opening, cursor, 64], {
+        entries: [],
+        next_cursor: null,
+      });
+
+      for (const e of r.entries)
+        if (e.canonical)
+          found.push({
+            height: safeNumber(e.height),
+            txid: String(e.txid),
+            terminal: !!e.terminal,
+            authority: e.authority,
+            recovery: e.height >= definition.deadline_height,
+            input: safeNumber(e.input_micronoid),
+            fee: safeNumber(e.fee_micronoid),
+            retained: safeNumber(e.retained_micronoid),
+            payout: e.payout && { address: e.payout.address, amount: safeNumber(e.payout.amount_micronoid) },
+          });
+      cursor = r.next_cursor;
+      if (!cursor) break;
+    }
+    return found;
+  }
+
+  /** An ordinary payment from this wallet. `amount` may be 'max'. */
+  async previewPay(to, amount) {
+    const p = await this.rpc('walletPreviewPay', [to, amount]);
+    return {
+      txid: p.txid,
+      to,
+      asked: amount,
+      fee: safeNumber(p.fee_micronoid),
+      amount: safeNumber(p.amount_micronoid),
+    };
+  }
+
+  /** Sends what was reviewed. The coins behind it may have moved since, so it is worked out again, and only the same amount for
+   *  the same fee or less may go out without another look. */
+  async pay(seen) {
+    const now = await this.previewPay(seen.to, seen.asked);
+    if (now.fee > seen.fee || now.amount !== seen.amount)
+      throw new Error('The details changed while you were reviewing. Please check them again.');
+    return this.rpc('walletPay', [now.txid]);
+  }
+
+  async fund(definition, amount) {
+    await this.register(definition);
+    return this.pay(await this.previewPay(contractAddress(definition), amount));
+  }
+
+  async preview(coin, { payout = null, terminal = false }) {
+    const request = {
+      opening_hex: await this.register(coin.definition),
+      slot_index: coin.slot,
+      creation_id: coin.creationId,
+      amount: coin.amount,
+      terminal,
+      deadline: coin.definition.deadline_height,
+      reset: resetOf(coin.definition),
+      payout: payout && { address: payout.address, amount_micronoid: payout.amount },
+    };
+
+    const p = await this.rpc('previewObjectCall', [request]);
+
+    const fee = safeNumber(p.fee_micronoid);
+    const height = safeNumber(p.call_height);
+    await this.checkHeight(height - 1);
+
+    const local = applyCall(coin.definition, {
+      height,
+      amount: coin.amount,
+      fee,
+      terminal,
+      payout,
+      creationId: coin.creationId,
+      slot: coin.slot,
+      retainedSlot: p.keep_slot,
+    });
+
+    const edge = [coin.definition.deadline_height, request.reset?.at].find((at) => at > height && at - height < EDGE);
+    if (edge) {
+      const e = new Error(
+        `This safe ${edge === request.reset?.at ? 'resets its limit' : 'ends'} in a moment. Try again in two minutes.`,
+      );
+
+      e.wait = true;
+      throw e;
+    }
+
+    const agrees =
+      p.terminal === terminal &&
+      p.authority === local.authority &&
+      p.recovery === local.recovery &&
+      (terminal
+        ? p.successor == null
+        : p.successor?.address === contractAddress(local.successor) &&
+          p.retained_micronoid === local.retained &&
+          same(p.payout, request.payout));
+
+    if (!agrees) throw new Error("The node's preview does not match what you asked for. Nothing was sent.");
+    const resetsAt = local.successor && request.reset ? Number(local.successor.state[1]) : null;
+    if (resetsAt > Math.max(height + request.reset?.period + DAY_BLOCKS, request.reset?.at))
+      throw new Error('The next reset would be too far away. Nothing was sent.');
+    return { request, txid: p.txid, height, fee, resetsAt, ...local };
+  }
+
+  /** Submit a reviewed call. Blocks arrive every 30 seconds, so take a fresh preview and only continue if nothing you saw has changed. */
+  async submit(coin, action, reviewed) {
+    const now = await this.preview(coin, action);
+    if (
+      now.fee !== reviewed.fee ||
+      now.authority !== reviewed.authority ||
+      now.recovery !== reviewed.recovery ||
+      now.retained !== reviewed.retained ||
+      now.closesTo !== reviewed.closesTo ||
+      Math.abs(now.resetsAt - reviewed.resetsAt) > DAY_BLOCKS
+    ) {
+      const e = new Error('The details changed while you were reviewing. Please check them again.');
+      e.changed = true;
+      throw e;
+    }
+
+    const r = await this.rpc('walletCallObject', [
+      {
+        ...now.request,
+        expected_txid: now.txid,
+        expected_call_height: now.height,
+        expected_authority: now.authority,
+        expected_recovery: now.recovery,
+      },
+    ]);
+
+    return { txid: r.transaction.txid, height: now.height, successor: now.successor };
+  }
+}

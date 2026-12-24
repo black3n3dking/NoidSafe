@@ -1,0 +1,40 @@
+# One server for many families: a Parano1d node, NoidSafe, and automatic https.
+# 1. Put the official Linux node (parano1d, from the official release, checksum verified) in hosting/node/.
+# 2. DOMAIN=safe.example.org docker compose -f hosting/compose.yml up -d
+# Needs about 4 GB of memory and 10 GB of disk. The node's RPC is never reachable from outside.
+services:
+  node:
+    image: debian:bookworm-slim
+    command:
+      [
+        '/node/parano1d',
+        '--config',
+        '/data/parano1d.toml',
+        '--data-dir',
+        '/data/state',
+        '--p2p-listen',
+        '0.0.0.0:9600',
+        '--rpc-listen',
+        '127.0.0.1:9601',
+      ]
+    volumes: ['./node:/node:ro', 'node-data:/data']
+    ports: ['9600:9600']
+    restart: unless-stopped
+  noidsafe:
+    build: { context: .., dockerfile: hosting/Dockerfile }
+    network_mode: 'service:node' # shares the node's own localhost, so its RPC stays private
+    environment:
+      NOID_RPC: 'http://127.0.0.1:9601,https://rpc1.no1dwallet.tech,https://rpc2.no1dwallet.tech'
+      NOIDSAFE_HOSTS: '${DOMAIN:?set DOMAIN to your own address},localhost'
+      NOIDSAFE_PROXY: '1'
+    volumes: ['lists:/data'] # sealed lists of safes: back this up
+    restart: unless-stopped
+  web:
+    image: caddy:2
+    environment:
+      DOMAIN: '${DOMAIN}'
+      TRUSTED_PROXIES: '${TRUSTED_PROXIES:-127.0.0.1/32}' # behind Cloudflare: see the Caddyfile
+    ports: ['80:80', '443:443']
+    volumes: ['./Caddyfile:/etc/caddy/Caddyfile:ro', 'caddy:/data']
+    restart: unless-stopped
+volumes: { node-data: {}, lists: {}, caddy: {} }
