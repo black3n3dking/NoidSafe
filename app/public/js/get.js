@@ -7,14 +7,14 @@ const APPS = [
   {
     id: 'windows',
     name: 'Windows',
-    text: 'The strongest choice. Its code is on your computer, and it has its own Parano1d node.',
-    note: 'For Windows 10 and 11. We have no publisher certificate yet, so Windows will say that it does not know us. Check the file below before you continue.',
+    text: 'With its own Parano1d node.',
+    note: 'For Windows 10 and 11. Windows will say that it does not know us yet, so check the file below first.',
   },
   {
     id: 'android',
     name: 'Android',
     text: 'NoidSafe on your phone, with its own code.',
-    note: 'For Android 9 and newer. Your phone will ask whether you want to install apps from your browser.',
+    note: 'For Android 9 and newer.',
   },
 ];
 
@@ -57,7 +57,7 @@ function appCard({ id, name, text, note }) {
               h('a', { href: release(file.version), ...outside }, 'See this release on GitHub'),
             ),
           ]
-        : h('p', { class: 'hint' }, 'Not published yet. Only trust a download that this page links to.'),
+        : h('p', { class: 'hint' }, 'Not published yet.'),
     ),
   );
 }
@@ -69,39 +69,30 @@ function checkCard() {
     answer.replaceChildren(icon(pic), h('span', {}, text));
   };
 
-  const pick = h('input', { type: 'file', accept: '.exe,.apk', 'aria-label': 'Choose the downloaded file' });
+  const pick = h('input', { type: 'file', accept: '.exe,.apk', 'aria-label': 'Choose file' });
 
   return card(
-    'Check your download',
+    'Verify download',
     null,
     h(
       'div',
       { class: 'stack' },
-      h('p', {}, 'Choose the file you downloaded. It is compared on this device and is not sent anywhere.'),
+      h('p', {}, 'Choose the file you downloaded. It stays on this device.'),
       pick,
       action(
-        'Check this file',
+        'Verify file',
         async () => {
           const [file] = pick.files;
           if (!file) throw new Error('Choose the file first.');
           const id = await published(await file.arrayBuffer());
           const app = APPS.find((a) => a.id === id);
           if (app) say('good', 'check', `This is NoidSafe for ${app.name}, version ${DOWNLOADS[id].version}.`);
-          else
-            say(
-              'warn',
-              'help',
-              'This is not the current version of NoidSafe. It is either older or not ours, so do not open it. Download it again from this page.',
-            );
+          else say('warn', 'help', 'Not the current NoidSafe. Do not open it. Download it again from this page.');
         },
         { kind: 'primary', busy: 'Checking…' },
       ),
       answer,
-      h(
-        'p',
-        { class: 'hint' },
-        'The fingerprints are also in our public source code. For larger amounts, compare them there as well, because a website that was tampered with could show false ones.',
-      ),
+      h('p', { class: 'hint' }, 'For larger amounts, also compare the fingerprint in our public source code.'),
     ),
   );
 }
@@ -111,7 +102,7 @@ export function getPage() {
 
   return h(
     'div',
-    { class: 'narrow stack' },
+    { class: 'stack' },
     h('div', { class: 'title-row' }, h('h1', {}, 'Get the app'), h('a', { class: 'button', href: '#/' }, 'Back')),
     APPS.map(appCard),
     some && checkCard(),

@@ -1,4 +1,4 @@
-// NoidSafe's two contracts, built from plain family terms.
+// NoidSafe's two contracts, built from plain terms.
 // The gate comes from contracts/gate.pruv. Tests compare both contracts with Parano1d's official Rust code.
 import { contractAddress } from './contract.js';
 import { decodeAddress } from './address.js';

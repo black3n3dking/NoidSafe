@@ -1,17 +1,61 @@
 # Changelog
 
+## 2.2.3 (24 December 2026)
+
+### Added
+
+- Accounts can be renamed.
+- The app opens without a wallet. Anyone can look around and watch a shared safe. What needs a wallet leads to a page that adds one, and goes on from there.
+- Log out, from the account menu and the settings. The key stays on the device, locked. Your safes can still be opened and watched, and you log in to send, approve, or create or add a safe.
+- The transaction history can be filtered by type, period, person and amount, and exported for a spreadsheet.
+- Settings have their own pages: accounts, appearance, security, notifications, backup, data and network. All of them can be opened without a wallet and in the demo, and a safe has most of them too.
+- Browser notifications for approvals, completed transactions and new safes, while NoidSafe is open.
+- An Assets page for each safe, with what is available now and what is locked.
+- The address book can be exported and imported.
+- The auto-lock time can be chosen, from one minute to an hour.
+- The menu can be collapsed, and a long list of safes can be searched.
+- Home, settings and help stay in reach on every page outside a safe.
+- A footer with security and privacy, license, preferences, help, email and the version.
+- The spending limit can reset after any number of days, and neither the reset time nor the duration is filled in beforehand.
+- Our own loading picture, the logo with its ring turning, and our own drop-down lists.
+
+### Changed
+
+- Light and dark theme, with a true dark. Until you choose one, the app follows your device.
+- Shorter texts, and the usual names for things: recovery phrase, backup file, spending limit, reset time, demo mode.
+- A safe is for whoever you choose, also for one of your own accounts. You name the safe and the people in it, and nothing is filled in beforehand.
+- Pages start at the top left and use the whole width next to the menu.
+- Sending asks for the person first, then for the amount.
+- Familiar names: Transactions, Address book and Create safe. The spending limit shows what is left, and when it resets.
+- The last step of creating a safe shows every address in full, and counts the end date again if the page was open for a while.
+- A safe your wallet has no part in is marked as watch only.
+- Pending transactions always have their place in a safe, and show at once what was approved or sent.
+- The advice to call the person before approving stands out.
+- The planner page is gone. Creating a safe shows how long the money lasts.
+
+### Fixed
+
+- A demo left by an older version starts again with the current names.
+- A name in a safe that somebody sent you can no longer replace a name you chose yourself.
+- Removing a safe or the wallet also removes the notes this device kept about it.
+- Coming back to the window no longer clears recovery words that are being typed.
+- The dollar value next to the balance was that of the amount being sent.
+
 ## 2.2.2 (24 December 2026)
 
 ### Added
+
 - The whole website can run as one Cloudflare Worker, updated by every push.
 - GitHub runs all tests on every push, and builds the apps with a signed proof of origin.
 
 ### Fixed
+
 - Somebody who knew an address could fill its inbox so that its online list stopped working.
 - Somebody could swap a person's public card for an altered copy, so that new safes did not reach that person until their app repaired it.
 - Limits could be avoided with a request in an unusual form.
 
 ### Changed
+
 - Practice: moving time forward is now in the Practice menu, away from the real functions.
 - When the server cannot prove a payment, the device proves the one already prepared. Before, it started again and took twice as long.
 - The server and the Worker share the code that talks to the network.
@@ -21,6 +65,7 @@
 First public version.
 
 ### Added
+
 - With a NoidSafe server, the 24 words alone bring back every safe, contact and account. The list is kept online, encrypted on the device first, and can be deleted there at any time.
 - A new safe shows up by itself in the NoidSafe of everybody it names. Codes still work.
 - One page for everything that needs attention. The home page shows a single line that leads there.
@@ -33,11 +78,13 @@ First public version.
 - Attack tests, and a check that a live website matches the source.
 
 ### Changed
+
 - Easy passwords are refused, and so is one word with a number behind it.
 - Windows and Android keep recovery words and keys out of screenshots. From Android 12, other apps cannot draw over NoidSafe.
 - Guardians are asked to call the person before they approve.
 
 ### Fixed
+
 - A server that lies about the current block can no longer change when a safe ends or when its limit resets.
 - A server that keeps a payment and calls it failed can no longer make a wallet or a safe pay twice while that payment is still valid.
 - A lost answer no longer blocks the next payment or shows one that never happened.

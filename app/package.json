@@ -1,10 +1,10 @@
 {
   "name": "noidsafe",
-  "version": "2.2.2",
+  "version": "2.2.3",
   "private": true,
   "license": "Apache-2.0",
   "type": "module",
-  "description": "A family safe with spending limits and co-approval, built on Parano1d contracts",
+  "description": "A safe with spending limits and co-approval, built on Parano1d contracts",
   "engines": {
     "node": ">=22"
   },

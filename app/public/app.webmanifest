@@ -1,10 +1,10 @@
 {
   "name": "NoidSafe",
   "short_name": "NoidSafe",
-  "description": "A family safe with spending limits, on Parano1d",
+  "description": "A safe that pays out a little at a time, on Parano1d",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#f4f4f4",
-  "theme_color": "#f4f4f4",
+  "background_color": "#0d0d0d",
+  "theme_color": "#0d0d0d",
   "icons": [{ "src": "/logo.svg", "sizes": "any", "type": "image/svg+xml" }]
 }

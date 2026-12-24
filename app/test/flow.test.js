@@ -3,7 +3,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import { readFileSync } from 'node:fs';
-import { demoTransport } from '../public/js/demo.js';
+import { browserAlerts } from '../public/js/alerts.js';
+import { contactsFile, readContacts } from '../public/js/contacts.js';
+import { demoTransport, newDemoState } from '../public/js/demo.js';
 import { Network, nodeTransport } from '../public/js/network.js';
 import { Store, settled, readSafe, readShareCode, shareCode, validateRecord } from '../public/js/store.js';
 import { DAY_BLOCKS, NO_CAP, NOID, buildSafe } from '../public/js/safe.js';
@@ -383,4 +385,141 @@ test('a new safe opens at once and is never called lost while its money is on it
   assert.equal(at(none, 1006).place, 'settling');
   assert.equal(at(none, 1009).place, 'lost');
   assert.equal(at({ ...none, history: [{ kind: 'collect' }] }, 1010).place, 'here');
+});
+
+test('the history opens in a spreadsheet, and a name cannot run as a formula', async () => {
+  const { spreadsheet } = await import('../public/js/history.js');
+  const names = { o1aunt: '=HYPERLINK("http://bad","x")', o1school: 'School, "main"', o1semi: 'x;"=1+1;y' };
+
+  const text = spreadsheet(
+    [
+      { kind: 'deposit', amount: 5_000_000, height: 7, txid: 'aa', status: 'done', steps: [{ by: 'o1aunt' }] },
+      {
+        kind: 'payment',
+        amount: 1_250_001,
+        fee: 5800,
+        to: 'o1school',
+        height: 9,
+        txid: 'b',
+        status: 'done',
+        steps: [],
+      },
+      { kind: 'payment', amount: 1, to: 'o1school', status: 'arriving', steps: [] },
+    ],
+    { nameOf: (a) => names[a], dayOf: (n) => `2026-12-0${n}` },
+  );
+
+  const [head, one, two, three, end] = text.split('\r\n');
+  assert.ok(head.startsWith('\ufeff"Date (estimated)","Type"'));
+  assert.ok(one.startsWith('"2026-12-07","Received","5.000000","","\'=HYPERLINK(""http://bad"",""x"")"'));
+  assert.equal(two, '"2026-12-09","Sent","1.250001","0.005800","","School, ""main""","o1school","Success","9","b"');
+  assert.ok(three.startsWith('"","Sent","0.000001"') && three.includes('"Confirming"'));
+  assert.equal(end, '');
+
+  const semi = { kind: 'payment', amount: 1, to: 'o1semi', status: 'done', steps: [] };
+  assert.ok(spreadsheet([semi], { nameOf: (a) => names[a], dayOf: String }).includes(`"x;""'=1+1;y"`));
+});
+
+test('a name in somebody else’s safe never replaces one the person chose', () => {
+  const data = new Map();
+  const storage = {
+    getItem: (k) => data.get(k) ?? null,
+    setItem: (k, v) => data.set(k, v),
+    removeItem: (k) => data.delete(k),
+  };
+  const store = new Store(storage);
+  const bob = 'o1bob';
+  const mine = { id: 'mine', network: 'node', names: { [bob]: 'Bob' }, states: [] };
+  const his = { id: 'his', network: 'node', names: { [bob]: 'Anna', o1eve: 'Mum' }, states: [] };
+  store.write('safes', [his, mine]); // his stands first in the list
+  store.write('funding.node.mine', [{ amount: 1 }]);
+
+  assert.deepEqual(store.ownNames('node'), { [bob]: 'Bob' });
+  assert.deepEqual(store.ownNames('node', his), { [bob]: 'Bob' });
+  store.write('book.node', { [bob]: 'Uncle Bob' });
+  assert.equal(store.ownNames('node', mine)[bob], 'Uncle Bob');
+
+  store.write('sent.mine', { pay: { amount: 1, to: bob } });
+  store.remove(mine);
+  assert.deepEqual(
+    [...data.keys()].filter((k) => k.endsWith('.mine')),
+    [],
+    'nothing about a removed safe stays on the device',
+  );
+});
+
+test('the address book survives a file for spreadsheets, and a file cannot rename anybody', () => {
+  const [a, b, c] = newDemoState().people.map((p) => p.address);
+  const book = { [a]: 'Zoe, "Z"', [b]: '=SUM(1)' };
+  const file = contactsFile(book);
+  assert.ok(!/,"=/.test(file)); // a spreadsheet must not run a name
+
+  assert.deepEqual(readContacts(file, {}).found, book);
+  const again = readContacts(`${a},Somebody else\r\n${c};Leo\r\nnot an address,Eve`, book);
+  assert.deepEqual([again.found, again.count, again.known], [{ [c]: 'Leo' }, 1, 1]);
+  const hidden = readContacts(`${c},An\u00adn\u2060a\ufe0f\u2800`, book);
+  assert.equal(hidden.found[c], 'Anna'); // characters that nobody can see do not make another name
+  assert.throws(() => readContacts('hello', {}), /No entries/);
+});
+
+test('notifications announce only what is new, and only the kinds that were chosen', async (t) => {
+  const data = new Map();
+  const store = {
+    read: (k, other) => data.get(k) ?? other,
+    write: (k, v) => data.set(k, v),
+    drop: (k) => data.delete(k),
+  };
+  const shown = [];
+  class Notification {
+    static permission = 'default';
+    static requestPermission = async () => (Notification.permission = 'granted');
+    constructor(title, { body }) {
+      shown.push(`${title}: ${body}`);
+    }
+  }
+  let tick;
+  const before = globalThis.setInterval;
+  Object.assign(globalThis, {
+    window: { Notification },
+    Notification,
+    isSecureContext: true,
+    setInterval: (f) => (tick = f),
+  });
+  t.after(() => {
+    globalThis.setInterval = before;
+    for (const k of ['window', 'Notification', 'isSecureContext']) delete globalThis[k];
+  });
+
+  const old = { id: 'old', kind: 'approval', title: 'Savings', text: 'old', path: '' };
+  let news = { a: [old] };
+  const alerts = browserAlerts({ store, installed: false, look: async () => news });
+  await tick();
+  assert.equal(alerts.on(), false, 'off until somebody switches it on');
+
+  await alerts.turn(true);
+  assert.deepEqual(shown, [], 'nothing old is announced');
+  news = { a: [old, { ...old, id: 'new', text: 'new' }, { ...old, id: 'x', kind: 'done', text: 'done' }] };
+  alerts.choose('done', false);
+  await tick();
+  await tick();
+  assert.deepEqual(shown, ['Savings: new']);
+
+  // Of a safe that was just added only what waits is announced, and one that cannot be read silences no other and is not announced again.
+  const { a } = news;
+  news = {
+    a: null,
+    b: [
+      { ...old, id: 'b1', text: 'waits' },
+      { ...old, id: 'b0', kind: 'found' },
+    ],
+  };
+  await tick();
+  news = { a, b: [...news.b, { ...old, id: 'b2', text: 'second safe' }] };
+  await tick();
+  assert.deepEqual(shown, ['Savings: new', 'Savings: waits', 'Savings: second safe']);
+
+  await alerts.turn(false);
+  news = { ...news, a: [...a, { ...old, id: 'later' }] };
+  await tick();
+  assert.equal(shown.length, 3);
 });

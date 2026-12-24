@@ -1,4 +1,6 @@
-import { demoTransport } from './demo.js';
+import { browserAlerts, KINDS } from './alerts.js';
+import { contactsFile, readContacts } from './contacts.js';
+import { demoTransport, PEOPLE } from './demo.js';
 import { Network } from './network.js';
 import { walletTransport } from './wallet.js';
 import { myWallet } from './mywallet.js';
@@ -11,6 +13,7 @@ import {
   gateway,
   hideFromScreenshots,
   installed,
+  saveFile,
   nodeStatus,
   nodeSwitch,
   prove,
@@ -20,8 +23,8 @@ import {
   signer,
 } from './platform.js';
 import { getPage } from './get.js';
-import { helpPage } from './help.js';
-import { buildTransactions } from './history.js';
+import { footer, helpPage } from './help.js';
+import { buildTransactions, spreadsheet } from './history.js';
 import { Store, readSafe, settled, readShareCode, shareCode, validateRecord } from './store.js';
 import { BLOCK_SECONDS, DAY_BLOCKS, NOID, NO_CAP, buildSafe, withState } from './safe.js';
 import { contractAddress } from './contract.js';
@@ -29,6 +32,7 @@ import { windowFrame } from './frame.js';
 import { findSafe } from './find.js';
 import { isSafesBackup } from './keys.js';
 import { isAddress } from './address.js';
+import { choose, closeList, suggest } from './picker.js';
 import {
   $,
   PERIODS,
@@ -40,12 +44,12 @@ import {
   card,
   closeDialog,
   copyButton,
-  dial,
   empty,
   explain,
   h,
   icon,
   iconButton,
+  loading,
   logo,
   menu,
   money,
@@ -57,12 +61,17 @@ import {
   setPrice,
   short,
   span,
+  spinner,
   toast,
   usd,
   usdText,
 } from './ui.js';
 
 const store = new Store(localStorage, () => mine?.lists.soon());
+
+/** A demo that an older version left in this browser has other people in it. */
+const oldDemo = !!store.read('demo', null)?.people.some((p) => !PEOPLE.includes(p.name));
+if (oldDemo) store.drop('demo');
 
 const demoRpc = demoTransport(
   () => store.read('demo', null),
@@ -89,6 +98,14 @@ const mine = myWallet({
       ticket++;
       frame(page);
     },
+    /** A wallet was made or restored: go on where it was needed, with nothing left from before. */
+    done: () => {
+      const path = wanted;
+      forgetTyped();
+      go(path);
+    },
+    forgetTyped: () => forgetTyped(),
+    importBackup,
     practice: () => setMode('demo'),
     status: () => status,
     net: () => net,
@@ -110,6 +127,11 @@ const mine = myWallet({
         ),
   },
 });
+
+if (oldDemo) {
+  store.clear('demo');
+  store.drop('book.demo');
+}
 const networks = {
   demo: new Network(demoRpc),
   node: new Network(walletTransport({ gateway, prove, signer, book: mine.book, unlock: mine.unlock }), { checkHeight }),
@@ -125,6 +147,23 @@ let stale = null; // when the numbers on screen were saved, if they are not live
 let ticket = 0; // ignores results from a screen the person has already left
 let drafts = {};
 
+/** Light or dark as the person chose. Until then it follows the phone, the computer or the browser. */
+const theme = () => {
+  const chosen = store.read('theme', '');
+  return ['light', 'dark'].includes(chosen) ? chosen : deviceLight.matches ? 'light' : 'dark';
+};
+const deviceLight = matchMedia('(prefers-color-scheme: light)');
+
+function applyTheme() {
+  const dark = theme() === 'dark';
+  document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+  document.querySelector('meta[name=theme-color]').content = dark ? '#0d0d0d' : '#f4f4f4';
+  setDark(dark);
+}
+
+applyTheme();
+deviceLight.addEventListener('change', applyTheme);
+
 const themeSetting = () => {
   const pick = (id, label) =>
     h(
@@ -136,8 +175,7 @@ const themeSetting = () => {
         checked: theme() === id,
         onchange: () => {
           store.write('theme', id);
-          document.documentElement.dataset.theme = id;
-          setDark(id === 'dark');
+          applyTheme();
         },
       }),
       label,
@@ -146,9 +184,6 @@ const themeSetting = () => {
   return setting('Theme', pick('light', 'Light'), pick('dark', 'Dark'));
 };
 
-const theme = () => store.read('theme', 'light');
-document.documentElement.dataset.theme = theme();
-setDark(theme() === 'dark');
 const parts = () => location.hash.replace(/^#\//, '').split('/');
 
 const go = (path) => {
@@ -163,7 +198,8 @@ const book = () => store.read(`book.${mode}`, {});
 
 function nameOf(address, record = safe) {
   return (
-    book()[address] ||
+    (mode === 'node' && status?.addresses.find((a) => a.address === address)?.name) ||
+    store.ownNames(mode, record)[address] ||
     store.read('safes', []).find((r) => r.id === address)?.name ||
     record?.names[address] ||
     (!record && store.list(mode).find((r) => r.names[address])?.names[address]) ||
@@ -172,12 +208,10 @@ function nameOf(address, record = safe) {
   );
 }
 
-/** Did the person on this device choose this name themselves? Names inside somebody else's safe code are only what that person claims. */
+/** Is the name shown for this address one the person on this device chose, or is it their own address? */
 const vouched = (address) =>
-  mode === 'demo' ||
-  !!book()[address] ||
-  !!status?.addresses.some((a) => a.address === address) ||
-  store.list(mode).some((r) => r.names[address] && store.read(`funding.${mode}.${r.id}`, null));
+  mode === 'demo' || !!store.ownNames(mode)[address] || !!status?.addresses.some((a) => a.address === address);
+
 const nameNote = (address) =>
   vouched(address)
     ? null
@@ -186,15 +220,24 @@ const nameNote = (address) =>
         { class: 'notice warn' },
         icon('help'),
         nameOf(address) === short(address)
-          ? 'This address is not in your contacts. Compare it with the one they gave you.'
+          ? 'Not in your address book. Check the address with them.'
           : h(
               'span',
               {},
               'The name ',
               h('strong', {}, nameOf(address)),
-              ' comes from a safe code, not from you. Check the address with them before you send.',
+              ' comes from a safe code. Check the address with them.',
             ),
       );
+/** The whole address where there is room, and its ends on a phone. The copy button always gives all of it. */
+const longOrShort = (address) =>
+  !store.read('addresses.full', true)
+    ? h('small', { class: 'mono' }, short(address))
+    : [
+        h('small', { class: 'mono wrap hide-small' }, address),
+        h('small', { class: 'mono only-small' }, short(address)),
+      ];
+
 const person = (address, sub, record) =>
   h(
     'span',
@@ -219,6 +262,7 @@ const needPerson = (address, title, text) =>
   openDialog(
     title,
     h('p', {}, text),
+    guest() && button('Use my wallet', () => needWallet(), 'primary'),
     canActAs(address) &&
       action(
         `Continue as ${nameOf(address)}`,
@@ -243,12 +287,72 @@ const timeText = (height) => dateAt(height).toLocaleTimeString(undefined, { hour
 /* ---------- frame ---------- */
 const NAV = [
   ['home', 'overview', 'Home'],
-  ['queue', 'swap', 'Activity'],
-  ['book', 'book', 'People'],
+  ['assets', 'coins', 'Assets'],
+  ['queue', 'swap', 'Transactions'],
+  ['book', 'book', 'Address book'],
   ['settings', 'settings', 'Settings'],
 ];
 
-const GROUP = { history: 'queue', data: 'settings' };
+const GROUP = {
+  history: 'queue',
+  look: 'settings',
+  security: 'settings',
+  notifications: 'settings',
+  data: 'settings',
+  network: 'settings',
+};
+
+/** The bar on a phone has room for four. Assets opens from Home there. */
+const PHONE = NAV.filter(([id]) => id !== 'assets');
+
+/** The menu on a computer can be made narrow, with only the pictures. */
+const narrow = () => store.read('menu.narrow', false);
+
+const foldButton = () =>
+  iconButton('panel', narrow() ? 'Expand menu' : 'Collapse menu', () => {
+    store.write('menu.narrow', !narrow());
+    $('shell').classList.toggle('narrow', narrow());
+    $('sidebar').querySelector('.side-top').lastChild.replaceWith(foldButton());
+    for (const a of $('sidebar').querySelectorAll('nav a')) a.title = narrow() ? a.textContent : '';
+  });
+
+/** How many requests still wait for someone. */
+const open = () => view?.queue.filter((t) => !moving(t)).length ?? 0;
+
+/** The same places on every page outside a safe: at the side on a computer, at the bottom on a phone. */
+function walletNav(page) {
+  const current = page === 'todo' || page === 'new' ? '' : page;
+
+  const item = ([id, pic, label]) =>
+    h(
+      'a',
+      { href: `#/${id}`, title: narrow() ? label : null, 'aria-current': current === id ? 'page' : null },
+      h('span', {}, icon(pic)),
+      label,
+    );
+
+  const places = [
+    ['', 'overview', 'Home'],
+    ['wallet', 'settings', 'Settings'],
+    ['help', 'help', 'Help'],
+  ];
+
+  return [
+    h(
+      'aside',
+      { id: 'sidebar' },
+      h(
+        'div',
+        { class: 'side-top' },
+        h('a', { class: 'home', href: '#/', 'aria-label': 'NoidSafe, home' }, logo(28), h('span', {}, 'NoidSafe')),
+        foldButton(),
+      ),
+      h('nav', { 'aria-label': 'Wallet' }, places.map(item)),
+      !installed && h('nav', { class: 'side-foot', 'aria-label': 'Apps' }, item(['get', 'in', 'Get the app'])),
+    ),
+    h('nav', { class: 'bottom three', 'aria-label': 'Wallet' }, places.map(item)),
+  ];
+}
 
 function sidebar(tab) {
   const current = GROUP[tab] ?? tab;
@@ -256,20 +360,25 @@ function sidebar(tab) {
   const item = ([id, pic, label]) =>
     h(
       'a',
-      { href: link(id), 'aria-current': current === id ? 'page' : null },
+      { href: link(id), title: narrow() ? label : null, 'aria-current': current === id ? 'page' : null },
       icon(pic),
       label,
-      id === 'queue' && view?.queue.length > 0 && h('span', { class: 'count' }, view.queue.length),
+      id === 'queue' && open() > 0 && h('span', { class: 'count' }, open()),
     );
 
   return h(
     'aside',
     { id: 'sidebar' },
-    h('div', { class: 'side-top' }, h('a', { class: 'home', href: '#/' }, logo(28), 'NoidSafe')),
-    isBeneficiary()
+    h(
+      'div',
+      { class: 'side-top' },
+      h('a', { class: 'home', href: '#/', 'aria-label': 'NoidSafe, home' }, logo(28), h('span', {}, 'NoidSafe')),
+      foldButton(),
+    ),
+    owns(safe.terms.beneficiary) && (guest() || isBeneficiary())
       ? h('button', { type: 'button', class: 'primary wide', onclick: startTransaction }, icon('out'), 'Send')
       : h('a', { class: 'button primary wide', href: link('data') }, icon('share'), 'Share'),
-    h('nav', { 'aria-label': 'Safe' }, NAV.map(item), item(['planner', 'plan', 'Planner'])),
+    h('nav', { 'aria-label': 'Safe' }, NAV.map(item)),
     h(
       'nav',
       { class: 'side-foot', 'aria-label': 'Help' },
@@ -286,27 +395,22 @@ function bottomBar(tab) {
     h(
       'a',
       { href: link(id), 'aria-current': current === id ? 'page' : null },
-      h(
-        'span',
-        {},
-        icon(pic),
-        id === 'queue' && view?.queue.length > 0 && h('span', { class: 'count' }, view.queue.length),
-      ),
+      h('span', {}, icon(pic), id === 'queue' && open() > 0 && h('span', { class: 'count' }, open())),
       label,
     );
 
   return h(
     'nav',
     { class: 'bottom', 'aria-label': 'Safe' },
-    NAV.slice(0, 2).map(item),
-    isBeneficiary()
+    PHONE.slice(0, 2).map(item),
+    owns(safe.terms.beneficiary) && (guest() || isBeneficiary())
       ? h('button', { type: 'button', class: 'primary', 'aria-label': 'Send', onclick: startTransaction }, icon('out'))
       : h(
           'button',
           { type: 'button', class: 'primary', 'aria-label': 'Share', onclick: () => go(`safe/${safe.id}/data`) },
           icon('share'),
         ),
-    NAV.slice(2).map(item),
+    PHONE.slice(2).map(item),
   );
 }
 
@@ -317,6 +421,7 @@ function startTransaction() {
       h('p', {}, `No new transactions are possible. ${nameOf(safe.terms.recovery)} can collect what is left.`),
       button('Close', closeDialog),
     );
+  if (guest() && owns(safe.terms.beneficiary)) return needWallet(`safe/${safe.id}/send`);
   if (!isBeneficiary())
     return needPerson(
       safe.terms.beneficiary,
@@ -327,8 +432,15 @@ function startTransaction() {
 }
 
 function topbar() {
-  const mine = view?.queue.filter((t) => t.coin.signer === status?.active).length ?? 0;
+  const waiting = view?.queue.filter((t) => t.coin.signer === status?.active && !moving(t)).length ?? 0;
   const demo = mode === 'demo';
+
+  if (guest())
+    return h(
+      'div',
+      { class: 'pill' },
+      h('a', { class: 'button plain', href: '#/connect' }, icon('wallet'), away() ? 'Log in' : 'Add wallet'),
+    );
 
   const wallet =
     status &&
@@ -344,7 +456,7 @@ function topbar() {
       ],
       'Wallet',
       [
-        h('p', { class: 'menu-note' }, demo ? 'Act as' : 'Your accounts'),
+        h('p', { class: 'menu-note' }, demo ? 'Switch account' : 'Your accounts'),
         status.addresses.map((a) =>
           h(
             'button',
@@ -359,12 +471,18 @@ function topbar() {
         ),
         h('hr'),
         demo
-          ? button('Use real NOID', () => setMode('node'))
+          ? [
+              h('a', { href: '#/wallet' }, icon('settings'), 'Settings'),
+              h('a', { href: '#/help' }, icon('help'), 'Help'),
+              button('Exit demo', () => setMode('node')),
+            ]
           : [
               h('a', { href: '#/wallet' }, icon('settings'), 'Wallet settings'),
               !installed && h('a', { href: '#/get' }, icon('in'), 'Get the app'),
               h('a', { href: '#/help' }, icon('help'), 'Help'),
-              button('Practice money', () => setMode('demo')),
+              button('Demo mode', () => setMode('demo')),
+              h('hr'),
+              button('Log out', mine.logOut),
             ],
       ],
       'right wallet-menu',
@@ -375,22 +493,22 @@ function topbar() {
     { class: 'pill' },
     demo &&
       menu(
-        [h('span', { class: 'net practice' }), 'Practice'],
-        'Practice',
+        [h('span', { class: 'net practice' }), 'Demo'],
+        'Demo',
         [
-          h('p', { class: 'menu-note' }, 'Pretend money. Move time forward to see how a safe behaves.'),
+          h('p', { class: 'menu-note' }, 'Demo funds. Skip time to see limits reset.'),
           button('Skip 1 day', () => skip(DAY_BLOCKS)),
           button('Skip 1 month', () => skip(DAY_BLOCKS * 30)),
-          button('Use real NOID', () => setMode('node')),
+          button('Exit demo', () => setMode('node')),
         ],
         'right practice',
       ),
     safe &&
       h(
         'a',
-        { class: 'chip hide-small', href: link('queue'), 'aria-label': `${mine} waiting for you` },
+        { class: 'chip hide-small', href: link('queue'), 'aria-label': `${waiting} pending` },
         icon('bell'),
-        mine > 0 && h('span', { class: 'count' }, mine),
+        waiting > 0 && h('span', { class: 'count' }, waiting),
       ),
     wallet,
   );
@@ -401,11 +519,26 @@ const guardTag = ({ signers: { length: n } }) =>
     'span',
     {
       class: 'tag',
-      title: n ? `${n} guardian${n > 1 ? 's' : ''} approve larger amounts` : 'Nobody can approve more than the limit',
+      title: n
+        ? `${n} guardian${n > 1 ? 's approve' : ' approves'} larger amounts`
+        : 'Nobody can approve more than the limit',
     },
     icon(n ? 'user' : 'lock'),
     n || 'Fixed',
   );
+
+/** Narrows the list of safes below it. */
+const safeSearch = () =>
+  h('input', {
+    type: 'search',
+    placeholder: 'Search safes',
+    'aria-label': 'Search safes',
+    oninput: (e) => {
+      const typed = e.target.value.trim().toLowerCase();
+      for (const a of e.target.parentNode.querySelectorAll('a[href$="/home"]'))
+        a.hidden = !a.textContent.toLowerCase().includes(typed) && !a.href.toLowerCase().includes(typed);
+    },
+  });
 
 function safePicker() {
   const t = safe.terms;
@@ -421,6 +554,7 @@ function safePicker() {
       ],
       'Choose a safe',
       [
+        store.list(mode).length > 5 && safeSearch(),
         store
           .list(mode)
           .map((r) =>
@@ -433,7 +567,7 @@ function safePicker() {
           ),
         h('hr'),
         h('a', { href: '#/new' }, icon('plus'), 'Create safe'),
-        button('Add a shared safe', importDialog),
+        button('Add existing safe', importDialog),
       ],
     ),
   );
@@ -446,21 +580,59 @@ const secretShown = () =>
 
 function frame(...content) {
   draw(content);
+  const tab = $('main').querySelector('.tabs [aria-current]'); // on a phone the tabs can be wider than the screen
+  if (tab) tab.parentNode.scrollLeft = tab.offsetLeft - tab.parentNode.offsetLeft - 24;
   hideFromScreenshots(secretShown());
 }
 
+/** The owner of the wallet on this device logged out. */
+const away = () => mode === 'node' && mine.loggedOut();
+
+/** Without a wallet, or logged out, the safes on this device can still be opened and watched. */
+const guest = () => mode === 'node' && (!mine.exists() || mine.loggedOut());
+
+/** One of this wallet's accounts, also while it is logged out. */
+const owns = (address) => canActAs(address) || (away() && mine.book.read().accounts.some((a) => a.address === address));
+const NOBODY = { height: 0, active: null, addresses: [], balance: 0, total: 0 };
+
+/** Where the person was when they needed a wallet, so that they can go on from there. */
+let wanted = '';
+
+/** Nothing typed or filtered may wait here for the next person who uses this window. */
+function forgetTyped() {
+  drafts = {};
+  filters = {};
+  wanted = '';
+}
+
+/** Opens the page that adds a wallet. Afterwards the person is back at `path`. */
+function needWallet(path = parts().join('/')) {
+  wanted = path;
+  closeDialog();
+  if (path === 'new')
+    location.replace('#/connect'); // so that Back does not lead here again
+  else go('connect');
+}
+
+const ALONE = ['connect', 'start', 'restore'];
+
 function draw(content) {
-  if (mode === 'node' && !mine.exists())
-    return $('shell').replaceChildren(h('main', { id: 'main', tabindex: '-1' }, content));
+  closeList();
+  const single = ALONE.includes(parts()[0]); // one task, so without the menus
+  if (single) {
+    $('shell').className = '';
+    return $('shell').replaceChildren(h('main', { id: 'main', tabindex: '-1' }, content), footer());
+  }
 
   const [page, , tab = 'home'] = parts();
   const inSafe = page === 'safe' && safe && status;
 
   const shell = $('shell');
-  shell.className = inSafe ? 'with-side' : '';
+  const around = inSafe ? null : walletNav(page);
+  shell.className = `with-side ${narrow() ? 'narrow' : ''} ${inSafe ? 'in-safe' : ''}`;
   shell.replaceChildren(
     ...[
-      inSafe && sidebar(tab),
+      inSafe ? sidebar(tab) : around[0],
       h(
         'div',
         { class: 'page' },
@@ -469,8 +641,8 @@ function draw(content) {
           { class: 'top' },
           inSafe
             ? [h('a', { class: 'home only-small', href: '#/', 'aria-label': 'All safes' }, logo(32)), safePicker()]
-            : h('a', { class: 'home', href: '#/' }, logo(32), 'NoidSafe'),
-          status && topbar(),
+            : h('a', { class: 'home only-small', href: '#/' }, logo(32), 'NoidSafe'),
+          (status || guest()) && topbar(),
         ),
         stale &&
           h(
@@ -480,8 +652,9 @@ function draw(content) {
             `Offline. Showing what was saved ${moment(stale)}.`,
           ),
         h('main', { id: 'main', tabindex: '-1' }, content),
+        footer(),
       ),
-      inSafe && tab !== 'send' && bottomBar(tab),
+      inSafe ? tab !== 'send' && bottomBar(tab) : page !== 'new' && around[1],
     ].filter(Boolean),
   );
 }
@@ -489,7 +662,7 @@ function draw(content) {
 async function skip(blocks) {
   demoRpc.skip(blocks);
   await route();
-  toast(`Moved forward ${span(blocks)}.`);
+  toast(`Skipped ${span(blocks)}.`);
 }
 
 function setMode(next) {
@@ -502,8 +675,8 @@ function setMode(next) {
   go('');
 }
 
-/* Screens open at once from what was last seen, then update when the network answers. Practice needs neither. */
-const TYPING = new Set(['send', 'planner', 'book']);
+/* Screens open at once from what was last seen, then update when the network answers. The demo needs neither. */
+const TYPING = new Set(['send', 'book', 'look', 'security', 'notifications', 'data', 'network']);
 
 const viewKey = (v, x) =>
   JSON.stringify([
@@ -532,7 +705,8 @@ function recall(id) {
   const record = id && store.get(mode, id);
   const seen = record && store.read(`last.${id}`, null);
 
-  if (!last || last.status.active !== mine.book.read().accounts[mine.book.read().active]?.address || (record && !seen))
+  const { accounts, active } = mine.book.read();
+  if (!last || last.status.active !== ((!guest() && accounts[active]?.address) || null) || (record && !seen))
     return null;
   if (seen?.place === 'lost') seen.place = 'settling'; // only a fresh answer may say so
   return { at: last.at, status: last.status, record, view: seen && { ...seen, built: buildSafe(record.terms) } };
@@ -558,6 +732,15 @@ async function route() {
   const [page, , tab = 'home'] = parts();
   const id = inSafePage();
 
+  if (!ALONE.includes(page)) wanted = '';
+  if (['connect', 'start'].includes(page) && !guest()) return go('');
+  if (page === 'start' && away()) return location.replace('#/connect');
+  if (page === 'new' && guest()) return needWallet('new');
+  if (guest() && status?.active) {
+    status = safe = view = stale = null; // just logged out: the balance leaves the screen at once
+    frame(loading());
+  }
+
   if (page === 'help') {
     safe = view = null;
     return frame(helpPage());
@@ -566,9 +749,13 @@ async function route() {
     safe = view = null;
     return frame(getPage());
   }
-  if (mode === 'node' && !mine.exists()) {
-    status = safe = view = stale = null;
-    return frame(page === 'start' ? mine.start() : page === 'restore' ? mine.restore() : mine.welcome());
+  if (page === 'connect' && guest()) {
+    safe = view = null;
+    return frame(away() ? mine.welcomeBack() : mine.connect());
+  }
+  if (page === 'start' && guest()) {
+    safe = view = null;
+    return frame(mine.start());
   }
   if (page === 'restore') {
     safe = view = null;
@@ -579,7 +766,7 @@ async function route() {
     if (id) return drawSafe(tab);
     if (page === 'new') return createPage();
     if (page === 'todo') return frame(todoPage());
-    if (page === 'wallet' && mode === 'node') return frame(walletPage());
+    if (page === 'wallet') return frame(walletPage());
     const list = await accountsPage();
     if (turn === ticket) frame(list);
   };
@@ -595,8 +782,13 @@ async function route() {
     if (page !== 'new') await show();
     if (turn !== ticket) return;
   }
+
+  // Nothing to show yet: our own loading picture, but only when the answer is not there at once.
+  const slow =
+    (!old || page === 'new') && setTimeout(() => turn === ticket && $('main').replaceChildren(loading()), 200);
+
   try {
-    const s = await net.status();
+    const s = await walletStatus();
     const record = id ? store.get(mode, id) : null;
     const position = record ? await look(record, s.height) : null;
 
@@ -612,9 +804,7 @@ async function route() {
       page !== 'new' &&
       !wasStale &&
       (TYPING.has(tab) || page === 'wallet' || (page === 'todo' && todoKey() === todoShown) || $('dialog').open) &&
-      (viewKey(view, status) === shown ||
-        document.activeElement?.matches('input, textarea, select') ||
-        $('dialog').open)
+      (viewKey(view, status) === shown || document.activeElement?.matches('input, textarea') || $('dialog').open)
     )
       return;
     await show();
@@ -629,14 +819,18 @@ async function route() {
     frame(
       h(
         'div',
-        { class: 'narrow stack' },
+        { class: 'stack' },
         h('h1', {}, 'This could not be loaded'),
         h('p', { class: 'bad' }, explain(e)),
         action('Try again', route),
       ),
     );
+  } finally {
+    clearTimeout(slow);
   }
 }
+
+const settingsPage = (tab, body) => h('div', { class: 'stack' }, settingTabs(tab), body);
 
 function drawSafe(tab) {
   const screens = {
@@ -646,7 +840,11 @@ function drawSafe(tab) {
     book: bookPage,
     settings: setupPage,
     data: dataPage,
-    planner: plannerPage,
+    assets: assetsPage,
+    look: () => settingsPage('look', appearance()),
+    security: () => settingsPage('security', walletParts().security),
+    notifications: () => settingsPage('notifications', notificationSettings()),
+    network: () => settingsPage('network', networkPart()),
     send: sendPage,
   };
 
@@ -663,12 +861,12 @@ function offline(e) {
       card(
         null,
         null,
-        empty('clock', 'Not connected yet', text),
+        empty(nodeStatus ? 'loading' : 'clock', 'Not connected yet', text),
         h(
           'div',
           { class: 'buttons middle' },
           action('Try again', route, { kind: 'primary' }),
-          button('Use practice money', () => setMode('demo')),
+          button('Try the demo', () => setMode('demo')),
         ),
       ),
     ),
@@ -682,9 +880,44 @@ function offline(e) {
 }
 
 /** Settings that belong to the wallet rather than to one safe. */
-function walletPage() {
+const appearance = () => [
+  themeSetting(),
+  setting(
+    'US dollars',
+    h(
+      'label',
+      { class: 'choice' },
+      h('input', {
+        type: 'checkbox',
+        checked: store.read('dollars', true),
+        onchange: (e) => {
+          store.write('dollars', e.target.checked);
+          followPrice();
+        },
+      }),
+      'Show approximate dollar values',
+    ),
+    h('p', { class: 'hint' }, priceNote()),
+  ),
+  setting(
+    'Addresses',
+    h(
+      'label',
+      { class: 'choice' },
+      h('input', {
+        type: 'checkbox',
+        checked: store.read('addresses.full', true),
+        onchange: (e) => store.write('addresses.full', e.target.checked),
+      }),
+      'Show full addresses in lists',
+    ),
+    h('p', { class: 'hint' }, 'Payments are always reviewed with the full address.'),
+  ),
+];
+
+function networkSettings() {
   const address = h('input', {
-    value: server.get(),
+    value: serverLocked() ? '' : server.get(),
     placeholder: 'https://…',
     spellcheck: 'false',
     autocapitalize: 'none',
@@ -719,29 +952,7 @@ function walletPage() {
       .catch((e) => {
         node.textContent = explain(e);
       });
-  return h(
-    'div',
-    { class: 'wide-narrow stack' },
-    h('div', { class: 'title-row' }, h('h1', {}, 'Wallet settings'), h('a', { class: 'button', href: '#/' }, 'Done')),
-    mine.settingsParts(setting),
-    themeSetting(),
-    setting(
-      'US dollars',
-      h(
-        'label',
-        { class: 'choice' },
-        h('input', {
-          type: 'checkbox',
-          checked: store.read('dollars', true),
-          onchange: (e) => {
-            store.write('dollars', e.target.checked);
-            followPrice();
-          },
-        }),
-        'Show approximate dollar values',
-      ),
-      h('p', { class: 'hint' }, priceNote()),
-    ),
+  return [
     nodeStatus &&
       setting(
         'Built-in node',
@@ -749,7 +960,7 @@ function walletPage() {
         h(
           'p',
           { class: 'hint' },
-          'NoidSafe works without our company or any website: this node talks to the Parano1d network directly. It uses about 2 GB of memory and 1 GB of disk space.',
+          'Talks to the Parano1d network directly, without our servers. Uses about 2 GB of memory and 1 GB of disk space.',
         ),
         toggle,
       ),
@@ -759,8 +970,8 @@ function walletPage() {
         'p',
         { class: 'muted' },
         desktop
-          ? 'The cloud keeps NoidSafe quick while your own node catches up, and remembers what others did while this computer was off. It is optional: if it is ever gone, your node does everything. It never sees your key.'
-          : 'NoidSafe reads the blockchain through this server. It never sees your key and cannot move your money.',
+          ? 'Faster while your own node catches up. Optional, and it never sees your key.'
+          : 'Reads the blockchain. It never sees your key.',
       ),
       h('label', {}, 'Address', address),
       problem,
@@ -780,54 +991,151 @@ function walletPage() {
         ),
       ),
     ),
+  ];
+}
+
+/** Shows a part of the settings as it is. Whatever is pressed in it first leads to the page that adds a wallet. */
+function needsWallet(missing, ...body) {
+  if (!missing) return body;
+  const box = h('div', { class: 'stack' }, body);
+
+  const stop = (e) => {
+    if (!e.target.closest('button, input, label, a')) return;
+    // Moving on, and shortcuts of the browser such as Ctrl+C. A key like Alt+Down would open a list, so that one is stopped.
+    const shortcut = (e.ctrlKey || e.metaKey) && /^[a-z]$/i.test(e.key);
+    if (e.type === 'keydown' && (shortcut || ['Tab', 'Shift', 'Escape', 'Control', 'Meta', 'Alt'].includes(e.key)))
+      return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (mode !== 'demo') return needWallet();
+    openDialog(
+      'Not part of the demo',
+      h('p', {}, 'The demo has no real wallet.'),
+      button('Close', closeDialog),
+      button('Exit demo', () => setMode('node'), 'primary'),
+    );
+  };
+
+  for (const event of ['click', 'keydown']) box.addEventListener(event, stop, true);
+  return box;
+}
+
+const walletless = () => mode === 'demo' || guest();
+
+/** The settings of the wallet itself, by subject. */
+function walletParts() {
+  const own = mine.settingsParts(setting, !walletless());
+  return Object.fromEntries(Object.entries(own).map(([id, body]) => [id, needsWallet(walletless(), body)]));
+}
+
+/** On the web a server is chosen by the owner of a wallet. The Windows app has its own node, also before there is a wallet. */
+const serverLocked = () => mode === 'demo' || (guest() && (away() || !desktop));
+const networkPart = () => needsWallet(serverLocked(), networkSettings());
+
+function notificationSettings() {
+  const problem = h('p', { class: 'bad', role: 'alert' });
+  const c = alerts.chosen();
+
+  const choice = (label, checked, onchange) =>
+    h('label', { class: 'choice' }, h('input', { type: 'checkbox', checked, onchange }), label);
+
+  return needsWallet(
+    walletless(),
+    setting(
+      'Browser notifications',
+      h(
+        'p',
+        { class: 'muted' },
+        'Work while NoidSafe is open, also in a background tab. They show the name of the safe.',
+      ),
+      alerts.possible
+        ? choice('Show notifications', alerts.on(), async (e) => {
+            const box = e.target;
+            problem.textContent = '';
+            try {
+              await alerts.turn(box.checked);
+            } catch (x) {
+              box.checked = false;
+              problem.textContent = explain(x);
+            }
+          })
+        : h('p', { class: 'hint' }, 'Not available here. Everything new appears under Notifications on Home.'),
+      alerts.blocked() && h('p', { class: 'hint' }, 'Blocked in the settings of your browser.'),
+      problem,
+    ),
+    alerts.possible &&
+      setting(
+        'Notify me about',
+        KINDS.map(([id, label]) => choice(label, c[id], (e) => alerts.choose(id, e.target.checked))),
+      ),
   );
 }
 
-const tabs = (list, current) =>
+/** Settings outside a safe, one short page per subject. */
+function walletPage() {
+  const pages = [
+    ['accounts', 'Accounts', () => walletParts().accounts],
+    ['appearance', 'Appearance', appearance],
+    ['security', 'Security', () => walletParts().security],
+    ['notifications', 'Notifications', notificationSettings],
+    ['backup', 'Backup', () => walletParts().backup],
+    ['data', 'Data', contactsSetting],
+    ['network', 'Network', networkPart],
+  ];
+
+  const [id, , body] = pages.find(([x]) => x === parts()[1]) ?? pages[0];
+  return h(
+    'div',
+    { class: 'stack' },
+    h('div', { class: 'title-row' }, h('h1', {}, walletless() ? 'Settings' : 'Wallet settings')),
+    tabs(pages, id, (x) => `#/wallet/${x}`),
+    body(),
+  );
+}
+
+const tabs = (list, current, to = link) =>
   h(
     'nav',
     { class: 'tabs', 'aria-label': 'Sections' },
-    list.map(([id, label]) => h('a', { href: link(id), 'aria-current': id === current ? 'page' : null }, label)),
+    list.map(([id, label]) => h('a', { href: to(id), 'aria-current': id === current ? 'page' : null }, label)),
   );
 
-/* ---------- accounts ---------- */
 /* ---------- what needs attention ----------
    The home page shows one line of fixed height, however much there is to do. Everything is explained and solved on its own page. */
 function attention() {
   if (mode !== 'node' || !status) return [];
-  const mineToo = (address) => status.addresses.some((a) => a.address === address);
   const list = [];
 
   for (const r of store.list(mode)) {
     if (status.height >= r.terms.endHeight) continue;
-    const asked = (store.read(`last.${r.id}`, null)?.queue ?? []).filter((t) => mineToo(t.coin.signer)).length;
+    const asked = (store.read(`last.${r.id}`, null)?.queue ?? []).filter((t) => owns(t.coin.signer)).length;
 
     if (asked)
       list.push({
-        title: asked === 1 ? 'A payment needs your approval' : `${asked} payments need your approval`,
-        text: `${r.name}: ${nameOf(r.terms.beneficiary, r)} asks for more than the limit.`,
-        actions: () => h('a', { class: 'button primary', href: `#/safe/${r.id}/queue` }, 'Look at it'),
+        title: asked === 1 ? '1 transaction needs your approval' : `${asked} transactions need your approval`,
+        text: `${r.name}: requested by ${nameOf(r.terms.beneficiary, r)}`,
+        actions: () => h('a', { class: 'button primary', href: `#/safe/${r.id}/queue` }, 'View'),
       });
-    if (!store.read(`handed.${r.id}`, true) && !mineToo(r.terms.beneficiary)) list.push(handOver(r));
+    if (!store.read(`handed.${r.id}`, true) && !owns(r.terms.beneficiary)) list.push(handOver(r));
   }
-  const named = mine.lists.waiting();
+  const named = guest() ? [] : mine.lists.waiting();
   if (named.length > 3)
     list.push({
-      title: `${named.length} safes name you`,
-      text: 'If you did not expect them, somebody may only want to bother you. You can put them all away at once.',
+      title: `${named.length} new safes found`,
+      text: 'Your address was added to these safes. Dismiss them if you do not know who sent them.',
       actions: () =>
-        button('None of them is mine', () => {
+        button('Dismiss all', () => {
           named.forEach(mine.lists.decline);
           route();
         }),
     });
   for (const r of named)
     list.push({
-      title: 'A safe names you',
-      text: `Somebody made “${r.name}” with your address. Look at it before you add it to your list.`,
+      title: 'New safe found',
+      text: `Your address was added to “${r.name}”. Dismiss it if you do not know who sent it.`,
       actions: () => [
-        button('Look at it', () => checkImport(r), 'primary'),
-        button('Not mine', () => {
+        button('View', () => checkImport(r), 'primary'),
+        button('Dismiss', () => {
           mine.lists.decline(r);
           route();
         }),
@@ -846,7 +1154,7 @@ function attentionLine() {
         'a',
         { class: 'attention', href: '#/todo' },
         icon('bell'),
-        h('span', {}, list.length === 1 ? list[0].title : `${list.length} things need your attention`),
+        h('span', {}, list.length === 1 ? list[0].title : `${list.length} notifications`),
         icon('right'),
       ),
     );
@@ -863,13 +1171,8 @@ function todoPage() {
 
   return h(
     'div',
-    { class: 'narrow stack' },
-    h(
-      'div',
-      { class: 'title-row' },
-      h('h1', {}, 'Needs your attention'),
-      h('a', { class: 'button', href: '#/' }, 'Back'),
-    ),
+    { class: 'stack' },
+    h('div', { class: 'title-row' }, h('h1', {}, 'Notifications'), h('a', { class: 'button', href: '#/' }, 'Back')),
     list.length
       ? list.map(({ title, text, actions }) =>
           h(
@@ -880,19 +1183,31 @@ function todoPage() {
             h('div', { class: 'buttons' }, actions()),
           ),
         )
-      : card(null, null, empty('check', 'Nothing to do. You are all set.')),
+      : card(null, null, empty('check', 'No notifications')),
   );
 }
 
+const howItWorks = () =>
+  card(
+    'How it works',
+    null,
+    h(
+      'ul',
+      { class: 'points' },
+      [
+        ['clock', 'A spending limit for every safe'],
+        ['lock', 'Rules cannot be changed'],
+        ['check', 'Enforced by the blockchain'],
+      ].map(([i, t]) => h('li', {}, icon(i), t)),
+    ),
+  );
+
+/* ---------- accounts ---------- */
 async function accountsPage() {
   const list = store.list(mode);
   const demo = mode === 'demo';
 
-  const people = Object.entries(book())
-    .concat(list.flatMap((r) => Object.entries(r.names)))
-    .filter(
-      ([a], i, all) => isAddress(a) && vouched(a) && a !== status.active && all.findIndex((x) => x[0] === a) === i,
-    );
+  const people = Object.entries(store.ownNames(mode)).filter(([a]) => isAddress(a) && a !== status.active);
   // Safes appear at once and fill in as they are read.
   const lines = list.map((r) => {
     const last = demo ? null : store.read(`last.${r.id}`, null);
@@ -901,12 +1216,12 @@ async function accountsPage() {
 
     const mark = (v) => {
       const count = v.queue.filter((t) => t.coin.signer === status.active).length;
-      if (v.place === 'lost') total.textContent = desktop ? 'Open to find it' : 'Needs its code';
-      else if (v.place === 'failed') total.textContent = 'Not created';
-      else if (v.place === 'arriving' && !v.total) total.textContent = 'On its way';
+      if (v.place === 'lost') total.textContent = desktop ? 'Not synced' : 'Code needed';
+      else if (v.place === 'failed') total.textContent = 'Failed';
+      else if (v.place === 'arriving' && !v.total) total.textContent = 'Pending';
       else total.replaceChildren(both(v.total));
       wait.className = count ? 'tag warn' : '';
-      wait.textContent = count ? `${count} to approve` : '';
+      wait.textContent = count ? `${count} pending` : '';
     };
 
     look(r, status.height)
@@ -938,11 +1253,11 @@ async function accountsPage() {
     );
   });
 
-  return h(
+  const main = h(
     'div',
-    { class: 'narrow stack' },
+    { class: 'stack' },
     attentionLine(),
-    mine.walletCard(people),
+    guest() ? mine.welcome() : mine.walletCard(people),
     h(
       'div',
       { class: 'title-row' },
@@ -950,8 +1265,8 @@ async function accountsPage() {
       h(
         'div',
         { class: 'buttons' },
-        button('Add', importDialog),
-        h('a', { class: 'button', href: '#/new' }, icon('plus'), 'Create safe'),
+        button('Add existing safe', importDialog),
+        h('a', { class: lines.length ? 'button' : 'button primary', href: '#/new' }, icon('plus'), 'Create safe'),
       ),
     ),
     lines.length
@@ -962,17 +1277,15 @@ async function accountsPage() {
           empty(
             'wallet',
             'No safes yet',
-            h(
-              'p',
-              { class: 'muted' },
-              'Choose someone you love. They get a little at a time, even when you’re gone, and the rest stays protected.',
-            ),
-            demo && action('Try a sample safe', sampleSafe, { kind: 'primary', busy: 'Setting up…' }),
+            h('p', { class: 'muted' }, 'Create a safe, or add one that was shared with you.'),
+            demo && action('Create demo safe', sampleSafe, { kind: 'primary', busy: 'Setting up…' }),
           ),
         ),
-    !demo && mine.tokensCard(),
-    !demo && mine.activityCard(),
+    !demo && !guest() && mine.tokensCard(),
   );
+
+  const side = (!demo && !guest() && mine.activityCard()) || howItWorks();
+  return h('div', { class: 'columns' }, main, side);
 }
 
 function saveNew(record, deposit, by, result) {
@@ -1000,19 +1313,19 @@ function saveNew(record, deposit, by, result) {
 }
 
 async function sampleSafe() {
-  const [parent, child, aunt, uncle, recovery] = status.addresses.map((a) => a.address);
+  const [giver, recipient, first, second, last] = status.addresses.map((a) => a.address);
   await net.rpc('walletSetActiveAddress', [0]);
   const names = Object.fromEntries(status.addresses.slice(1).map((a) => [a.address, a.name]));
 
   const record = validateRecord({
-    name: 'Child’s future',
+    name: 'Demo safe',
     network: 'demo',
     states: [],
     names,
     terms: {
-      beneficiary: child,
-      recovery,
-      signers: [aunt, uncle],
+      beneficiary: recipient,
+      recovery: last,
+      signers: [first, second],
       start: status.height,
       period: DAY_BLOCKS * 30,
       endHeight: status.height + monthBlocks(120),
@@ -1023,27 +1336,25 @@ async function sampleSafe() {
   });
 
   if (store.get('demo', record.id)) return go(`safe/${record.id}/home`);
-  saveNew(record, 3650 * NOID, parent, await net.fund(buildSafe(record.terms).definition, 3650 * NOID));
+  saveNew(record, 3650 * NOID, giver, await net.fund(buildSafe(record.terms).definition, 3650 * NOID));
   await net.rpc('walletSetActiveAddress', [1]);
   go(`safe/${record.id}/home`);
 }
 
 function importDialog() {
+  if (away()) return needWallet(); // it would join the list of a wallet whose owner is not here
+
   const box = h('textarea', { placeholder: 'noidsafe1:…', spellcheck: 'false' });
   const problem = h('p', { class: 'bad', role: 'alert' });
 
   openDialog(
-    'Add a safe',
+    'Add existing safe',
     [
       h(
         'label',
         {},
-        'Safe code or your safes file',
-        h(
-          'span',
-          { class: 'hint' },
-          'A safe code comes from the person who created the safe. It holds the rules, never a key.',
-        ),
+        'Safe code or backup file',
+        h('span', { class: 'hint' }, 'From the person who created the safe.'),
         box,
       ),
       problem,
@@ -1057,14 +1368,15 @@ function importDialog() {
         if (r.network !== mode)
           throw new Error(
             r.network === 'demo'
-              ? 'This is a practice safe. Switch the network to Practice first.'
-              : 'This safe holds real NOID. Switch the network to Parano1d first.',
+              ? 'This is a demo safe. Open the demo first.'
+              : 'This safe holds real NOID. Choose Exit demo in the menu first.',
           );
         if (store.get(mode, r.id)) {
           store.merge(r);
           closeDialog();
           return go(`safe/${r.id}/home`);
         }
+        if (guest() && !status?.height) status = { ...NOBODY, height: await net.height() }; // to tell when it ends
         checkImport(r);
       },
       { kind: 'primary', problem },
@@ -1078,11 +1390,11 @@ function checkImport(r) {
   const me = status?.addresses.map((a) => a.address) ?? [];
 
   const role = me.includes(t.beneficiary)
-    ? 'It is for you.'
+    ? 'You are the recipient.'
     : t.signers.some((s) => me.includes(s))
-      ? 'You are a guardian of this safe.'
+      ? 'You are a guardian.'
       : me.includes(t.recovery)
-        ? 'You get what is left at the end.'
+        ? 'You receive the remaining funds.'
         : null;
   const who = (a, sub) =>
     h(
@@ -1103,7 +1415,7 @@ function checkImport(r) {
     );
 
   openDialog(
-    'Is this the right safe?',
+    'Review safe',
     [
       h('p', { class: 'headline' }, r.name),
       role
@@ -1112,7 +1424,9 @@ function checkImport(r) {
             'p',
             { class: 'notice warn' },
             icon('help'),
-            'Your wallet is not named in this safe. You can watch it, but you cannot take money from it. Never pay into a safe that somebody else sent you.',
+            guest()
+              ? 'Watch only. Never pay into a safe that you did not create.'
+              : 'Your wallet is not in this safe, so you can only watch it. Never pay into a safe that you did not create.',
           ),
       rows([
         ['Limit', `${noid(t.limit)} ${periodText(t.period)}`],
@@ -1121,9 +1435,9 @@ function checkImport(r) {
       h(
         'div',
         {},
-        who(t.beneficiary, 'It is for them'),
+        who(t.beneficiary, 'Recipient'),
         t.signers.map((s) => who(s, 'Guardian')),
-        t.recovery !== t.beneficiary && who(t.recovery, 'Gets the rest'),
+        t.recovery !== t.beneficiary && who(t.recovery, 'Remaining funds go to'),
       ),
     ],
     button('Cancel', closeDialog),
@@ -1140,29 +1454,40 @@ function checkImport(r) {
 }
 
 /* What was just sent from this device, until the chain shows it. */
-const mark = () => JSON.stringify([view.total, view.queue.length, view.history.length, view.queue.map((t) => t.stage)]);
+const mark = (v = view) => JSON.stringify([v.total, v.queue.length, v.history.length, v.queue.map((t) => t.stage)]);
 const arriving = () => view?.place === 'arriving';
 
-const confirming = () => {
-  if (arriving()) return true;
-  const s = mode === 'node' && store.read(`sent.${safe.id}`, null);
-  return !!s && s.mark === mark() && status.height - s.height < 6;
+/** What this device sent last from the open safe, until the network has confirmed it. */
+const sent = () => {
+  const s = mode === 'node' && safe && view ? store.read(`sent.${safe.id}`, null) : null;
+  return s && s.mark === mark() && status.height - s.height < 6 && Date.now() - s.at < 600_000 ? s : null;
+};
+
+const confirming = () => arriving() || !!sent();
+const coinKey = (coin) => `${coin.slot}/${coin.creationId}`;
+/** This request was approved here a moment ago. The network still shows it as waiting. */
+const moving = (t) => !!sent()?.coins?.includes(coinKey(t.coin));
+
+const sentText = () => {
+  const { pay } = sent();
+  if (!pay) return 'Pending.';
+  return pay.to ? `Sending ${noid(pay.amount)} to ${nameOf(pay.to)}.` : `Requesting ${noid(pay.amount)}.`;
 };
 
 const confirmingNote = () =>
   confirming() &&
   h(
     'p',
-    { class: 'notice live' },
-    icon('clock'),
+    { class: 'notice' },
+    spinner(22),
     h(
       'span',
       {},
-      h('strong', {}, arriving() ? 'Your money is on its way in. ' : 'Being confirmed. '),
+      h('strong', {}, arriving() ? 'Deposit pending. ' : `${sentText()} `),
       arriving()
         ? status.height > safe.terms.start + 8
-          ? 'The network is busy, so this takes longer than usual. Your money is not lost.'
-          : 'It can be used after the network’s next block, usually within a minute.'
+          ? 'The network is busy. Your money is not lost.'
+          : 'Usually ready within a minute.'
         : 'This usually takes about a minute.',
     ),
   );
@@ -1179,9 +1504,7 @@ function lookFor(record, bar, note) {
 
   const show = () => {
     bar.style.width = `${Math.max(2, s.share * 100)}%`;
-    note.textContent = s.running
-      ? `Looking through the blockchain, ${Math.floor(s.share * 100)}%. You can keep using NoidSafe.`
-      : s.text;
+    note.textContent = s.running ? `Searching the blockchain, ${Math.floor(s.share * 100)}%` : s.text;
   };
 
   (async () => {
@@ -1201,9 +1524,7 @@ function lookFor(record, bar, note) {
         store.addState(store.get('node', record.id) ?? record, state);
         toast(`${record.name} was found.`);
       }
-      s.text = state
-        ? 'Found.'
-        : 'No money was found for these rules. If the safe was created moments ago, wait a minute and look again.';
+      s.text = state ? 'Found.' : 'No money found. If the safe is new, try again in a minute.';
     } catch (e) {
       s.text = explain(e);
     }
@@ -1219,11 +1540,11 @@ function lostCard() {
     return h(
       'section',
       { class: 'card hand-over stack' },
-      h('h2', {}, 'This safe moved on without this device'),
+      h('h2', {}, 'Safe out of sync'),
       h(
         'p',
         {},
-        'The money is still protected. Ask someone in this safe to share its code again, or open it in NoidSafe for Windows, which can find it on the blockchain by itself.',
+        'The money is still protected. Ask someone in this safe for its code, or open it in NoidSafe for Windows.',
       ),
     );
 
@@ -1235,7 +1556,7 @@ function lostCard() {
   const again = h(
     'div',
     { class: 'buttons' },
-    button('Look again', () => {
+    button('Try again', () => {
       searches.delete(r.id);
       route();
     }),
@@ -1243,12 +1564,8 @@ function lostCard() {
   const box = h(
     'section',
     { class: 'card hand-over stack' },
-    h('h2', {}, 'Finding your safe'),
-    h(
-      'p',
-      {},
-      'Your money is safe. The safe was used somewhere else since this device last saw it, so NoidSafe is looking it up on the blockchain.',
-    ),
+    h('h2', {}, 'Syncing safe'),
+    h('p', {}, 'Your money is safe. This safe was used on another device, so we are looking it up.'),
     h('div', { class: 'meter' }, bar),
     note,
     again,
@@ -1261,7 +1578,7 @@ function lostCard() {
   }
   again.hidden = true;
   if (s) {
-    note.textContent = 'Looking through the blockchain…';
+    note.textContent = 'Searching the blockchain…';
     bar.style.width = `${s.share * 100}%`;
     return box;
   }
@@ -1280,27 +1597,59 @@ function failedCard() {
   return h(
     'section',
     { class: 'card hand-over stack' },
-    h('h2', {}, 'This safe was not created'),
-    h('p', {}, 'The network did not accept the payment in time. Your money did not move and is still in your wallet.'),
+    h('h2', {}, 'Safe creation failed'),
+    h('p', {}, 'The payment did not go through. Your money is still in your wallet.'),
     h(
       'div',
       { class: 'buttons' },
-      h('a', { class: 'button primary', href: '#/new' }, 'Create it again'),
-      button('Remove this one', () => {
-        store.remove(r);
-        go('');
-      }),
+      h('a', { class: 'button primary', href: '#/new' }, 'Create again'),
+      !away() &&
+        button('Remove', () => {
+          store.remove(r);
+          go('');
+        }),
     ),
   );
 }
 
 /* ---------- overview ---------- */
+const madeHere = () => store.read(`handed.${safe.id}`, null) !== null;
+
+/** This wallet has no part in the safe, and this device did not create it. */
+const watching = () =>
+  mode === 'node' && !madeHere() && ![safe.terms.beneficiary, safe.terms.recovery, ...safe.terms.signers].some(owns);
+
+/** Beside the address money could be sent to, also when this wallet has a part in the safe. */
+const foreignNote = () =>
+  mode === 'node' &&
+  !madeHere() &&
+  h('p', { class: 'notice warn' }, icon('help'), 'Not created on this device. Pay into it only if you created it.');
+
+const watchNote = () =>
+  watching() &&
+  h('p', { class: 'notice warn' }, icon('help'), 'Watch only. Never pay into a safe that you did not create.');
+
+/** What can be sent at this moment without anybody's approval. */
+const availableNow = () => {
+  const [coin] = view.coins;
+  return coin ? Math.min(coin.available, coin.amount) : arriving() ? safe.terms.limit : 0;
+};
+
 function overview() {
-  if (view.place === 'failed') return h('div', { class: 'narrow' }, failedCard());
+  if (view.place === 'failed') return failedCard();
 
   const t = safe.terms;
   const coin = view.coins[0];
-  const left = ended() ? 0 : coin ? Math.min(coin.available, coin.amount) : arriving() ? t.limit : 0;
+  const left = ended() ? 0 : availableNow();
+
+  const resets = () => {
+    if (ended()) return 'Ended';
+    if (!coin) return arriving() ? 'Pending' : 'Unknown';
+    return coin.resetsAt ? `Resets in ${span(coin.resetsAt - status.height)}` : 'Available now';
+  };
+
+  const bar = h('span');
+  bar.style.width = `${Math.min(100, (left / t.limit) * 100)}%`;
 
   return h(
     'div',
@@ -1310,6 +1659,7 @@ function overview() {
       { class: 'stack' },
       confirmingNote(),
       attentionLine(),
+      watchNote(),
       lostCard(),
       ended() && !lost() && collectCard(),
       !lost() &&
@@ -1319,90 +1669,73 @@ function overview() {
           h(
             'div',
             {},
-            h('h2', {}, 'In the safe'),
-            arriving() && !view.total ? h('p', { class: 'headline' }, 'On its way') : amount(view.total),
-            view.coins.length > 1 &&
-              h('p', { class: 'hint' }, `${view.coins.length} deposits, each with its own limit`),
+            h('h2', {}, 'Total balance'),
+            arriving() && !view.total ? h('p', { class: 'headline' }, 'Pending') : amount(view.total),
+            view.coins.length > 1 && h('p', { class: 'hint' }, `${view.coins.length} deposits`),
           ),
           h(
             'div',
             { class: 'buttons hide-small' },
             !ended() &&
-              isBeneficiary() &&
+              owns(t.beneficiary) &&
+              (guest() || isBeneficiary()) &&
               h('button', { type: 'button', class: 'primary', onclick: startTransaction }, icon('out'), 'Send'),
             h('a', { class: 'button', href: link('data') }, icon('share'), 'Share'),
           ),
+          h('span', { class: 'only-small' }, h('a', { class: 'more', href: link('assets') }, 'Assets', icon('right'))),
         ),
-      view.queue.length > 0 &&
+      t.signers.length > 0 &&
         !ended() &&
+        !lost() &&
         card(
-          view.queue.some((t) => t.coin.signer === status.active) ? 'Needs your approval' : 'Waiting for approval',
+          'Pending transactions',
           view.queue.length > 1 && h('a', { href: link('queue'), class: 'more' }, 'View all', icon('right')),
-          view.queue.slice(0, 3).map(pendingLine),
+          view.queue.length
+            ? view.queue.slice(0, 3).map(pendingLine)
+            : h('p', { class: 'muted' }, 'No pending transactions'),
         ),
       !lost() &&
         card(
-          `${isBeneficiary() ? 'You' : nameOf(t.beneficiary)} can take ${arriving() ? 'in a moment' : 'now'}`,
+          'Spending limit',
           h('span', { class: 'muted' }, `${noid(t.limit)} ${periodText(t.period)}`),
           h(
             'div',
             { class: 'limit' },
-            dial(
-              left / t.limit,
-              [h('strong', { class: 'num' }, money(left, 2)), h('small', {}, 'NOID'), usd(left)],
-              `${money(left, 2)} of ${money(t.limit)} NOID left`,
+            h(
+              'div',
+              { class: 'title-row' },
+              h('p', { class: 'headline num' }, `${money(left, 2)} of ${money(t.limit)} NOID available`),
+              h('span', { class: 'muted' }, resets()),
             ),
+            h('div', { class: 'bar' }, bar),
+            usd(left),
             rows([
               [
-                'Next full amount',
-                ended()
-                  ? 'Ended'
-                  : !coin
-                    ? arriving()
-                      ? 'Ready once confirmed'
-                      : 'Not known yet'
-                    : coin.resetsAt
-                      ? `in ${span(coin.resetsAt - status.height)}`
-                      : 'Ready now',
-              ],
-              [
-                'Above that',
-                t.signers.length
-                  ? `Needs ${t.signers.map((s) => nameOf(s)).join(' and ')}`
-                  : 'Not possible, for anyone',
+                'Above the limit',
+                t.signers.length ? `Approval from ${t.signers.map((s) => nameOf(s)).join(' and ')}` : 'Not allowed',
               ],
               !ended() &&
                 view.total > t.limit && [
-                  'The money lasts',
-                  `until ${monthText(Math.min(t.endHeight, status.height + Math.floor(view.total / t.limit) * t.period))}`,
+                  'Funds last until',
+                  `${monthText(Math.min(t.endHeight, status.height + Math.floor(view.total / t.limit) * t.period))}`,
                 ],
-              ['Protected', ended() ? 'Ended' : `until ${monthText(t.endHeight)}`],
+              ['End date', ended() ? 'Ended' : `${monthText(t.endHeight)}`],
             ]),
           ),
         ),
       card(
-        'Recent activity',
+        'Recent transactions',
         view.history.length > 0 && h('a', { href: link('history'), class: 'more' }, 'View all', icon('right')),
-        view.history.length
-          ? view.history.slice(0, 5).map((x) => brief(x))
-          : empty('swap', 'Payments will appear here'),
+        view.history.length ? view.history.slice(0, 5).map((x) => brief(x)) : empty('swap', 'No transactions yet'),
       ),
     ),
     card(
-      'People',
-      h('a', { href: link('settings'), class: 'more' }, 'Rules', icon('right')),
+      'Members',
+      h('a', { href: link('settings'), class: 'more' }, 'Setup', icon('right')),
       [
-        [
-          t.beneficiary,
-          `It is for ${isBeneficiary() ? 'you' : 'them'}${t.recovery === t.beneficiary ? ', and so is what is left at the end' : ''}`,
-        ],
-        ...t.signers.map((s, i) => [
-          s,
-          t.signers.length > 1
-            ? `Guardian, approves ${['first', 'second', 'third', 'fourth', 'fifth'][i]}`
-            : 'Guardian, approves larger amounts',
-        ]),
-        ...(t.recovery === t.beneficiary ? [] : [[t.recovery, 'Gets what is left at the end']]),
+        [t.beneficiary, 'Recipient'],
+        ...t.signers.map((s, i) => [s, t.signers.length > 1 ? `Guardian ${i + 1}` : 'Guardian']),
+        ...(t.recovery === t.beneficiary ? [] : [[t.recovery, 'Receives remaining funds']]),
       ].map(([a, role]) =>
         h('div', { class: 'line' }, person(a, role), a === status.active && h('span', { class: 'tag good' }, 'You')),
       ),
@@ -1435,12 +1768,12 @@ function handOver(record) {
   };
 
   return {
-    title: `Make sure ${name} can find the safe`,
-    text: `As soon as ${name}${signers.length ? ' and the guardians open' : ' opens'} their own NoidSafe, “${record.name}” appears there and this reminder goes away. You can also send the code yourself, and keep a copy with your will. It cannot move money.`,
+    title: `Share this safe with ${name}`,
+    text: `As soon as ${name}${signers.length ? ' and the guardians open' : ' opens'} their own NoidSafe, “${record.name}” appears there. You can also send the code yourself.`,
     actions: () => [
       action('Copy code', copy, { kind: 'primary', lead: 'copy' }),
       shareText && action('Share', () => shareText(codeOf(record)), { lead: 'share' }),
-      button('I have sent it', done),
+      button('Done', done),
     ],
   };
 }
@@ -1449,11 +1782,12 @@ function handOver(record) {
 function pendingLine(t) {
   const yours = t.coin.signer === status.active;
   const n = safe.terms.signers.length;
+  const done = moving(t);
 
   return h(
     'div',
     { class: 'line pending' },
-    h('span', { class: 'round' }, icon(yours ? 'pen' : 'clock')),
+    done ? spinner(36) : h('span', { class: 'round' }, icon(yours ? 'pen' : 'clock')),
     h(
       'span',
       { class: 'two' },
@@ -1461,9 +1795,11 @@ function pendingLine(t) {
       h(
         'small',
         {},
-        yours
-          ? `${nameOf(safe.terms.beneficiary)} asks for more than the limit`
-          : `Waiting for ${nameOf(t.coin.signer)}`,
+        done
+          ? 'Approved, pending'
+          : yours
+            ? `Requested by ${nameOf(safe.terms.beneficiary)}`
+            : `Waiting for ${nameOf(t.coin.signer)}`,
       ),
     ),
     h(
@@ -1471,14 +1807,22 @@ function pendingLine(t) {
       { class: 'dots', role: 'img', 'aria-label': `${t.stage} of ${n} confirmed` },
       Array.from({ length: n }, (_, i) => h('i', { class: i < t.stage ? 'on' : null })),
     ),
-    action(
-      'Approve',
-      () =>
-        yours
-          ? confirmRequest(t)
-          : needPerson(t.coin.signer, 'Approve', `${nameOf(t.coin.signer)} approves next. Guardians approve in order.`),
-      { kind: yours ? 'primary' : '', busy: 'Checking…' },
-    ),
+    !done &&
+      owns(t.coin.signer) &&
+      action(
+        'Approve',
+        () =>
+          guest()
+            ? needWallet()
+            : yours
+              ? confirmRequest(t)
+              : needPerson(
+                  t.coin.signer,
+                  'Approve',
+                  `${nameOf(t.coin.signer)} approves next. Guardians approve in order.`,
+                ),
+        { kind: yours ? 'primary' : '', busy: 'Checking…' },
+      ),
   );
 }
 
@@ -1514,7 +1858,7 @@ function brief(t, queued = false) {
 
 function collectCard() {
   const all = [
-    ...view.coins.map((coin) => ({ coin, label: 'Left in the safe' })),
+    ...view.coins.map((coin) => ({ coin, label: 'Remaining balance' })),
     ...view.queue.map((t) => ({ coin: t.coin, label: 'Unconfirmed request' })),
   ];
 
@@ -1560,8 +1904,144 @@ function collectCard() {
 }
 
 /* ---------- transactions ---------- */
+let filters = {}; // one per safe, until the app is closed
+
+const isoDay = (height) => {
+  const d = dateAt(height);
+  return [d.getFullYear(), d.getMonth() + 1, d.getDate()].map((n) => String(n).padStart(2, '0')).join('-');
+};
+
+/** Everybody a transaction went to, came from or was approved by. */
+const partners = (t) => [t.to, ...t.steps.map((s) => s.by)].filter(Boolean);
+
+function filtered(list) {
+  const { kind, days, person: who, from, to } = filters[safe.id] ?? {};
+  const least = parseMoney(from ?? '') ?? 0;
+  const most = parseMoney(to ?? '') ?? Infinity;
+  const since = days ? status.height - Number(days) * DAY_BLOCKS : 0;
+  return list.filter(
+    (t) =>
+      (!kind || t.kind === kind) &&
+      (!t.height || t.height >= since) &&
+      (!who || partners(t).includes(who)) &&
+      t.amount >= least &&
+      t.amount <= most,
+  );
+}
+
+function filterDialog() {
+  const f = { kind: '', days: '', person: '', from: '', to: '', ...filters[safe.id] };
+  const people = [...new Set(view.history.flatMap(partners))];
+  const problem = h('p', { class: 'bad', role: 'alert' });
+
+  const sum = (key, label) =>
+    h(
+      'label',
+      {},
+      label,
+      h(
+        'span',
+        { class: 'suffix' },
+        h('input', {
+          value: f[key],
+          inputmode: 'decimal',
+          'aria-label': label,
+          oninput: (e) => {
+            f[key] = e.target.value.trim();
+          },
+        }),
+        'NOID',
+      ),
+    );
+
+  const apply = (next) => {
+    filters[safe.id] = next;
+    closeDialog();
+    drawSafe('history');
+  };
+
+  openDialog(
+    'Filter transactions',
+    [
+      h(
+        'label',
+        {},
+        'Type',
+        choose([['', 'All'], ...Object.entries(KIND).map(([id, [, label]]) => [id, label])], f.kind, (v) => {
+          f.kind = v;
+        }),
+      ),
+      h(
+        'label',
+        {},
+        'Period',
+        choose(
+          [
+            ['', 'All time'],
+            ['30', 'Last 30 days'],
+            ['90', 'Last 3 months'],
+            ['365', 'Last year'],
+          ],
+          f.days,
+          (v) => {
+            f.days = v;
+          },
+        ),
+      ),
+      h(
+        'label',
+        {},
+        'Person',
+        choose([['', 'Everyone'], ...people.map((a) => [a, nameOf(a), a])], f.person, (v) => {
+          f.person = v;
+        }),
+      ),
+      h('div', { class: 'pair' }, sum('from', 'Minimum amount'), sum('to', 'Maximum amount')),
+      problem,
+    ],
+    button('Clear', () => apply(null)),
+    action(
+      'Apply',
+      async () => {
+        for (const x of [f.from, f.to]) if (x && parseMoney(x) === null) throw new Error('Enter amounts as numbers.');
+        apply(f);
+      },
+      { kind: 'primary', problem },
+    ),
+  );
+}
+
+async function exportHistory(list) {
+  const text = spreadsheet(list, { nameOf, dayOf: isoDay });
+  if (saveFile) {
+    saveFile(`noidsafe-transactions-${new Date().toISOString().slice(0, 10)}.csv`, text);
+    toast('Transactions exported.');
+  } else await shareText(text);
+}
+
+function historyTools(list) {
+  const f = filters[safe.id];
+  const on = f ? [f.kind, f.days, f.person, f.from, f.to].filter(Boolean).length : 0;
+  return h(
+    'div',
+    { class: 'buttons' },
+    h(
+      'button',
+      { type: 'button', class: 'small', onclick: filterDialog },
+      icon('filter'),
+      on ? `Filter (${on})` : 'Filter',
+    ),
+    action('Export', () => exportHistory(list), {
+      kind: 'small',
+      lead: 'download',
+      busy: 'Exporting…',
+      disabled: !list.length,
+    }),
+  );
+}
+
 function transactionsPage(queued) {
-  const list = queued ? view.queue : view.history;
+  const list = queued ? view.queue : filtered(view.history);
   const days = new Map();
 
   for (const t of list) {
@@ -1571,12 +2051,17 @@ function transactionsPage(queued) {
   return h(
     'div',
     { class: 'stack' },
-    tabs(
-      [
-        ['queue', 'Queue'],
-        ['history', 'History'],
-      ],
-      queued ? 'queue' : 'history',
+    h(
+      'div',
+      { class: 'tabs-row' },
+      tabs(
+        [
+          ['queue', 'Queue'],
+          ['history', 'History'],
+        ],
+        queued ? 'queue' : 'history',
+      ),
+      !queued && view.history.length > 0 && historyTools(list),
     ),
     confirmingNote(),
     list.length
@@ -1588,25 +2073,32 @@ function transactionsPage(queued) {
             items.map((t, i) => transaction(t, queued, queued && i === 0)),
           ),
         )
-      : empty(
-          queued ? 'clock' : 'swap',
-          queued ? 'Queued transactions will appear here' : 'Past transactions will appear here',
-        ),
+      : !(queued && confirming()) &&
+          empty(
+            queued ? 'clock' : 'swap',
+            queued
+              ? 'No queued transactions'
+              : view.history.length
+                ? 'No transactions match this filter'
+                : 'No transactions yet',
+          ),
     !queued && list.length > 0 && h('p', { class: 'hint' }, 'Dates are estimated from block numbers.'),
   );
 }
 
 function transaction(t, queued, open) {
   const [pic, label] = KIND[t.kind];
-  const count = safe.terms.signers.length;
-  const mine = queued && !ended() && t.coin.signer === status.active;
+  const sentNow = queued && moving(t);
+  const mine = queued && !ended() && !sentNow && t.coin.signer === status.active;
 
   const state = queued
     ? ended()
       ? 'Ended'
-      : mine
-        ? 'Needs your approval'
-        : `Needs ${nameOf(t.coin.signer)}`
+      : sentNow
+        ? 'Approved, confirming'
+        : mine
+          ? 'Needs your approval'
+          : `Needs ${nameOf(t.coin.signer)}`
     : { done: 'Success', open: 'Confirming', arriving: 'Confirming', failed: 'Not sent', recovered: 'Recovered' }[
         t.status
       ];
@@ -1669,26 +2161,26 @@ function transaction(t, queued, open) {
           ],
         ]),
         queued &&
-          h(
-            'p',
-            { class: 'hint' },
-            'A request cannot be cancelled. If a guardian never approves, the money is released when the safe ends.',
-          ),
+          h('p', { class: 'hint' }, 'Cannot be cancelled. Without approval, the money is released when the safe ends.'),
         queued &&
           !ended() &&
+          !sentNow &&
+          owns(t.coin.signer) &&
           h(
             'div',
             { class: 'buttons' },
             action(
               'Approve',
               () =>
-                mine
-                  ? confirmRequest(t)
-                  : needPerson(
-                      t.coin.signer,
-                      'Approve',
-                      `${nameOf(t.coin.signer)} approves next. Guardians approve in order.`,
-                    ),
+                guest()
+                  ? needWallet()
+                  : mine
+                    ? confirmRequest(t)
+                    : needPerson(
+                        t.coin.signer,
+                        'Approve',
+                        `${nameOf(t.coin.signer)} approves next. Guardians approve in order.`,
+                      ),
               { kind: 'primary', busy: 'Checking…' },
             ),
           ),
@@ -1722,7 +2214,7 @@ async function confirmRequest(t) {
   await ready();
   const next = safe.terms.signers[t.stage + 1];
   review(
-    'Approve this?',
+    'Approve transaction',
     t.coin,
     { terminal: true },
     seen,
@@ -1733,7 +2225,7 @@ async function confirmRequest(t) {
       ['Then', next ? `${nameOf(next)} approves` : 'It is paid at once'],
       ['Network fee', noid(seen.fee, 6)],
     ],
-    `Call ${nameOf(safe.terms.beneficiary)} first and hear it from them. If someone stole their wallet, your approval is what stops the thief. This cannot be undone.`,
+    `Call ${nameOf(safe.terms.beneficiary)} first. If their wallet was stolen, you are the one who can stop it. This cannot be undone.`,
     next ? 'Approved.' : 'Approved and paid.',
     'Approve',
   );
@@ -1743,7 +2235,7 @@ function review(title, coin, act, seen, list, note, done, label = title) {
   const problem = h('p', { class: 'bad', role: 'alert' });
   openDialog(
     title,
-    [rows(list), note && h('p', { class: 'hint' }, note), problem],
+    [rows(list), note && h('p', { class: 'notice warn' }, icon('bell'), note), problem],
     button('Cancel', closeDialog),
     action(
       label,
@@ -1757,11 +2249,22 @@ function review(title, coin, act, seen, list, note, done, label = title) {
 }
 
 async function submit(coin, act, seen, done, then) {
+  const from = safe; // the person may open another page while this is on its way
+  const before = mark();
+  const ask = act.payout?.address === view.built.gates[0]?.address;
   const r = await net.submit(coin, act, seen);
-  if (r.successor) store.addState(safe, r.successor.state);
-  store.write(`sent.${safe.id}`, { height: r.height, mark: mark() });
+
+  if (r.successor) store.addState(from, r.successor.state);
+  const earlier = store.read(`sent.${from.id}`, null);
+  store.write(`sent.${from.id}`, {
+    at: Date.now(),
+    height: r.height,
+    mark: before,
+    coins: [...(earlier?.mark === before ? (earlier.coins ?? []) : []), coinKey(coin)],
+    pay: act.payout ? { amount: act.payout.amount, to: ask ? null : act.payout.address } : null,
+  });
   toast(mode === 'demo' ? done : `${done} The network confirms it in about a minute.`);
-  if (then) then();
+  if (then) then(from);
   else await route();
 }
 
@@ -1774,25 +2277,21 @@ function sendPage() {
   if (!coin && !ended() && (arriving() || view.place === 'settling'))
     return h(
       'div',
-      { class: 'narrow' },
+      {},
       card(
         'Send',
         null,
         empty(
-          'clock',
+          'loading',
           'Almost ready',
-          h(
-            'p',
-            { class: 'muted' },
-            'The network is confirming this safe’s money. This page opens by itself, usually within a minute.',
-          ),
+          h('p', { class: 'muted' }, 'Confirming. This page opens by itself, usually within a minute.'),
         ),
       ),
     );
   if (ended() || !isBeneficiary() || !coin)
     return h(
       'div',
-      { class: 'narrow' },
+      {},
       card(
         'Send',
         null,
@@ -1803,6 +2302,7 @@ function sendPage() {
             : ended()
               ? 'This safe has ended.'
               : `Only ${nameOf(t.beneficiary)} can start a transaction.`,
+          coin && !ended() && guest() && button('Use my wallet', () => needWallet(), 'primary'),
           coin &&
             !ended() &&
             canActAs(t.beneficiary) &&
@@ -1817,7 +2317,10 @@ function sendPage() {
   const value = () => parseMoney(d.amount);
   const large = () => t.signers.length > 0 && value() > t.limit;
 
-  const people = Object.entries({ ...safe.names, ...book() }).filter(([a]) => isAddress(a));
+  // Names this person chose come first. The others say where they come from.
+  const people = [...new Set([...Object.keys(store.ownNames(mode, safe)), ...Object.keys(safe.names)])]
+    .filter(isAddress)
+    .map((a) => [a, nameOf(a), vouched(a) ? '' : 'name from the safe code']);
 
   function drawSide() {
     const v = value();
@@ -1834,15 +2337,15 @@ function sendPage() {
 
     side.classList.toggle('hide-small', !over && !wait);
     side.replaceChildren(
-      h('h3', {}, 'What happens'),
+      h('h3', {}, 'Transaction status'),
       h(
         'ol',
         {},
-        step('plus', 'Ask', `By ${nameOf(status.active)}`),
+        step('plus', 'Request', `By ${nameOf(status.active)}`),
         over
           ? t.signers.map((s, i) => step('pen', `Approval ${i + 1} of ${t.signers.length}`, nameOf(s), false))
-          : step('check', 'No approval needed', 'Within your limit'),
-        step('out', 'Paid', over ? 'After the last approval' : 'Straight away', !over),
+          : step('check', 'No approval needed', 'Within the spending limit'),
+        step('out', 'Paid', over ? 'After the last approval' : 'Immediately', !over),
       ),
       wait
         ? h(
@@ -1852,8 +2355,8 @@ function sendPage() {
             `Only ${noid(coin.available)} is left. It resets ${coin.resetsAt ? `in ${span(coin.resetsAt - status.height)}` : 'soon'}.`,
           )
         : rows([
-            ['Left in your limit', noid(coin.available)],
-            ['In the safe', noid(coin.amount)],
+            ['Available limit', noid(coin.available)],
+            ['Total balance', noid(coin.amount)],
           ]),
     );
     recipient.replaceChildren(
@@ -1877,20 +2380,17 @@ function sendPage() {
               'label',
               {},
               'Recipient',
-              h('input', {
-                value: d.to,
-                list: 'people',
-                placeholder: 'o1… or choose from your address book',
-                spellcheck: 'false',
-                autocomplete: 'off',
-                oninput: (e) => {
-                  d.to = e.target.value.trim();
-                },
-              }),
-              h(
-                'datalist',
-                { id: 'people' },
-                people.map(([a, n]) => h('option', { value: a }, n)),
+              suggest(
+                h('input', {
+                  value: d.to,
+                  placeholder: 'o1… or choose from your address book',
+                  spellcheck: 'false',
+                  autocomplete: 'off',
+                  oninput: (e) => {
+                    d.to = e.target.value.trim();
+                  },
+                }),
+                people,
               ),
             ),
           ]),
@@ -1925,17 +2425,15 @@ function sendPage() {
           : `This safe never allows more than ${noid(t.limit)} ${periodText(t.period)}.`,
       );
     if (v > coin.amount - MAX_FEE)
-      throw new Error(`The safe has ${noid(coin.amount)}, and ${noid(MAX_FEE)} of it is kept for network fees.`);
+      throw new Error(`The safe has ${noid(coin.amount)}. ${noid(MAX_FEE)} is kept for network fees.`);
     if (!over && v > coin.available)
       throw new Error(
-        `Only ${noid(coin.available)} is left in your limit. ${t.signers.length ? `Wait for the reset, or ask your guardians for more than ${noid(t.limit)}.` : 'Wait for the reset.'}`,
+        `Only ${noid(coin.available)} is available within the limit. ${t.signers.length ? `Wait for the reset, or ask your guardians for more than ${noid(t.limit)}.` : 'Wait for the reset.'}`,
       );
     const act = { payout: { address: to, amount: v } };
 
     const seen = await net.preview(coin, act).catch((e) => {
-      throw e.kind === 'underflow'
-        ? new Error('The network fee also counts towards your limit. Try a slightly smaller amount.')
-        : e;
+      throw e.kind === 'underflow' ? new Error('The network fee counts too. Try a slightly smaller amount.') : e;
     });
 
     await ready();
@@ -1957,6 +2455,7 @@ function sendPage() {
       h(
         'div',
         { class: 'step-body stack' },
+        recipient,
         h(
           'label',
           {},
@@ -1984,7 +2483,7 @@ function sendPage() {
           'div',
           { class: 'buttons' },
           button(
-            'Everything I can',
+            'Max',
             () => {
               d.amount = money(Math.max(0, Math.min(coin.available, coin.amount - MAX_FEE) - 20_000)).replace(/,/g, '');
               first();
@@ -1993,7 +2492,6 @@ function sendPage() {
             'small',
           ),
         ),
-        recipient,
         problem,
       ),
       h(
@@ -2023,15 +2521,15 @@ function sendPage() {
         !over && nameNote(to),
         rows([
           ['Network fee', noid(seen.fee, 6)],
-          ['Left in the safe', noid(seen.retained)],
-          ['Limit starts again', dayText(seen.resetsAt)],
+          ['Remaining balance', noid(seen.retained)],
+          ['Limit resets', dayText(seen.resetsAt)],
         ]),
         over &&
           h(
             'p',
             { class: 'notice warn' },
             icon('clock'),
-            'The money leaves the safe now and stays locked until every guardian approves. It cannot be cancelled.',
+            'Stays locked until every guardian approves. Cannot be cancelled.',
           ),
         problem,
       ),
@@ -2040,11 +2538,11 @@ function sendPage() {
         { class: 'step-foot' },
         button('Back', first),
         action(
-          over ? 'Ask for approval' : 'Send',
+          over ? 'Request approval' : 'Send',
           () =>
-            submit(coin, act, seen, over ? 'Request sent.' : 'Sent.', () => {
-              delete drafts[safe.id];
-              go(`safe/${safe.id}/${over ? 'queue' : 'history'}`);
+            submit(coin, act, seen, over ? 'Request sent.' : 'Sent.', (from) => {
+              delete drafts[from.id];
+              if (safe?.id === from.id) go(`safe/${from.id}/${over ? 'queue' : 'history'}`);
             }),
           { kind: 'primary', problem, busy: 'Sending…' },
         ),
@@ -2068,11 +2566,11 @@ function bookPage() {
 
   const role = (a) =>
     a === t.beneficiary
-      ? 'It is for them'
+      ? 'Recipient'
       : t.signers.includes(a)
         ? 'Guardian'
         : a === t.recovery
-          ? 'Gets the rest'
+          ? 'Remaining funds go to'
           : 'Contact';
   const save = (all) => {
     store.write(`book.${mode}`, all);
@@ -2108,7 +2606,17 @@ function bookPage() {
     h(
       'div',
       { class: 'buttons' },
-      h('button', { type: 'button', class: 'primary', onclick: () => edit() }, icon('plus'), 'New entry'),
+      h(
+        'button',
+        {
+          type: 'button',
+          class: 'primary',
+          onclick: () => (guest() ? needWallet() : edit()),
+        },
+        icon('plus'),
+        'New entry',
+      ),
+      contactTools(),
     ),
     h(
       'section',
@@ -2122,15 +2630,22 @@ function bookPage() {
                 'span',
                 { class: 'person' },
                 avatar(a, 36),
-                h('span', {}, h('strong', {}, n), h('small', { class: 'mono wrap' }, a)),
+                h(
+                  'span',
+                  {},
+                  h('strong', {}, n),
+                  longOrShort(a),
+                  !vouched(a) && h('small', {}, 'Name from the safe code'),
+                ),
               ),
               h('span', { class: 'tag' }, role(a)),
               h(
                 'span',
                 { class: 'tools' },
                 copyButton(a),
-                iconButton('pen', `Edit ${n}`, () => edit(a, n)),
-                Object.hasOwn(saved, a) &&
+                iconButton('pen', `Edit ${n}`, () => (guest() ? needWallet() : edit(a, n))),
+                !guest() &&
+                  Object.hasOwn(saved, a) &&
                   iconButton('trash', `Remove ${n}`, () => {
                     const rest = book();
                     delete rest[a];
@@ -2144,12 +2659,175 @@ function bookPage() {
   );
 }
 
+/** Asks for a file and reads it. */
+function pickFile(title, accept, use) {
+  if (!saveFile) return pasteFile(title, use);
+  const input = h('input', { type: 'file', accept });
+  input.onchange = async () => {
+    const [file] = input.files;
+    if (!file) return;
+    try {
+      if (file.size > 1_000_000) throw new Error('This file is too large.');
+      await use(await file.text());
+    } catch (e) {
+      toast(explain(e));
+    }
+  };
+  input.click();
+}
+
+/** The Android app cannot open files, so what is in the file is pasted. */
+function pasteFile(title, use) {
+  const box = h('textarea', { spellcheck: 'false' });
+  const problem = h('p', { class: 'bad', role: 'alert' });
+  openDialog(
+    title,
+    [h('label', {}, 'Paste the content of the file', box), problem],
+    button('Cancel', closeDialog),
+    action('Next', async () => use(box.value), { kind: 'primary', problem }),
+  );
+}
+
+function importBackup() {
+  pickFile('Import backup file', '.txt,text/plain', (text) => {
+    if (!isSafesBackup(text)) throw new Error('This is not a NoidSafe backup file.');
+    mine.addBackup(text, () => go(''));
+  });
+}
+
+function importContacts() {
+  if (guest()) return needWallet();
+  pickFile('Import address book', '.csv,text/csv,text/plain', (text) => {
+    const { found, count, known } = readContacts(text, { ...store.ownNames(mode), ...book() });
+    const plain = (name) => name.normalize('NFKC').replace(/\s+/g, ' ').toLowerCase();
+    const accounts = mode === 'node' ? mine.book.read().accounts.map((a) => a.name ?? '') : [];
+    const names = [...Object.values({ ...store.ownNames(mode), ...book(), ...found }), ...accounts].map(plain);
+    const times = new Map();
+    for (const n of names) times.set(n, (times.get(n) ?? 0) + 1);
+    const used = (name) => times.get(plain(name)) > 1; // it is in the list once itself
+    openDialog(
+      'Import address book',
+      [
+        h('p', {}, count === 1 ? '1 new entry.' : `${count} new entries.`),
+        known > 0 && h('p', { class: 'muted' }, `${known} already in your address book. Their names stay.`),
+        count > 0 && h('p', { class: 'notice warn' }, icon('help'), 'Only import a file that you made yourself.'),
+        count > 0 &&
+          h(
+            'div',
+            { class: 'long-list' },
+            Object.entries(found).map(([a, n]) =>
+              h(
+                'div',
+                { class: 'line contact' },
+                h(
+                  'span',
+                  { class: 'person' },
+                  avatar(a, 32),
+                  h('span', {}, h('strong', {}, n), h('small', { class: 'mono wrap' }, a)),
+                ),
+                used(n) && h('span', { class: 'tag warn' }, 'Name already used'),
+              ),
+            ),
+          ),
+      ],
+      button('Cancel', closeDialog),
+      count > 0 &&
+        button(
+          'Import',
+          () => {
+            store.write(`book.${mode}`, { ...found, ...book() });
+            closeDialog();
+            toast('Address book imported.');
+            route();
+          },
+          'primary',
+        ),
+    );
+  });
+}
+
+async function exportContacts(list) {
+  const text = contactsFile(list);
+  if (saveFile) {
+    saveFile(`noidsafe-address-book-${new Date().toISOString().slice(0, 10)}.csv`, text);
+    toast('Address book exported.');
+  } else await shareText(text);
+}
+
+/** In a safe its members belong to the address book too. */
+const contactTools = (
+  list = Object.fromEntries(Object.entries({ ...safe?.names, ...book() }).filter(([a]) => isAddress(a) && vouched(a))),
+) => [
+  h('button', { type: 'button', onclick: importContacts }, icon('upload'), 'Import'),
+  action('Export', () => exportContacts(list), { lead: 'download', disabled: !Object.keys(list).length }),
+];
+
+const contactsSetting = () =>
+  setting(
+    'Address book',
+    h('p', { class: 'muted' }, 'Export your address book for a spreadsheet, or import one. The file is not encrypted.'),
+    h('div', { class: 'buttons' }, contactTools()),
+  );
+
+/* ---------- assets ---------- */
+function assetsPage() {
+  const now = ended() ? 0 : availableNow();
+  const waiting = view.queue.reduce((n, t) => n + t.coin.amount, 0);
+  const one = usdText(NOID);
+
+  return h(
+    'div',
+    { class: 'stack' },
+    h('div', { class: 'title-row' }, h('h1', {}, 'Assets')),
+    lost()
+      ? lostCard()
+      : [
+          h('section', { class: 'card balance' }, h('div', {}, h('h2', {}, 'Total value'), amount(view.total))),
+          h(
+            'section',
+            { class: 'card flush assets' },
+            h(
+              'div',
+              { class: 'asset head' },
+              ['Asset', 'Price', 'Balance', 'Value'].map((x) => h('span', {}, x)),
+            ),
+            h(
+              'div',
+              { class: 'asset' },
+              h(
+                'span',
+                { class: 'person' },
+                logo(32),
+                h('span', {}, h('strong', {}, 'NOID'), h('small', {}, 'Parano1d')),
+              ),
+              h('span', { class: 'num' }, one || 'Unknown'),
+              h('span', { class: 'num' }, money(view.total)),
+              h('span', { class: 'num' }, usdText(view.total) || 'Unknown'),
+            ),
+          ),
+          card(
+            'Availability',
+            null,
+            rows([
+              ['Available now', both(now)],
+              [ended() ? 'To be collected' : 'Locked by the spending limit', both(view.total - now)],
+              waiting > 0 && ['Waiting for approval', both(waiting)],
+            ]),
+          ),
+        ],
+  );
+}
+
 /* ---------- settings ---------- */
 const settingTabs = (current) =>
   tabs(
     [
-      ['settings', 'Rules'],
-      ['data', 'Share'],
+      ['settings', 'Setup'],
+      ['look', 'Appearance'],
+      ['security', 'Security'],
+      ['notifications', 'Notifications'],
+      ['data', 'Data'],
+      ['network', 'Network'],
     ],
     current,
   );
@@ -2163,12 +2841,7 @@ function setupPage() {
     h(
       'div',
       { class: 'line contact' },
-      h(
-        'span',
-        { class: 'person' },
-        avatar(a, 36),
-        h('span', {}, h('strong', {}, nameOf(a)), h('small', { class: 'mono wrap' }, a)),
-      ),
+      h('span', { class: 'person' }, avatar(a, 36), h('span', {}, h('strong', {}, nameOf(a)), longOrShort(a))),
       a === status.active ? h('span', { class: 'tag good' }, 'You') : h('span'),
       copyButton(a),
     );
@@ -2178,19 +2851,19 @@ function setupPage() {
     { class: 'stack' },
     settingTabs('settings'),
     setting(
-      'People',
-      h('h3', {}, 'It is for'),
+      'Members',
+      h('h3', {}, 'Recipient'),
       member(t.beneficiary),
       t.signers.length > 0 && [
         h('h3', {}, 'Guardians'),
-        h('p', { class: 'muted' }, 'They approve anything above the limit, in this order.'),
+        h('p', { class: 'muted' }, 'Approve above the limit, in this order.'),
         h('div', {}, t.signers.map(member)),
       ],
-      h('h3', {}, 'What is left at the end goes to'),
+      h('h3', {}, 'Remaining funds go to'),
       member(t.recovery),
     ),
     setting(
-      'More than the limit',
+      'Above the limit',
       h(
         'p',
         {},
@@ -2200,7 +2873,7 @@ function setupPage() {
               {},
               t.signers.length === 1 ? 'The guardian must approve' : `All ${t.signers.length} guardians must approve`,
             )
-          : h('strong', {}, 'Not possible for anyone'),
+          : h('strong', {}, 'Not allowed'),
       ),
     ),
     setting(
@@ -2208,14 +2881,15 @@ function setupPage() {
       rows([
         ['Limit', `${noid(t.limit)} ${periodText(t.period)}`],
         t.signers.length > 0 && [
-          'Largest approved amount',
+          'Maximum per transaction',
           t.maxRequest === NO_CAP ? 'No maximum' : noid(t.maxRequest),
         ],
-        ['Highest network fee', noid(t.maxFee)],
+        ['Maximum network fee', noid(t.maxFee)],
       ]),
     ),
     setting(
       'Contract',
+      watchNote() || foreignNote(),
       rows([
         ['Ends at block', t.endHeight.toLocaleString('en-US')],
         ['Time left', ended() ? 'Ended' : span(t.endHeight - status.height)],
@@ -2227,7 +2901,7 @@ function setupPage() {
         h('span', { class: 'mono wrap' }, view.built.address),
         copyButton(view.built.address),
       ),
-      h('p', { class: 'hint' }, 'These rules are fixed on the blockchain. Nobody can change them, not even NoidSafe.'),
+      h('p', { class: 'hint' }, 'Nobody can change these rules.'),
     ),
   );
 }
@@ -2239,71 +2913,66 @@ function dataPage() {
     { class: 'stack' },
     settingTabs('data'),
     setting(
-      'Share this safe',
-      h(
-        'p',
-        { class: 'muted' },
-        'Send this code to everyone in this safe, and keep a copy with your will. It shows the rules and balance, but cannot move money.',
-      ),
-      h('textarea', { readonly: true, 'aria-label': 'Safe code', value: code }),
+      'Share safe',
+      h('p', { class: 'muted' }, 'For everyone in this safe. It shows the rules and balance, and cannot move money.'),
       h(
         'div',
         { class: 'buttons' },
+        shareText && action('Share', () => shareText(code), { kind: 'primary', lead: 'share' }),
         action(
           'Copy code',
           async () => {
             await copyText(code);
             toast('Code copied.');
           },
-          { kind: 'primary', lead: 'copy' },
+          { kind: shareText ? '' : 'primary', lead: 'copy' },
         ),
-        shareText && action('Share', () => shareText(code), { lead: 'share' }),
       ),
-      mode === 'node' &&
-        h(
-          'p',
-          { class: 'hint' },
-          'They open NoidSafe, choose Add, and paste this code. It works for the life of the safe.',
-        ),
-    ),
-    setting(
-      'Remove from this device',
-      h('p', { class: 'muted' }, 'This only takes the safe off your list. The money and rules stay on the network.'),
       h(
-        'div',
-        { class: 'buttons' },
-        button(
-          'Remove safe',
-          () =>
-            openDialog(
-              `Remove ${safe.name}?`,
-              h(
-                'p',
-                {},
-                'Without its code you cannot find this safe again. Copy the code first if it still holds money.',
+        'details',
+        { class: 'more' },
+        h('summary', {}, 'Show code'),
+        h('textarea', { readonly: true, 'aria-label': 'Safe code', value: code }),
+      ),
+      mode === 'node' && h('p', { class: 'hint' }, 'They choose Add existing safe and paste the code.'),
+    ),
+    contactsSetting(),
+    needsWallet(
+      away(),
+      setting(
+        'Remove from this device',
+        h('p', { class: 'muted' }, 'Only takes it off your list. The money stays in the safe.'),
+        h(
+          'div',
+          { class: 'buttons' },
+          button(
+            'Remove safe',
+            () =>
+              openDialog(
+                `Remove ${safe.name}?`,
+                h('p', {}, 'Copy its code first. Without it you cannot find this safe again.'),
+                button('Cancel', closeDialog),
+                button(
+                  'Remove',
+                  () => {
+                    store.remove(safe);
+                    closeDialog();
+                    go('');
+                  },
+                  'danger',
+                ),
               ),
-              button('Cancel', closeDialog),
-              button(
-                'Remove',
-                () => {
-                  store.remove(safe);
-                  closeDialog();
-                  go('');
-                },
-                'danger',
-              ),
-            ),
-          'danger',
+            'danger',
+          ),
         ),
       ),
     ),
   );
 }
 
-/* ---------- planner ---------- */
+/* ---------- how long the money lasts ---------- */
 function planLines(deposit, limit, period, total) {
-  if (!deposit || !limit)
-    return [h('p', { class: 'muted' }, 'Enter an amount and a limit to see how long the money lasts.')];
+  if (!deposit || !limit) return [h('p', { class: 'muted' }, 'Enter an amount and a limit.')];
 
   const lasts = Math.floor(deposit / limit) * period;
   const enough = lasts > total - period;
@@ -2318,11 +2987,7 @@ function planLines(deposit, limit, period, total) {
       lasts < period ? 'Less than one limit' : enough ? `The full ${span(total)}` : span(lasts),
     ),
     h('div', { class: `bar ${enough ? 'good' : ''}` }, bar),
-    h(
-      'p',
-      { class: 'muted' },
-      `If ${noid(limit)} is spent ${periodText(period)}, not counting larger amounts that guardians approve.`,
-    ),
+    h('p', { class: 'muted' }, `If ${noid(limit)} is spent ${periodText(period)}.`),
     !enough
       ? h('p', {}, `To last ${span(total)}, the limit should be `, h('strong', { class: 'num' }, noid(fit)), '.')
       : h(
@@ -2330,12 +2995,13 @@ function planLines(deposit, limit, period, total) {
           {},
           'About ',
           h('strong', { class: 'num' }, noid(Math.max(0, deposit - Math.floor(total / period) * limit))),
-          ' would be left at the end.',
+          ' will remain at the end.',
         ),
   ];
 }
 
 const LENGTHS = [
+  ['', 'Select'],
   ['3', '3 months'],
   ['6', '6 months'],
   ['12', '1 year'],
@@ -2350,84 +3016,11 @@ const LENGTHS = [
 
 const monthBlocks = (m) => Math.round(Number(m) * 30.4375 * DAY_BLOCKS);
 
-function choose(options, value, onchange) {
-  const s = h(
-    'select',
-    { onchange: (e) => onchange(e.target.value) },
-    options.map(([v, t]) => h('option', { value: v }, t)),
-  );
-
-  s.value = String(value);
-  return s;
-}
-
-const periodOptions = PERIODS.map(([name, blocks]) => [blocks, `Every ${name}`]);
-
-function plannerPage() {
-  const d = {
-    amount: money(view.total, 2).replace(/,/g, ''),
-    limit: money(safe.terms.limit).replace(/,/g, ''),
-    period: safe.terms.period,
-    months: '12',
-  };
-
-  const out = h('section', { class: 'card stack' });
-
-  const draw = () =>
-    out.replaceChildren(
-      h('h2', {}, 'How long it lasts'),
-      ...planLines(parseMoney(d.amount), parseMoney(d.limit), d.period, monthBlocks(d.months)),
-    );
-  const field = (key) =>
-    h('input', {
-      value: d[key],
-      inputmode: 'decimal',
-      oninput: (e) => {
-        d[key] = e.target.value;
-        draw();
-      },
-    });
-
-  draw();
-  return h(
-    'div',
-    { class: 'stack' },
-    h('h1', {}, 'Planner'),
-    h(
-      'div',
-      { class: 'columns even' },
-      card(
-        'Your plan',
-        null,
-        h(
-          'div',
-          { class: 'stack' },
-          h('label', {}, 'Amount in NOID', field('amount')),
-          h('label', {}, 'Limit in NOID', field('limit')),
-          h(
-            'label',
-            {},
-            'Limit resets',
-            choose(periodOptions, d.period, (v) => {
-              d.period = Number(v);
-              draw();
-            }),
-          ),
-          h(
-            'label',
-            {},
-            'Should last',
-            choose(LENGTHS, d.months, (v) => {
-              d.months = v;
-              draw();
-            }),
-          ),
-        ),
-      ),
-      out,
-    ),
-  );
-}
+const periodOptions = [
+  ['', 'Select'],
+  ...PERIODS.map(([name, blocks]) => [blocks, `Every ${name}`]),
+  ['own', 'Custom'],
+];
 
 /* ---------- create ---------- */
 function createPage() {
@@ -2440,11 +3033,13 @@ function createPage() {
     signers: [blank()],
     recovery: blank(),
     limit: '',
-    period: DAY_BLOCKS * 30,
+    reset: '', // what was picked, and the number of days if it was Custom
+    days: '',
+    period: 0,
     deposit: '',
-    months: '120',
+    months: '',
     cap: '',
-    guards: true,
+    guards: null,
     rest: 'them',
   });
 
@@ -2470,7 +3065,7 @@ function createPage() {
         {},
         title,
         hint && h('span', { class: 'hint' }, hint),
-        choose([['', 'Choose a person'], ...people.map((x) => [x.address, x.name])], p.address, (v) => {
+        choose([['', 'Select a contact'], ...people.map((x) => [x.address, x.name, x.address])], p.address, (v) => {
           p.address = v;
           p.name = people.find((x) => x.address === v)?.name ?? '';
           drawSide();
@@ -2494,60 +3089,44 @@ function createPage() {
             drawSide();
           },
         }),
-        h('input', {
-          value: p.address,
-          'aria-label': `${title} address`,
-          placeholder: 'o1…',
-          list: 'known',
-          spellcheck: 'false',
-          autocomplete: 'off',
-          autocapitalize: 'none',
-          oninput: (e) => {
-            p.address = e.target.value.trim();
-            if (!p.name && knownNames[p.address]) {
-              p.name = knownNames[p.address];
-              e.target.parentNode.firstChild.value = p.name;
-            }
-            drawSide();
-          },
-        }),
-      ),
-      !p.address &&
-        h(
-          'div',
-          {},
-          button(
-            'Use my address',
-            () => {
-              p.address = status.active;
-              p.name ||= 'Me';
-              draw();
+        suggest(
+          h('input', {
+            value: p.address,
+            'aria-label': `${title} address`,
+            placeholder: 'o1…',
+            spellcheck: 'false',
+            autocomplete: 'off',
+            autocapitalize: 'none',
+            oninput: (e) => {
+              p.address = e.target.value.trim();
+              if (!p.name && knownNames[p.address]) {
+                p.name = knownNames[p.address];
+                e.target.parentNode.firstChild.value = p.name;
+              }
+              drawSide();
             },
-            'small',
-          ),
+          }),
+          Object.entries(knownNames),
         ),
+      ),
     );
   }
 
   const knownNames = { ...book(), ...Object.fromEntries(status.addresses.map((a) => [a.address, a.name])) };
 
-  const known = h(
-    'datalist',
-    { id: 'known' },
-    Object.entries(knownNames).map(([a, n]) => h('option', { value: a }, n)),
-  );
   const need = (ok, message) => {
     if (!ok) throw new Error(message);
   };
 
-  const personOk = (p, label) =>
-    need(
-      isAddress(p.address),
-      mode === 'demo' ? `Choose ${label}.` : `Check the address of ${label}. It should start with o1.`,
-    );
+  const personOk = (p, label) => {
+    if (mode === 'demo') return need(isAddress(p.address), `Choose ${label}.`);
+    need(p.name.trim(), `Enter a name for ${label}.`);
+    need(isAddress(p.address), `Check the address of ${label}. It should start with o1.`);
+  };
   /** An even share of the deposit for every period, rounded down, unless the person typed their own limit. */
   const share = () => {
     const total = parseMoney(d.deposit);
+    if (!d.period) return null;
     const times = Math.floor(monthBlocks(d.months) / d.period);
 
     if (!total || times < 1) return null;
@@ -2558,14 +3137,14 @@ function createPage() {
     return Math.floor(v / unit) * unit;
   };
 
+  const ownPeriod = () => (/^\d{1,5}$/.test(d.days.trim()) ? Number(d.days) * DAY_BLOCKS : 0);
+
   const limitNow = () => (d.limit.trim() ? parseMoney(d.limit) : share());
 
-  const them = () => d.spender.name.trim() || 'They';
-  const whose = () => d.spender.name.trim() || 'them';
+  /** The person who can take money out, as a sentence starts with them. */
+  const taker = () => d.spender.name.trim() || 'The recipient';
 
-  const title = () =>
-    d.name.trim() ||
-    (d.spender.name.trim() && d.spender.name !== 'Me' ? `${d.spender.name.trim()}’s future` : 'Family safe');
+  const title = () => d.name.trim() || 'New safe';
 
   function collect() {
     const signers = d.guards ? d.signers : [];
@@ -2614,15 +3193,15 @@ function createPage() {
     return h(
       'p',
       { class: 'story' },
-      d.spender.name.trim() === 'Me' ? 'Whatever happens, ' : 'Even when you’re gone, ',
-      h('strong', {}, d.spender.name.trim() === 'Me' ? 'you' : d.spender.name.trim() || 'they'),
-      ' can take up to ',
+      h('strong', {}, taker()),
+      ' can spend up to ',
       h('strong', {}, limit ? noid(limit) : 'a set amount'),
       limit && usdText(limit) ? h('span', { class: 'nowrap' }, ` (${usdText(limit)})`) : '',
-      ` ${periodText(d.period)}, until `,
-      h('strong', {}, monthText(status.height + monthBlocks(d.months))),
+      d.period ? ` ${periodText(d.period)}` : '',
+      d.months && [', until ', h('strong', {}, monthText(status.height + monthBlocks(d.months)))],
       '. ',
-      d.guards ? 'Your guardians can approve more if life needs it.' : 'Nobody can take more, whatever happens.',
+      d.guards === true && 'Guardians can approve more.',
+      d.guards === false && 'Larger amounts are not allowed.',
     );
   };
 
@@ -2641,28 +3220,20 @@ function createPage() {
     });
   const STEPS = [
     [
-      'Who is it for?',
-      'A child, a parent, a friend. Anyone you want to be all right, even when you’re gone.',
+      'Name and recipient',
+      'The recipient can spend up to the limit.',
       () => [
-        who(d.spender, 'Their name and address'),
-        h(
-          'p',
-          { class: 'notice' },
-          icon('help'),
-          h(
-            'span',
-            {},
-            'Their address is in their own NoidSafe, under Receive. ',
-            h('strong', {}, 'Too young for a wallet?'),
-            ' Create one for them on another device, and keep its 24 words with your will.',
-          ),
-        ),
+        h('label', {}, 'Safe name', text('name', { maxlength: 40, placeholder: 'Name' })),
+        who(d.spender, 'Recipient', 'Their address is under Receive in their NoidSafe.'),
       ],
-      () => personOk(d.spender, 'the person'),
+      () => {
+        need(d.name.trim(), 'Enter a safe name.');
+        personOk(d.spender, 'the recipient');
+      },
     ],
     [
-      'How much, and for how long?',
-      'We share it out evenly, so there is still something for them years from now. You can change the limit.',
+      'Amount and spending limit',
+      'The limit is calculated from the amount and duration.',
       () => {
         const limit = limitBox();
 
@@ -2677,7 +3248,7 @@ function createPage() {
             h(
               'label',
               {},
-              'Amount to put aside',
+              'Amount',
               h(
                 'span',
                 { class: 'suffix' },
@@ -2685,7 +3256,7 @@ function createPage() {
                   value: d.deposit,
                   inputmode: 'decimal',
                   placeholder: '1000',
-                  'aria-label': 'Amount to put aside',
+                  'aria-label': 'Amount',
                   oninput: (e) => {
                     d.deposit = e.target.value;
                     refresh();
@@ -2700,7 +3271,7 @@ function createPage() {
             h(
               'label',
               {},
-              'Make it last',
+              'Duration',
               choose(LENGTHS, d.months, (v) => {
                 d.months = v;
                 refresh();
@@ -2711,53 +3282,76 @@ function createPage() {
           h(
             'div',
             { class: 'pair' },
-            h('label', {}, 'They can take up to', h('span', { class: 'suffix' }, limit, 'NOID')),
+            h('label', {}, 'Spending limit', h('span', { class: 'suffix' }, limit, 'NOID')),
             h(
               'label',
               {},
-              'How often',
-              choose(periodOptions, d.period, (v) => {
-                d.period = Number(v);
-                refresh();
-                drawSide();
+              'Reset time',
+              choose(periodOptions, d.reset, (v) => {
+                d.reset = v;
+                d.period = v === 'own' ? ownPeriod() : Number(v);
+                draw();
               }),
             ),
           ),
+          d.reset === 'own' &&
+            h(
+              'label',
+              {},
+              'Reset every',
+              h(
+                'span',
+                { class: 'suffix' },
+                h('input', {
+                  value: d.days,
+                  inputmode: 'numeric',
+                  placeholder: '14',
+                  'aria-label': 'Reset every, in days',
+                  oninput: (e) => {
+                    d.days = e.target.value;
+                    d.period = ownPeriod();
+                    refresh();
+                    drawSide();
+                  },
+                }),
+                'days',
+              ),
+            ),
         ];
       },
       () => {
         const limit = limitNow();
         const deposit = parseMoney(d.deposit);
 
-        need(deposit, 'Enter how much to put aside.');
-        need(limit, 'Enter the limit as a number, for example 10.');
+        need(deposit, 'Enter an amount.');
+        need(d.months, 'Select a duration.');
+        need(d.reset, 'Select a reset time.');
+        need(d.period, 'Enter the reset time as a whole number of days.');
+        need(d.period < monthBlocks(d.months), 'The reset time must be shorter than the duration.');
+        need(limit, 'Enter a spending limit, for example 10.');
         need(
           limit > MAX_FEE,
-          `Each payment costs a small network fee, so the limit must be more than ${noid(MAX_FEE)}. Put more aside, or let them take it less often.`,
+          `The limit must be more than the network fee of ${noid(MAX_FEE)}. Increase the amount or the reset time.`,
         );
-        need(deposit > limit, 'Put aside more than one limit, otherwise there is nothing to protect.');
+        need(deposit > limit, 'The amount must be more than one limit.');
         need(
           deposit < status.balance,
           status.total > status.balance
-            ? `Only ${noid(status.balance)} is free right now, because your last payment is still being confirmed. Try again in a minute.`
-            : `This wallet has ${noid(status.balance)}. Enter a smaller amount.`,
+            ? `Only ${noid(status.balance)} is free until your last payment is confirmed. Try again in a minute.`
+            : status.balance
+              ? `This wallet has ${noid(status.balance)}. Enter a smaller amount.`
+              : 'This wallet has no money yet. Add some under Home, Receive. Your entries stay here.',
         );
       },
     ],
     [
-      'If life needs more',
-      'School, hospital, a first home. Decide who can say yes when you are not there to ask.',
+      'Guardians',
+      'Guardians approve amounts above the limit.',
       () => [
-        pick(
-          'guards',
-          d.guards,
-          'People I trust can approve more',
-          'Every guardian must say yes, one after another.',
-          () => {
-            d.guards = true;
-          },
-        ),
-        pick('guards', !d.guards, 'Nobody can approve more, ever', 'Not even in an emergency. Not even you.', () => {
+        pick('guards', d.guards === true, 'Add guardians', 'Every guardian must approve.', () => {
+          d.guards = true;
+        }),
+        pick('guards', d.guards === false, 'No guardians', 'Amounts above the limit are not allowed.', () => {
           d.guards = false;
         }),
         d.guards && [
@@ -2791,49 +3385,32 @@ function createPage() {
                 'Add guardian',
               ),
             ),
-          h(
-            'p',
-            { class: 'hint' },
-            'Choose people who are likely to outlive you. If one never answers, larger amounts stay locked until the end.',
-          ),
+          h('p', { class: 'hint' }, 'If one never answers, larger amounts stay locked until the end.'),
         ],
         h('hr'),
-        h('h3', {}, 'What is left at the end goes to'),
-        pick(
-          'rest',
-          d.rest === 'them',
-          d.spender.name.trim() || 'The same person',
-          'They get everything that is left, with no limit.',
-          () => {
-            d.rest = 'them';
-          },
-        ),
-        pick('rest', d.rest !== 'them', 'Someone else', 'For example a brother, a sister or a charity.', () => {
+        h('h3', {}, 'Remaining funds go to'),
+        pick('rest', d.rest === 'them', taker(), 'At the end date.', () => {
+          d.rest = 'them';
+        }),
+        pick('rest', d.rest !== 'them', 'Someone else', 'Enter another address.', () => {
           d.rest = 'other';
         }),
-        d.rest !== 'them' && who(d.recovery, 'Who gets the rest'),
+        d.rest !== 'them' && who(d.recovery, 'Remaining funds recipient'),
         d.guards &&
           h(
             'details',
             { class: 'more-options' },
-            h('summary', {}, 'More options'),
-            h(
-              'label',
-              {},
-              'Largest amount guardians can approve',
-              text('cap', { inputmode: 'decimal', placeholder: 'No maximum' }),
-            ),
+            h('summary', {}, 'Advanced'),
+            h('label', {}, 'Maximum per transaction', text('cap', { inputmode: 'decimal', placeholder: 'No maximum' })),
           ),
       ],
       () => {
+        need(d.guards !== null, 'Choose an option.');
         if (d.guards) {
           d.signers.forEach((s, i) => personOk(s, `guardian ${i + 1}`));
           const all = d.signers.map((s) => s.address);
           need(new Set(all).size === all.length, 'Each guardian must be a different person.');
-          need(
-            !all.includes(d.spender.address),
-            `${them()} cannot be a guardian too, or they could approve their own requests.`,
-          );
+          need(!all.includes(d.spender.address), 'The recipient cannot be a guardian too.');
           need(!d.cap.trim() || parseMoney(d.cap), 'Enter the largest amount as a number, or leave it empty.');
         }
         if (d.rest !== 'them') personOk(d.recovery, 'the person who gets the rest');
@@ -2841,28 +3418,26 @@ function createPage() {
       },
     ],
     [
-      'Check it once more',
-      'This is your promise to them. After this, nobody can change it.',
+      'Review',
+      'A safe cannot be changed after it is created.',
       () => {
         const r = collect();
         const t = r.terms;
+        const full = (a) => h('span', { class: 'both' }, nameOf(a, r), h('small', { class: 'mono wrap' }, a));
 
         return [
           story(),
-          h('label', {}, 'Name of the safe', text('name', { maxlength: 40, placeholder: title() })),
           rows([
-            ['You put aside', both(parseMoney(d.deposit))],
-            ['Guardians', t.signers.length ? t.signers.map((s) => nameOf(s, r)).join(', then ') : 'None'],
-            t.signers.length > 0 && t.maxRequest !== NO_CAP && ['Largest approved amount', noid(t.maxRequest)],
-            ['What is left at the end', nameOf(t.recovery, r)],
-            ['Ends', monthText(t.endHeight)],
+            ['Name', r.name],
+            ['Recipient', full(t.beneficiary)],
+            ['Amount', both(parseMoney(d.deposit), 6)],
+            ['Spending limit', `${noid(t.limit, 6)} ${periodText(t.period)}`],
+            ...(t.signers.length ? t.signers.map((s, i) => [`Guardian ${i + 1}`, full(s)]) : [['Guardians', 'None']]),
+            t.signers.length > 0 && t.maxRequest !== NO_CAP && ['Maximum per transaction', noid(t.maxRequest, 6)],
+            ['Remaining funds go to', full(t.recovery)],
+            ['Ends', dayText(t.endHeight)],
           ]),
-          h(
-            'p',
-            { class: 'notice warn' },
-            icon('lock'),
-            'You cannot take this money back, even if you change your mind.',
-          ),
+          h('p', { class: 'notice warn' }, icon('lock'), 'You cannot take this money back.'),
         ];
       },
       () => {},
@@ -2877,10 +3452,10 @@ function createPage() {
     side.replaceChildren(
       h('div', { class: 'preview-head' }, logo(36), h('h2', {}, title())),
       story(),
-      ...(parseMoney(d.deposit)
+      ...(parseMoney(d.deposit) && d.period && d.months
         ? [
             h('hr'),
-            h('h3', {}, 'How long it lasts'),
+            h('h3', {}, 'Estimated duration'),
             ...planLines(parseMoney(d.deposit), limitNow(), d.period, monthBlocks(d.months)),
           ]
         : []),
@@ -2921,6 +3496,19 @@ function createPage() {
           async () => {
             check();
             if (d.step === 3) await ready(); // the password is asked for before the last look, not after
+            if (d.step >= 3) {
+              // The end date counts from the current block, and this page may have been open for days.
+              const turn = ticket;
+              const now = await net.status();
+              if (turn !== ticket || d.step !== (last ? 4 : 3)) return; // the person went back or left meanwhile
+              status = now;
+              const moved = last && Math.abs(status.height - d.height) > 20;
+              if (d.step === 3 || moved) d.height = status.height;
+              if (moved) {
+                draw();
+                throw new Error('The end date has changed. Review it again.');
+              }
+            }
             if (!last) {
               d.step++;
               return draw();
@@ -2943,22 +3531,14 @@ function createPage() {
   }
 
   draw();
-  frame(
-    h(
-      'div',
-      { class: 'wide-narrow stack' },
-      h('h1', {}, 'Look after someone'),
-      known,
-      h('div', { class: 'columns' }, main, side),
-    ),
-  );
+  frame(h('div', { class: 'stack' }, h('h1', {}, 'Create safe'), h('div', { class: 'columns' }, main, side)));
 }
 
 /* ---------- US dollars ---------- */
 function priceNote() {
   const p = store.read('price', null);
   return p
-    ? `1 NOID ≈ $${p.usd.toPrecision(3)}, seen ${moment(p.at)}. This is the SafeTrade market price, read through CoinGecko. It changes a lot, so treat it as a guide.`
+    ? `1 NOID ≈ $${p.usd.toPrecision(3)}, seen ${moment(p.at)}. SafeTrade price from CoinGecko, only a guide.`
     : 'No price could be reached yet. NoidSafe keeps trying.';
 }
 
@@ -2989,6 +3569,12 @@ $('dialog').addEventListener('click', (e) => {
   if (e.target === $('dialog')) closeDialog();
 });
 
+/** The wallet and the height of the chain. Without a wallet only the height is asked, and only when there are safes to watch. */
+async function walletStatus() {
+  if (!guest()) return net.status();
+  return store.list(mode).length ? { ...NOBODY, height: await net.height() } : NOBODY;
+}
+
 async function follow() {
   // Follow the real network, but never redraw while someone is typing, reading a menu or reviewing.
   const [page, , tab = 'home'] = parts();
@@ -2998,7 +3584,7 @@ async function follow() {
     mode !== 'node' ||
     document.hidden ||
     !status ||
-    ['new', 'wallet', 'restore', 'start', 'help', 'get'].includes(page) ||
+    ['new', 'wallet', 'connect', 'restore', 'start', 'help', 'get'].includes(page) ||
     $('dialog').open ||
     $('unlock').open ||
     document.querySelector('details.menu[open]') ||
@@ -3007,7 +3593,7 @@ async function follow() {
     return; // the 24 words stay until the person leaves them
   const turn = ticket;
   try {
-    const s = await net.status();
+    const s = await walletStatus();
     const record = id ? store.get(mode, id) : null;
     const position = record ? await look(record, s.height) : null;
 
@@ -3034,18 +3620,70 @@ async function follow() {
   }
 }
 
+/** What there is to announce now, by safe. Texts carry no amounts, because others may see the screen. */
+async function news() {
+  if (mode !== 'node' || guest()) return null;
+  const height = await net.height();
+  const found = mine.lists.waiting().map((r) => ({
+    id: r.id,
+    kind: 'found',
+    title: 'New safe found',
+    text: 'Your address was added to a safe.',
+    path: '#/todo',
+  }));
+  const all = { found };
+
+  for (const r of store.list('node')) {
+    const v = await look(r, height).catch(() => null);
+    if (mode !== 'node' || guest()) return null; // somebody left while this was looking
+    const list = v && [];
+    all[r.id] = list;
+    if (!v) continue;
+    for (const t of v.queue)
+      if (height < r.terms.endHeight && mine.book.read().accounts.some((a) => a.address === t.coin.signer))
+        list.push({
+          id: `approval:${t.coin.slot}/${t.coin.creationId}`,
+          kind: 'approval',
+          title: 'Approval needed',
+          text: `A transaction in “${r.name}” needs your approval.`,
+          path: `#/safe/${r.id}/queue`,
+        });
+    for (const t of v.history)
+      if (t.status === 'done' && t.kind !== 'deposit')
+        list.push({
+          id: `done:${t.txid}`,
+          kind: 'done',
+          title: 'Transaction completed',
+          text: `In “${r.name}”.`,
+          path: `#/safe/${r.id}/history`,
+        });
+  }
+  return all;
+}
+
+const alerts = browserAlerts({
+  store,
+  installed,
+  look: news,
+  open: (path) => {
+    // Never away from a recovery phrase or a form that is being filled in.
+    if (secretShown() || $('dialog').open || $('unlock').open || ['new', 'start', 'restore'].includes(parts()[0]))
+      return;
+    if (/^#\/(todo|safe\/[^/]+\/(queue|history))$/.test(path)) location.hash = path;
+  },
+});
+
 // Look often while something is being confirmed, and less often otherwise.
 let beat = 0;
 setInterval(() => {
-  if (
-    ++beat % 2 === 0 ||
-    (safe && confirming()) ||
-    (mode === 'node' && mine.exists() && mine.book.read().pending.length)
-  )
+  if (++beat % 2 === 0 || (safe && confirming()) || (!away() && mode === 'node' && mine.book.read().pending.length))
     follow();
 }, 3000);
 for (const event of ['online', 'focus'])
   window.addEventListener(event, () => {
+    // Coming back to the window must not clear the words or the password somebody is typing or writing down.
+    const typing = ['start', 'restore'].includes(parts()[0]) && $('shell').querySelector('input, textarea');
+    if (secretShown() || typing) return;
     if (status || !navigator.onLine) follow();
     else route();
   });

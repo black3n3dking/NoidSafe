@@ -41,7 +41,7 @@ test('the 24 words alone bring back every safe, contact and account', { skip }, 
   assert.equal(phone.store.read('book.node', {})[zuri.address], 'Zuri');
   assert.deepEqual(
     phone.accounts().map((a) => a.name),
-    ['My wallet', 'Savings'],
+    ['Account 1', 'Savings'],
   );
 
   await t.test('and what one device removes stays removed on the other', async () => {

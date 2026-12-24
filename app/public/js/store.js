@@ -4,9 +4,10 @@ import { buildTransactions } from './history.js';
 
 const KEEP_STATES = 40;
 
-const text = (v, max = 40) =>
+/** A name as it is shown. Characters that nobody can see are left out, because two names could look the same and differ in one. */
+export const text = (v, max = 40) =>
   String(v ?? '')
-    .replace(/[\u0000-\u001f\u007f\u200b-\u200f\u202a-\u202e\u2066-\u2069]/g, '')
+    .replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}\u2800]/gu, '')
     .trim()
     .slice(0, max);
 
@@ -38,7 +39,7 @@ export function validateRecord(raw) {
     if (raw.names?.[a]) names[a] = text(raw.names[a]);
   return {
     id: built.address,
-    name: text(raw.name) || 'Family safe',
+    name: text(raw.name) || 'Safe',
     network: raw.network === 'node' ? 'node' : 'demo',
     terms,
     names,
@@ -106,11 +107,36 @@ export class Store {
   /** Add a safe from a code or backup, keeping what this device already knows. */
   merge(record) {
     const old = this.get(record.network, record.id);
-    if (!old) return this.save(record);
+    if (!old) {
+      this.forget(record); // notes from an earlier time would vouch for the names in this code
+      return this.save(record);
+    }
     for (const s of record.states) if (!old.states.some((x) => x.join() === s.join())) this.addState(old, s);
   }
 
+  /** The names the person on this device chose: in the address book, or for a safe made and paid here. Names in any other safe are only
+   *  what the one who sent it claims, so they never replace these. `first` is the safe on screen. */
+  ownNames(network, first = null) {
+    // Straight from the saved list: checking every safe again for each name on the screen would be slow.
+    const made = this.read('safes', []).filter(
+      (r) => r.network === network && this.read(`funding.${network}.${r.id}`, null),
+    );
+    const shown = made.filter((r) => r.id === first?.id);
+    return Object.assign(
+      {},
+      ...made.map((r) => r.names),
+      ...shown.map((r) => r.names),
+      this.read(`book.${network}`, {}),
+    );
+  }
+
+  /** What this device noted about a safe besides its rules: amounts, names of payments and where it was last seen. */
+  forget({ id, network }) {
+    for (const k of ['handed', 'last', 'place', 'sent', `funding.${network}`]) this.drop(`${k}.${id}`);
+  }
+
   remove(record) {
+    this.forget(record);
     if (record.network === 'node') this.mark(record.id, false);
     this.write(
       'safes',
@@ -119,6 +145,7 @@ export class Store {
   }
 
   clear(network) {
+    this.list(network).forEach((r) => this.forget(r));
     this.write(
       'safes',
       this.read('safes', []).filter((r) => r.network !== network),

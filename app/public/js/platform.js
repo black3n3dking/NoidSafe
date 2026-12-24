@@ -22,7 +22,9 @@ export const saveFile = phone
 export const shareText = phone
   ? async (text) => phone.share(text)
   : navigator.share
-    ? (text) => navigator.share({ text }).catch(() => {})
+    ? async (text) => {
+        navigator.share({ text }).catch(() => {}); // the button is free again as soon as the share window opens
+      }
     : null;
 /** While secret words or keys are on screen: no screenshots, screen recordings or remote viewing on Android and Windows. A website cannot prevent them. */
 let hidden = false;

@@ -3,102 +3,110 @@ import { copyText, desktop, openHelp } from './platform.js';
 import { VERSION } from './version.js';
 import { action, card, h, icon, toast } from './ui.js';
 
-export const EMAIL = 'info@noidsafe.com';
+const EMAIL = 'info@noidsafe.com';
+const MAIL = `mailto:${EMAIL}?subject=NoidSafe%20question`;
+const SOURCE = 'https://github.com/black3n3dking/NoidSafe';
 const DOCS = 'https://docs.parano1d.org/getting-started/wallet';
+
+/** Below every page. The Windows app opens no websites, so it shows only what works there. */
+export function footer() {
+  const web = (label, path, ...lead) =>
+    h('a', { href: SOURCE + path, target: '_blank', rel: 'noopener' }, ...lead, label);
+
+  const mail = h(
+    'a',
+    {
+      href: MAIL,
+      onclick: desktop
+        ? (e) => {
+            e.preventDefault();
+            openHelp('email').catch(() => toast('This could not be opened.'));
+          }
+        : null,
+    },
+    EMAIL,
+  );
+
+  return h(
+    'footer',
+    { class: 'foot' },
+    h('span', {}, '© 2026 NoidSafe'),
+    !desktop && web('Security and privacy', '/blob/main/SECURITY.md'),
+    !desktop && web('License', '/blob/main/LICENSE'),
+    h('a', { href: '#/wallet/appearance' }, 'Preferences'),
+    h('a', { href: '#/help' }, 'Help'),
+    mail,
+    desktop ? h('span', {}, `v${VERSION}`) : web(`v${VERSION}`, '', icon('github')),
+  );
+}
 
 const TOPICS = [
   [
-    'Using a safe',
+    'Safes',
     [
+      ['When can I use a new safe?', 'Usually within a minute, once the network has confirmed it.'],
       [
-        'I just created a safe. When can I use it?',
-        'It opens straight away and shows its money. The network then confirms it with its next block, usually within a minute. After that, money can be taken out.',
+        'How does the recipient add the safe?',
+        'The safe shows up in their NoidSafe by itself. They open the notification, choose View, then Add safe. If it does not show up, send them the safe’s code.',
       ],
+      ['Why can I not take the full limit in one payment?', 'The network fee counts toward the limit too.'],
       [
-        'How does my child or friend get the money?',
-        'They create their own NoidSafe wallet and give you its address. After you create the safe, it shows up in their NoidSafe by itself, and they choose Add safe. Then they can take money up to the limit whenever they like. If it does not show up, send them the safe’s code.',
+        'How do I send more than the limit?',
+        'Send the larger amount, and each guardian approves it in turn. Without guardians it is not possible.',
       ],
-      [
-        'Why can I not take the full limit in one payment?',
-        'The network fee also counts toward the limit, so the largest single payment is slightly smaller. NoidSafe tells you before anything is sent.',
-      ],
-      [
-        'What if more than the limit is needed?',
-        'If the safe has guardians, ask for the larger amount and each of them approves, one after another. If you chose “Nobody can approve more, ever”, it is not possible for anyone.',
-      ],
-      [
-        'What happens at the end date?',
-        'The limit ends. The person named in the safe’s rules can collect everything that is left.',
-      ],
+      ['What happens at the end date?', 'The person named in the safe can collect the remaining funds.'],
     ],
   ],
   [
-    'Keeping it safe',
+    'Security',
     [
+      ['Can I change or cancel a safe?', 'No. Try demo mode or a small amount first.'],
       [
-        'Can I change a safe or take my money back?',
-        'No. Once a safe exists, nobody can change its rules, and that includes you and us. If you made the safe for yourself, you can take money out only up to its limit until it ends. Try practice money or a small amount first.',
+        'What if I lose my device?',
+        'Choose “I have an existing wallet” on another device and enter your recovery phrase. If online sync was off, add your backup file too.',
       ],
       [
-        'I lost my device. Is the money gone?',
-        'No. Install NoidSafe on another device, choose “I already have one”, then enter your 24 words. Your wallet and your accounts come back, and so does your list of safes if it was kept online (Wallet settings shows that). Otherwise add your safes file as well.',
+        'Recovery phrase, backup file, safe code or address?',
+        'Recovery phrase: full access to your wallet, never share it. Backup file: your list of safes. Safe code: shares one safe. Address: receives funds.',
       ],
+      ['Why do I have to confirm my recovery phrase again?', 'To make sure you still have it.'],
       [
-        'What is the difference between my 24 words, my safes file, a safe code and my address?',
-        'Your 24 words are the key to your wallet and money: keep them secret, on paper. They bring back your list of safes too. A safes file is an extra copy of that list, for people who do not want to depend on us. A safe code shows one safe to somebody else. Your address, which starts with o1, is only for receiving money, and it cannot bring anything back.',
-      ],
-      [
-        'Why does NoidSafe ask me to check them?',
-        'Because clicking Save proves nothing. The reminder goes away once you have typed some of your words from paper. Later we ask again now and then, so you find out about a lost paper while you can still fix it.',
-      ],
-      [
-        'Somebody stole my wallet. What can they take?',
-        'Whatever is in the wallet itself, and up to the limit from safes that are for you. The rest of a safe stays out of reach, and larger amounts need every guardian. Move the money in your wallet to a new one at once and tell your guardians to approve nothing. A safe cannot be moved to a new wallet, so protect your words well.',
+        'What if my wallet is stolen?',
+        'What is in the wallet, and up to the limit from your safes, again each time it resets. Move your wallet’s money to a new wallet at once, and tell your guardians to approve nothing. A safe cannot be moved.',
       ],
       [
         'Can NoidSafe see my safes?',
-        'Your list is locked on your device before it is stored, with a key made from your 24 words. We cannot open it, and neither can somebody who copies our storage. When the app reads the blockchain through our server, that server, and the public nodes behind it, do see which addresses and which safes it asks about. The Windows app can use only its own node instead.',
+        'We cannot open your list. But our server, and the public nodes behind it, see which addresses and safes your app asks about. The Windows app can use only its own node instead.',
       ],
       [
-        'I forgot my password.',
-        'Restore the wallet with your 24 words and choose a new password. Nobody can reset it for you, because we never have it.',
+        'What if I forget my password?',
+        'Restore the wallet with your recovery phrase and set a new password. We cannot reset it.',
       ],
       [
-        'What if I lose my 24 words?',
-        'If you still have your device and password, open Wallet settings and back up again now. If you have lost the device too, nobody can bring the wallet back.',
+        'What if I lose my recovery phrase?',
+        'With your device and password, back up again now: Wallet settings, then Backup. Without them, nobody can bring the wallet back.',
       ],
+      ['What if a guardian does not respond?', 'The limit keeps working. Larger amounts stay locked until the end.'],
       [
-        'What if a guardian dies or stops answering?',
-        'The limit keeps working as before. Larger amounts stay locked until the end date, because every guardian must approve.',
-      ],
-      [
-        'What if NoidSafe closes?',
-        'Your safes live on the Parano1d blockchain, not with us. The Windows app has its own node and works without our servers. Your device keeps your list of safes, and in Wallet settings you can save your own copy of it.',
+        'What if NoidSafe shuts down?',
+        'Your safes are on the Parano1d blockchain, not with us. The Windows app works without our servers.',
       ],
     ],
   ],
   [
-    'Good to know',
+    'Other',
     [
       [
-        'A payment is still confirming.',
-        'A new block comes about every 30 seconds, and a busy network can take a few of them. You can close NoidSafe meanwhile. If a payment does not go through, the money stays where it was.',
+        'Why is my transaction pending?',
+        'It usually takes a minute or two. You can close NoidSafe meanwhile. If it fails, the money stays where it was.',
       ],
-      [
-        'Will the money keep its value?',
-        'Nobody can promise that. The amount in NOID is protected by the rules, but the price of NOID can rise or fall. The dollar amounts are estimates.',
-      ],
-      [
-        'Has NoidSafe been checked by outside experts?',
-        'Not yet. It is new software on a young network, so only put in what you can afford to lose.',
-      ],
+      ['Does NOID keep its value?', 'Nobody can promise that. The price of NOID can rise or fall.'],
+      ['Has NoidSafe been audited?', 'Not yet. Only put in what you can afford to lose.'],
     ],
   ],
 ];
 
 export function helpPage() {
-  const mail = `mailto:${EMAIL}?subject=NoidSafe%20question`;
-
   const outside = (label, href, name, pic, kind = '') =>
     h(
       'a',
@@ -120,7 +128,7 @@ export function helpPage() {
 
   return h(
     'div',
-    { class: 'narrow stack help' },
+    { class: 'stack help' },
     h(
       'div',
       { class: 'title-row' },
@@ -140,12 +148,12 @@ export function helpPage() {
       ),
     ),
     card(
-      'Still have a question?',
+      'Contact support',
       null,
       h(
         'div',
         { class: 'stack' },
-        h('p', {}, 'Write to us at ', h('strong', {}, EMAIL), '. Tell us what you did and what you saw.'),
+        h('p', {}, 'Email ', h('strong', {}, EMAIL), '. Tell us what you did and what you saw.'),
         h(
           'p',
           { class: 'notice warn' },
@@ -153,14 +161,14 @@ export function helpPage() {
           h(
             'span',
             {},
-            h('strong', {}, 'Never send your 24 words or your password. '),
+            h('strong', {}, 'Never share your recovery phrase or password. '),
             'We will never ask for them. Anyone who does is trying to steal your money.',
           ),
         ),
         h(
           'div',
           { class: 'buttons' },
-          outside('Write an email', mail, 'email', 'pen', 'primary'),
+          outside('Send email', MAIL, 'email', 'pen', 'primary'),
           action(
             'Copy address',
             async () => {
@@ -173,6 +181,5 @@ export function helpPage() {
         ),
       ),
     ),
-    h('p', { class: 'hint' }, `NoidSafe ${VERSION}`),
   );
 }

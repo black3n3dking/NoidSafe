@@ -1,11 +1,11 @@
-// Practice network: a tiny Parano1d stand-in that runs in this browser with pretend money.
+// Demo network: a tiny Parano1d stand-in that runs in this browser with pretend money.
 // It answers the same RPC methods as a node and applies the same contract rules.
 import { applyCall, contractAddress, decodeOpening, encodeOpening, toHex } from './contract.js';
 import { hashBlocks } from './poseidon.js';
 import { encodeAddress } from './address.js';
 import { NOID, resetSlots } from './safe.js';
 
-export const PEOPLE = ['Parent', 'Child', 'Aunt', 'Uncle', 'Recovery key'];
+export const PEOPLE = ['Alex', 'Sam', 'Maya', 'Leo', 'Zoe'];
 
 const PAY_FEE = 9_700;
 const CLOSE_FEE = 5_800;

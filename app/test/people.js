@@ -60,7 +60,7 @@ export async function world(t) {
     const store = new Store(browser());
     signer.open(key);
     const address = signer.address(0);
-    let book = { ...emptyBook(), accounts: [{ index: 0, address, name: 'My wallet' }] };
+    let book = { ...emptyBook(), accounts: [{ index: 0, address, name: 'Account 1' }] };
 
     const rpc = walletTransport({
       gateway: async () => assert.fail('a card needs nothing from the network'),

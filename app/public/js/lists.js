@@ -1,6 +1,6 @@
 // One set of 24 words brings back everything. This keeps the list of safes, accounts and contacts on the server, encrypted on
 // this device with a key made from the words, and tells the other people of a new safe about it. The server (app/lists.js)
-// only ever holds sealed boxes, and the list still works from this device, a safes file or a safe code if the server is gone.
+// only ever holds sealed boxes, and the list still works from this device, a backup file or a safe code if the server is gone.
 import { openBackup, sealBackup } from './keys.js';
 import { covered, listOf } from './backup.js';
 import { isAddress } from './address.js';
@@ -224,7 +224,7 @@ export function myLists({ store, ask, signer, introduce, accounts, addAccounts, 
         body: await sealBackup(root(), { ...data, room: room(data) }),
       });
 
-      // Read back and opened, like a safes file: only what really came back counts as saved.
+      // Read back and opened, like a backup file: only what really came back counts as saved.
       const back = await ask({ do: 'list.get', secret, tag: null });
       if (back?.tag !== made.tag || !covered(await openBackup(root(), back.body), safes(), accounts()))
         throw new Error('The list did not come back complete.');
@@ -356,9 +356,9 @@ export function myLists({ store, ask, signer, introduce, accounts, addAccounts, 
   let running = null;
   let timer = null;
 
-  /** Bring this device and the server together. Never fails: without a server, everything else works as before. */
+  /** Bring this device and the server together, unless the owner is logged out. Never fails: without a server, everything else works as before. */
   const sync = () => {
-    if (!on()) return Promise.resolve(false);
+    if (!on() || store.read('out', false)) return Promise.resolve(false);
     running ??= run()
       .then(
         () => true,
@@ -431,5 +431,18 @@ export function myLists({ store, ask, signer, introduce, accounts, addAccounts, 
     for (const a of addresses()) store.drop(`card.${a}`);
   };
 
-  return { on, open, sync, soon, waiting, decline, forget, late, erase, stop, state: () => (on() ? is() : 'off') };
+  return {
+    on,
+    open,
+    sync,
+    soon,
+    waiting,
+    decline,
+    forget,
+    late,
+    erase,
+    stop,
+    state: () => (on() ? is() : 'off'),
+    missing: () => none,
+  };
 }

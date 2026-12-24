@@ -116,3 +116,50 @@ export function buildTransactions(record, built, safeCalls, gateCalls, waiting, 
     history: list.filter((t) => !t.coin).sort(newest),
   };
 }
+
+const plain = (micro) =>
+  micro == null ? '' : `${Math.floor(micro / 1_000_000)}.${String(micro % 1_000_000).padStart(6, '0')}`;
+
+/** One cell. Names come from other people, and a spreadsheet would run a name that looks like a formula. So one that starts like that is
+ *  defused, also after a sign that some spreadsheets take for the next cell. */
+const cell = (value) =>
+  `"${String(value ?? '')
+    .replace(/(^|[;,\t\r\n])([\s"]*)(?=[=+\-@])/g, "$1$2'")
+    .replace(/"/g, '""')}"`;
+
+/** The first mark tells Excel that the file is UTF-8. */
+export const sheet = (lines) => `\ufeff${lines.map((line) => line.map(cell).join(',')).join('\r\n')}\r\n`;
+
+const TYPES = { deposit: 'Received', payment: 'Sent', request: 'Sent above limit', collect: 'Collected' };
+const STATES = { done: 'Success', failed: 'Not sent', recovered: 'Recovered' };
+
+/** The history as a file that Excel and Google Sheets open. */
+export function spreadsheet(list, { nameOf, dayOf }) {
+  const head = [
+    'Date (estimated)',
+    'Type',
+    'Amount (NOID)',
+    'Network fee (NOID)',
+    'From',
+    'To',
+    'To address',
+    'Status',
+    'Block',
+    'Transaction ID',
+  ];
+
+  const lines = list.map((t) => [
+    t.height ? dayOf(t.height) : '',
+    TYPES[t.kind],
+    plain(t.amount),
+    plain(t.fee),
+    t.kind === 'deposit' && t.steps[0]?.by ? nameOf(t.steps[0].by) : '',
+    t.to ? nameOf(t.to) : '',
+    t.to,
+    STATES[t.status] ?? 'Confirming',
+    t.height,
+    t.txid,
+  ]);
+
+  return sheet([head, ...lines]);
+}

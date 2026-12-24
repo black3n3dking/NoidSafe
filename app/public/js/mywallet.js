@@ -14,9 +14,10 @@ import {
 } from './keys.js';
 import { covered, safesState, wordsState } from './backup.js';
 import { myLists } from './lists.js';
-import { copyText, hideFromScreenshots, installed, saveFile, shareText } from './platform.js';
+import { copyText, hideFromScreenshots, saveFile, shareText } from './platform.js';
 import { readShareCode, validateRecord } from './store.js';
 import { isAddress } from './address.js';
+import { choose, suggest } from './picker.js';
 import { qr } from './qr.js';
 import {
   $,
@@ -26,11 +27,11 @@ import {
   button,
   card,
   closeDialog,
-  both,
   copyButton,
   explain,
   h,
   icon,
+  iconButton,
   logo,
   money,
   noid,
@@ -38,13 +39,21 @@ import {
   parseMoney,
   rows,
   short,
+  spinner,
   svg,
   toast,
   usd,
   usdText,
 } from './ui.js';
 
-const IDLE = 10 * 60_000;
+/** Minutes without a touch before the wallet locks. */
+const LOCKS = [
+  ['1', '1 minute'],
+  ['5', '5 minutes'],
+  ['10', '10 minutes'],
+  ['30', '30 minutes'],
+  ['60', '1 hour'],
+];
 const password = (props) => h('input', { type: 'password', autocomplete: 'off', ...props });
 const problemLine = () => h('p', { class: 'bad', role: 'alert' });
 
@@ -95,14 +104,19 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
     changed: () => app.listChanged(),
   });
 
-  const look = () => !document.hidden && lists.sync();
+  const look = () => !document.hidden && !loggedOut() && lists.sync();
   setTimeout(look, 500);
   setInterval(look, 60_000);
   document.addEventListener('visibilitychange', look);
-  /* Locks after ten quiet minutes. Timers stand still while a computer sleeps or an app is in the background, so the clock decides, not the timer. */
+  /* Locks after some quiet minutes, ten unless the owner chose otherwise. Timers stand still while a computer sleeps or an app is in
+     the background, so the clock decides, not the timer. */
   let timer = null;
   let used = 0;
-  const stale = () => used > 0 && Date.now() - used >= IDLE;
+  const quiet = () => {
+    const chosen = store.read('lock.after', '10');
+    return Number(LOCKS.some(([m]) => m === chosen) ? chosen : 10) * 60_000;
+  };
+  const stale = () => used > 0 && Date.now() - used >= quiet();
 
   const lock = () => {
     clearTimeout(timer);
@@ -114,7 +128,7 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
   const touch = () => {
     clearTimeout(timer);
     used = Date.now();
-    timer = setTimeout(lock, IDLE);
+    timer = setTimeout(lock, quiet());
   };
 
   const stir = () => {
@@ -130,6 +144,7 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
 
   async function open(key) {
     await signer.open(key);
+    store.drop('out');
     touch();
     await lists.open(key);
     lists.sync();
@@ -186,7 +201,7 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
         ),
       );
       d.onclose = () => {
-        if (!done) no(Object.assign(new Error('Your wallet stayed locked, so nothing was sent.'), { quiet: true }));
+        if (!done) no(Object.assign(new Error('Cancelled. Nothing was sent.'), { quiet: true }));
       };
       d.showModal();
       input.focus();
@@ -202,42 +217,189 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
     }
   };
 
-  /* ---------- first run ---------- */
-  const welcome = () =>
+  /* ---------- logging out ----------
+     The wallet stays on this device, locked with its password. Its safes can still be watched, and everything else asks to log in again. */
+  const loggedOut = () => exists() && store.read('out', false);
+
+  async function leave() {
+    await lock();
+    store.write('out', true);
+    store.drop('last.node'); // it holds the balance
+    app.forgetTyped();
+    closeDialog();
+    app.go('');
+  }
+
+  const logOut = () =>
+    openDialog(
+      'Log out?',
+      [
+        h('p', {}, 'Your key stays on this device, encrypted.'),
+        h(
+          'p',
+          { class: 'muted' },
+          'Anyone who uses this device can still see your safes, address book and history. To take them off, remove the wallet in Wallet settings, under Security.',
+        ),
+        !words().ok &&
+          h(
+            'p',
+            { class: 'notice warn' },
+            icon('bell'),
+            'Back up your recovery phrase first. You need it if you forget your password.',
+          ),
+      ],
+      button('Cancel', closeDialog),
+      action('Log out', leave, { kind: 'primary', busy: 'Logging out…' }),
+    );
+
+  /** Is the list of safes meant to be kept online? */
+  const syncing = () => askLists && !lists.missing() && !store.read('list.off', false);
+
+  const removeWallet = () => {
+    const typed = h('input', { autocomplete: 'off', autocapitalize: 'none' });
+    const problem = problemLine();
+    const word = file().ok ? 'remove' : 'remove everything';
+
+    openDialog(
+      'Remove your wallet?',
+      [
+        h(
+          'p',
+          {},
+          backedUp()
+            ? 'Make sure you have your recovery phrase.'
+            : 'Not backed up. Any funds in this wallet will be lost.',
+        ),
+        !file().ok &&
+          h(
+            'p',
+            { class: 'bad' },
+            `Your safes are not backed up. ${loggedOut() ? 'Log in and download' : 'Download'} your backup file first, or you may lose track of your safes.`,
+          ),
+        syncing() &&
+          h('p', { class: 'hint' }, 'Your encrypted online copy stays. To delete it, turn off Sync online first.'),
+        h('label', {}, `Type ${word} to continue`, typed),
+        problem,
+      ],
+      button('Cancel', closeDialog),
+      action(
+        'Remove',
+        async () => {
+          if (typed.value.trim().toLowerCase() !== word) throw new Error(`Type ${word}.`);
+          await lock();
+          await lists.stop(); // or it could still store a list that is already half cleared
+          for (const a of book.read().accounts) store.drop(`tokens.${a.address}`);
+          lists.forget(); // while it still knows the accounts
+          for (const k of [
+            'vault',
+            'out',
+            'wallet',
+            'backedUp',
+            'words.checked',
+            'words.later',
+            'words.since',
+            'words.again',
+            'backup.of',
+            'backup.keptOf',
+            'backup.checked',
+            'lock.after',
+            'alerts',
+            'alerts.told',
+          ])
+            store.drop(k);
+          // Its safes and contacts go too, or the next wallet on this device would take them into its own list.
+          for (const k of ['last.node', 'book.node', 'list.marks', 'list.off']) store.drop(k);
+          store.clear('node');
+          app.forgetTyped();
+          closeDialog();
+          app.go('');
+        },
+        { kind: 'danger', problem },
+      ),
+    );
+  };
+
+  addEventListener('storage', async ({ key, oldValue, newValue }) => {
+    // Another tab logged out or in, or removed the wallet. A changed password is no reason to stop.
+    if (key !== 'noidsafe.out' && !(key === 'noidsafe.vault' && !(oldValue && newValue))) return;
+    app.forgetTyped();
+    if (loggedOut() || !exists()) await lock();
+    if (!exists()) lists.stop(); // or it could bring back what was just removed
+    if (app.demo()) return;
+    if (exists() && location.hash === '#/restore') return; // somebody may be typing their words here
+    closeDialog();
+    app.route();
+  });
+
+  const logIn = () =>
+    action(
+      'Log in',
+      async () => {
+        await unlock();
+        app.done();
+      },
+      { kind: 'primary wide', busy: 'Opening…' },
+    );
+
+  const page = (title, ...content) =>
     h(
       'div',
-      { class: 'welcome stack' },
-      logo(72),
-      h('h1', {}, 'Look after them, even when you’re gone'),
+      { class: 'small-page' },
+      card(
+        null,
+        null,
+        h(
+          'div',
+          { class: 'stack connect' },
+          logo(56),
+          h('h1', {}, title),
+          content,
+          h('a', { class: 'button plain', href: '#/' }, 'Back'),
+        ),
+      ),
+    );
+
+  /** Where somebody lands who wants to do something that needs a wallet. */
+  const welcomeBack = () =>
+    page(
+      'Welcome back',
+      logIn(),
+      h('a', { class: 'button wide', href: '#/restore' }, 'Forgot password?'),
+      button('Remove my wallet from this device', removeWallet, 'plain'),
+    );
+
+  const connect = () =>
+    page(
+      'Add wallet',
+      h('a', { class: 'button primary wide', href: '#/start' }, 'Create a new wallet'),
+      h('a', { class: 'button wide', href: '#/restore' }, 'I have an existing wallet'),
+    );
+
+  /* ---------- first run ---------- */
+  /** What the home page shows in place of the wallet, until there is one or its owner logs in. */
+  const welcome = () =>
+    h(
+      'section',
+      { class: 'card welcome-card stack' },
+      h('h1', {}, loggedOut() ? 'You are logged out' : 'Get started'),
       h(
         'p',
-        { class: 'muted lead' },
-        'You worked hard for this. Put it aside for your children, your family or your friends, and it reaches them a little at a time, for as many years as you choose.',
+        { class: 'muted' },
+        loggedOut() ? 'Log in to send, approve or create a safe.' : 'Add a wallet to create a safe.',
       ),
       h(
         'div',
-        { class: 'stack tight actions' },
-        h('a', { class: 'button primary wide', href: '#/start' }, 'Create a wallet'),
-        h('a', { class: 'button wide', href: '#/restore' }, 'I already have one'),
-        button('Try it with practice money', () => app.practice(), 'plain'),
-        !installed && h('a', { class: 'button plain', href: '#/get' }, 'Get the Windows or Android app'),
-        h('a', { class: 'button plain', href: '#/help' }, 'Questions?'),
-      ),
-      h(
-        'ul',
-        { class: 'points' },
-        [
-          ['heart', 'They always have something, and it can’t all be spent at once'],
-          ['lock', 'Nobody can change your wishes later. Not them, not us'],
-          ['clock', 'It keeps its promise without you, because the blockchain enforces it'],
-        ].map(([i, t]) => h('li', {}, icon(i), t)),
+        { class: 'buttons' },
+        h('a', { class: 'button primary', href: '#/connect' }, loggedOut() ? 'Log in' : 'Add wallet'),
+        button('Try the demo', () => app.practice(), 'plain'),
       ),
     );
 
   async function save(key, pass, fresh) {
     store.write('vault', await lockKey(key, pass));
+    store.drop('out');
     await signer.open(key);
-    const found = [{ index: 0, address: await signer.address(0), name: 'My wallet' }];
+    const found = [{ index: 0, address: await signer.address(0), name: 'Account 1' }];
     if (!fresh)
       for (let i = 1; i < 5; i++) {
         const address = await signer.address(i);
@@ -250,7 +412,7 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
     await open(key);
   }
 
-  /* ---------- protecting the money: the 24 words (wallet and money) and the safes file (which safes, accounts and people) ---------- */
+  /* ---------- protecting the money: the 24 words (wallet and money) and the backup file (which safes, accounts and people) ---------- */
   const mySafes = () => store.list('node');
 
   const words = () => wordsState(store);
@@ -271,10 +433,10 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
   };
 
   const saveBackup = () =>
-    withKey('Save your safes file', async (key) => {
+    withKey('Download backup file', async (key) => {
       const mine = Uint8Array.from(key);
       const code = await makeFile(key);
-      const next = button('Next: check it', () => checkFile(mine), 'primary');
+      const next = button('Next', () => checkFile(mine), 'primary');
 
       const kept = () => {
         store.write('backup.keptOf', file().contents);
@@ -284,14 +446,10 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
 
       next.disabled = true;
       openDialog(
-        'Save your safes file',
+        'Download backup file',
         [
-          stepper(1, ['Save it', 'Check it']),
-          h(
-            'p',
-            {},
-            'This file remembers which safes, accounts and contacts are yours. It holds no money and no key, and only your 24 words can open it, so you may email it to yourself.',
-          ),
+          stepper(1, ['Download', 'Verify']),
+          h('p', {}, 'Your safes, accounts and address book, encrypted. Open it with your recovery phrase.'),
           h(
             'div',
             { class: 'buttons' },
@@ -324,7 +482,7 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
               { lead: 'copy' },
             ),
           ),
-          h('p', { class: 'hint' }, 'Good places: your email, a cloud folder, a USB stick, or printed with your will.'),
+          h('p', { class: 'hint' }, 'Keep it outside this device.'),
         ],
         next,
       );
@@ -348,7 +506,7 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
       spellcheck: 'false',
       autocapitalize: 'none',
       autocomplete: 'off',
-      'aria-label': 'Your saved copy',
+      'aria-label': 'Backup file',
     });
 
     const problem = problemLine();
@@ -379,9 +537,7 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
       async () => {
         if (!isSafesBackup(pasted.value))
           throw new Error(
-            pasted.value.trim()
-              ? 'That is not your safes file. It starts with noidsafebackup1.'
-              : 'Open the file you saved, or paste its text.',
+            pasted.value.trim() ? 'Not a NoidSafe backup file.' : 'Open the file you saved, or paste its text.',
           );
         const inside = await openBackup(key, pasted.value);
         if (!covered(inside, mySafes(), book.read().accounts))
@@ -397,14 +553,10 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
     );
 
     openDialog(
-      'Check your safes file',
+      'Verify backup file',
       [
-        stepper(2, ['Save it', 'Check it']),
-        h(
-          'p',
-          {},
-          'Now find the copy you just saved and open it here. This proves that it is really there and that it works.',
-        ),
+        stepper(2, ['Download', 'Verify']),
+        h('p', {}, 'Open the file you downloaded.'),
         pick && h('div', { class: 'buttons' }, pick, picked),
         h(
           'label',
@@ -444,40 +596,38 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
 
   /** What the wallet needs from its owner, for the attention page. Each item stays until it is proven, not until it is clicked. */
   function tasks() {
-    if (app.demo()) return [];
+    if (app.demo() || !exists() || loggedOut()) return [];
     const list = [];
     const w = words();
     const f = file();
 
     if (!w.ok)
       list.push({
-        title: 'Write down your 24 words',
-        text: 'They bring back your wallet and your money. Without them, a lost device means lost money.',
-        actions: () => button('Write them down', backup, 'primary'),
+        title: 'Back up your recovery phrase',
+        text: 'Without it, you lose access if you lose this device.',
+        actions: () => button('Back up now', backup, 'primary'),
       });
     else if (w.due)
       list.push({
-        title: 'Do you still have your 24 words?',
-        text: `${w.checked ? `You last checked them ${dayOf(w.checked)}. ` : ''}It takes a minute, and we do not show them.`,
-        actions: () => [button('Check now', recheck, 'primary'), button('Remind me next week', later, 'plain')],
+        title: 'Confirm your recovery phrase',
+        text: `${w.checked ? `Last confirmed ${dayOf(w.checked)}. ` : ''}Make sure you still have it.`,
+        actions: () => [button('Confirm', recheck, 'primary'), button('Remind me later', later, 'plain')],
       });
 
     if (!f.ok && f.kept)
       list.push({
-        title: 'Check your safes file',
-        text: 'You saved it. Now open your copy once, to be sure that it is there and works.',
+        title: 'Verify backup file',
+        text: 'Open the file once to make sure it works.',
         actions: () => [
-          button('Check it', () => withKey('Check your safes file', openCheck), 'primary'),
+          button('Verify', () => withKey('Verify backup file', openCheck), 'primary'),
           button('Save a new one', saveBackup),
         ],
       });
     else if (!f.ok && lists.late())
       list.push({
-        title: f.old ? 'Save your safes file again' : 'Save your safes file',
-        text: f.old
-          ? 'You added something new, so your saved copy is out of date.'
-          : 'NoidSafe cannot keep your list of safes online right now. This file brings it back if this device is lost.',
-        actions: () => button('Save it', saveBackup, 'primary'),
+        title: f.old ? 'Update your backup file' : 'Download backup file',
+        text: f.old ? 'Your backup file is out of date.' : 'Restores your safes if you lose this device.',
+        actions: () => button('Download', saveBackup, 'primary'),
       });
     return list;
   }
@@ -520,6 +670,7 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
     });
     const b = book.read(); // addresses are worked out again here, never taken from the backup
     await signer.open(key);
+    touch();
     for (const { index, name } of (data.accounts ?? []).slice(0, 50)) {
       if (!Number.isInteger(index) || index < 0 || index > 1000) continue;
 
@@ -538,7 +689,7 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
   }
 
   const addBackup = (text, then) =>
-    withKey('Open your safes file', async (key) => {
+    withKey('Import backup file', async (key) => {
       const n = await bringBack(text, key);
       closeDialog();
       toast(`${n} ${n === 1 ? 'safe' : 'safes'} added.`);
@@ -578,7 +729,7 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
           'div',
           { class: 'stack' },
           h('h1', {}, 'Choose a password'),
-          h('p', { class: 'muted' }, 'You will type it when you send money. It locks the wallet on this device only.'),
+          h('p', { class: 'muted' }, 'It unlocks your wallet on this device.'),
           h('label', {}, 'Password', pass),
           h('label', { class: 'choice' }, show, 'Show password'),
           problem,
@@ -594,7 +745,7 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
     const same = (await signer.address(0)) === book.read().accounts[0].address;
     await signer.lock();
     if (!same)
-      throw new Error('These words belong to a different wallet. Remove the current wallet in Settings first.');
+      throw new Error('These words belong to a different wallet. Remove the current wallet from this device first.');
   }
 
   function restore() {
@@ -620,7 +771,7 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
       h('input', {
         type: 'file',
         accept: '.txt,text/plain',
-        'aria-label': 'Open your safes file',
+        'aria-label': 'Import backup file',
         onchange: async (e) => {
           const f = e.target.files[0];
           if (f && f.size < 1_000_000) saved.value = (await f.text()).trim();
@@ -633,6 +784,7 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
         if (weak) throw new Error(weak);
         const key = await readBackup(words.value);
         try {
+          if (exists() !== old) throw new Error('The wallet on this device has changed. Open this page again.');
           if (old) await sameWallet(key);
           else if (isSafesBackup(saved.value)) await openBackup(key, saved.value);
           else if (saved.value.trim()) saved.value.trim().split(/\s+/).forEach(readShareCode); // say so before anything is stored
@@ -652,7 +804,7 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
         const n = old ? 0 : mySafes().length;
         words.value = '';
         toast(n ? `Welcome back. ${n} ${n === 1 ? 'safe is' : 'safes are'} here too.` : 'Your wallet is ready.');
-        app.go('');
+        app.done();
       },
       { kind: 'primary wide', problem, busy: 'Restoring…' },
     );
@@ -668,27 +820,20 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
           'div',
           { class: 'stack' },
           h('h1', {}, old ? 'Set a new password' : 'Restore your wallet'),
-          h(
-            'label',
-            {},
-            'Your 24 recovery words',
-            h('span', { class: 'hint' }, 'Or the 64-character key from the official Parano1d wallet.'),
-            words,
-          ),
+          h('label', {}, 'Recovery phrase', h('span', { class: 'hint' }, '24 words, or a private key.'), words),
           !old &&
             h(
               'details',
               { class: 'more' },
-              h('summary', {}, 'I also have a safes file or a safe code'),
-              h(
-                'span',
-                { class: 'hint' },
-                'Your words bring your safes back by themselves. You only need this if one is missing.',
-              ),
+              h('summary', {}, 'Add a backup file or safe code'),
+              h('span', { class: 'hint' }, 'Only needed if a safe is missing.'),
               saved,
               file,
             ),
           h('label', {}, 'New password for this device', pass),
+          !old &&
+            mySafes().length > 0 &&
+            h('p', { class: 'hint' }, 'Safes already on this device are added to this wallet.'),
           problem,
           go,
           h('a', { class: 'button plain', href: '#/' }, 'Back'),
@@ -709,7 +854,7 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
     );
     const leave = () => {
       words.fill('');
-      app.go('');
+      app.done();
     };
     const first = () =>
       box.replaceChildren(
@@ -719,21 +864,21 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
           h(
             'div',
             { class: 'stack' },
-            h('h1', {}, 'Write down these 24 words'),
+            h('h1', {}, 'Your recovery phrase'),
             h(
               'p',
               { class: 'muted' },
-              'They are the only way back to your money if you lose this device. Write them on paper, in order. No photo, no email.',
+              'Write down these 24 words in order and keep them somewhere safe. Do not take a photo.',
             ),
             h(
               'p',
               { class: 'notice warn' },
               icon('lock'),
-              h('span', {}, 'Anyone who has these words can take your money. We will never ask for them.'),
+              h('span', {}, 'Never share it. Anyone who has it can take your funds. We will never ask for it.'),
             ),
             list,
-            button('I wrote them down', quiz, 'primary wide'),
-            button('Do this later', leave, 'plain'),
+            button('Continue', quiz, 'primary wide'),
+            button('Remind me later', leave, 'plain'),
           ),
         ),
       );
@@ -759,11 +904,11 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
         'Check',
         async () => {
           const wrong = at.findIndex((i, k) => fields[k].value.trim().toLowerCase() !== words[i]);
-          if (wrong >= 0) throw new Error(`Word ${at[wrong] + 1} does not match. Look at your paper again.`);
+          if (wrong >= 0) throw new Error(`Word ${at[wrong] + 1} is not correct. Try again.`);
           store.write('backedUp', true);
           store.write('words.checked', Date.now());
           if (again) store.write('words.again', true);
-          toast(again ? 'Good. Your words are right.' : 'Your 24 words are checked.');
+          toast('Recovery phrase confirmed.');
           leave();
         },
         { kind: 'primary wide', problem },
@@ -777,20 +922,20 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
           h(
             'div',
             { class: 'stack' },
-            h('h1', {}, again ? 'Check your 24 words' : 'Quick check'),
-            h('p', { class: 'muted' }, 'Type these words from your paper. The reminder goes away once they are right.'),
+            h('h1', {}, 'Confirm recovery phrase'),
+            h('p', { class: 'muted' }, 'Enter the missing words.'),
             at.map((i, k) => h('label', {}, `Word ${i + 1}`, fields[k])),
             problem,
             go,
             button(
-              again ? 'I can’t find them. Show the words' : 'Show the words again',
+              'Show recovery phrase',
               () => {
                 again = false;
                 first();
               },
               'plain',
             ),
-            again && button('Not now', leave, 'plain'),
+            again && button('Remind me later', leave, 'plain'),
           ),
         ),
       );
@@ -827,7 +972,7 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
 
   /** Months later: the words are asked for without being shown, which is the only real proof that the paper still exists. */
   const recheck = () =>
-    withKey('Check your 24 words', async (key) => {
+    withKey('Confirm recovery phrase', async (key) => {
       const page = await wordsPage(key, true);
       closeDialog();
       app.show(page);
@@ -902,7 +1047,7 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
           ),
           shareText && action('Share', () => shareText(address), { lead: 'share' }),
         ),
-        h('p', { class: 'hint' }, 'This is your own wallet. Money in it has no limit and needs no confirmations.'),
+        h('p', { class: 'hint' }, 'Only send NOID or Parano1d tokens to this address.'),
       ),
     );
   }
@@ -912,16 +1057,18 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
     const problem = problemLine();
     const d = { to: '', amount: '' };
 
-    const to = h('input', {
-      list: 'contacts',
-      placeholder: 'o1… or choose a contact',
-      spellcheck: 'false',
-      autocomplete: 'off',
-      autocapitalize: 'none',
-    });
+    const to = suggest(
+      h('input', {
+        placeholder: 'o1… or choose from your address book',
+        spellcheck: 'false',
+        autocomplete: 'off',
+        autocapitalize: 'none',
+      }),
+      people,
+    );
 
     const value = h('input', { inputmode: 'decimal', placeholder: '0', autocomplete: 'off' });
-    const worth = h('span', { class: 'num' });
+    const worth = h('small', { class: 'usd num' });
 
     const showWorth = () => {
       const v = parseMoney(value.value);
@@ -938,13 +1085,14 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
       openDialog(
         'Send NOID',
         [
-          h('label', {}, 'Amount', h('span', { class: 'suffix' }, value, 'NOID')),
+          h('label', {}, 'To', to),
+          h('label', {}, 'Amount', h('span', { class: 'suffix' }, value, 'NOID'), worth),
           h(
             'div',
             { class: 'title-row' },
-            h('span', { class: 'hint' }, `You have ${noid(app.status().balance)} `, worth),
+            h('span', { class: 'hint' }, `You have ${noid(app.status().balance)}`),
             button(
-              'Send all',
+              'Max',
               () => {
                 max = true;
                 value.value = money(app.status().balance).replace(/,/g, '');
@@ -952,12 +1100,6 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
               },
               'small',
             ),
-          ),
-          h('label', {}, 'To', to),
-          h(
-            'datalist',
-            { id: 'contacts' },
-            people.map(([a, n]) => h('option', { value: a }, n)),
           ),
           problem,
         ],
@@ -1005,7 +1147,7 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
     }
 
     first();
-    value.focus();
+    to.focus();
   }
 
   function walletCard(people) {
@@ -1104,25 +1246,21 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
       openDialog(
         `Send ${label}`,
         [
+          h('label', {}, 'To', to),
           h('label', {}, 'Amount', h('span', { class: 'suffix' }, value, label)),
           h(
             'div',
             { class: 'title-row' },
             h('span', { class: 'hint' }, `You have ${units(t.units)}`),
             button(
-              'Send all',
+              'Max',
               () => {
                 value.value = units(t.units).replace(/,/g, '');
               },
               'small',
             ),
           ),
-          h('label', {}, 'To', to),
-          h(
-            'p',
-            { class: 'hint' },
-            'Send tokens to a person’s wallet, never to a safe. A safe can only hold NOID, and tokens sent there would be lost.',
-          ),
+          h('p', { class: 'hint' }, 'Never send tokens to a safe. They would be lost.'),
           problem,
         ],
         button('Cancel', closeDialog),
@@ -1155,11 +1293,7 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
             ['Token', h('span', { class: 'mono' }, short(t.asset))],
             ['Network fee', noid(seen.fee_micronoid, 6)],
           ]),
-          h(
-            'p',
-            { class: 'hint' },
-            'Different tokens can share a name. Check the token’s code if it matters. Payments cannot be undone.',
-          ),
+          h('p', { class: 'hint' }, 'Tokens can share a name, so check the code. This cannot be undone.'),
           problem,
         ],
         button('Back', first),
@@ -1177,7 +1311,7 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
     }
 
     first();
-    value.focus();
+    to.focus();
   }
 
   function activityCard() {
@@ -1197,16 +1331,19 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
       unsure: 'Not known if it arrived. Ask the person.',
       done: null,
     };
+
     return (
       list.length > 0 &&
       card(
-        'Wallet activity',
+        'Recent transactions',
         null,
         list.map((a) =>
           h(
             'div',
             { class: 'line brief' },
-            h('span', { class: 'round' }, icon(a.status === 'waiting' ? 'clock' : a.kind === 'sent' ? 'out' : 'in')),
+            a.status === 'waiting'
+              ? spinner(36)
+              : h('span', { class: 'round' }, icon(a.kind === 'sent' ? 'out' : 'in')),
             h(
               'span',
               { class: 'two' },
@@ -1229,20 +1366,47 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
   function listText() {
     const f = file();
     if (lists.state() === 'saved') return 'Up to date.';
-    if (f.inFile) return `In your own file, checked ${dayOf(f.checked)}.`;
+    if (f.inFile) return `Backup file verified ${dayOf(f.checked)}.`;
     if (lists.state() === 'waiting') return 'Being saved…';
-    if (!askLists || store.read('list.off', false)) return 'Only on this device. Save a file, so you do not lose it.';
-    return 'Not online yet. It starts the next time you open your wallet with your password.';
+    if (!syncing()) return 'Only on this device. Download a backup file.';
+    return 'Starts the next time you unlock your wallet.';
   }
 
-  function settingsParts(setting) {
-    const b = book.read();
-    return [
+  function rename({ address, name }) {
+    const typed = h('input', { value: name, maxlength: 40 });
+    const problem = problemLine();
+
+    const save = action(
+      'Save',
+      async () => {
+        const next = typed.value.trim();
+        if (!next) throw new Error('Enter a name.');
+        const now = book.read();
+        now.accounts.find((a) => a.address === address).name = next;
+        book.write(now);
+        lists.soon();
+        closeDialog();
+        await app.route();
+      },
+      { kind: 'primary', problem },
+    );
+
+    onEnter(typed, () => save);
+    openDialog('Rename account', [h('label', {}, 'Name', typed), problem], button('Cancel', closeDialog), save);
+  }
+
+  /** Without a wallet, or logged out, the pages are the same but show nothing of its owner. */
+  function settingsParts(setting, open) {
+    const b = open ? book.read() : emptyBook();
+    const safeWords = open && words().ok;
+
+    const parts = [
       setting(
         'Accounts',
         h(
           'div',
           {},
+          !open && h('p', { class: 'muted' }, 'Your accounts and their addresses.'),
           b.accounts.map((a) =>
             h(
               'div',
@@ -1253,7 +1417,12 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
                 avatar(a.address, 36),
                 h('span', {}, h('strong', {}, a.name), h('small', { class: 'mono wrap' }, a.address)),
               ),
-              copyButton(a.address),
+              h(
+                'span',
+                { class: 'tools' },
+                copyButton(a.address),
+                iconButton('pen', `Rename ${a.name}`, () => rename(a)),
+              ),
             ),
           ),
         ),
@@ -1280,33 +1449,32 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
         ),
       ),
       setting(
-        '1. Your 24 words',
-        h('p', { class: 'muted' }, 'They bring back your wallet and your money on any device.'),
-        h(
-          'p',
-          { class: words().ok ? 'hint' : 'bad' },
-          words().ok
-            ? `Checked ${words().checked ? dayOf(words().checked) : 'before'}.`
-            : 'Not checked yet. Without them, a lost device means lost money.',
-        ),
+        'Recovery phrase',
+        h('p', { class: 'muted' }, 'Restores your wallet on any device.'),
+        open &&
+          h(
+            'p',
+            { class: safeWords ? 'hint' : 'bad' },
+            safeWords ? `Confirmed ${words().checked ? dayOf(words().checked) : 'before'}.` : 'Not confirmed yet.',
+          ),
         h(
           'div',
           { class: 'buttons' },
-          words().ok
-            ? [button('Check my paper', recheck, 'primary'), button('Show words', backup)]
-            : button('Write them down', backup, 'primary'),
-          button('Export key', () =>
-            withKey('Export key', async (key) => {
+          safeWords
+            ? [button('Confirm', recheck, 'primary'), button('Show', backup)]
+            : button('Back up now', backup, 'primary'),
+          button('Export private key', () =>
+            withKey('Export private key', async (key) => {
               const code = toHexKey(key);
               hideFromScreenshots(true);
               openDialog(
-                'Your key',
+                'Private key',
                 [
                   h(
                     'p',
                     { class: 'notice warn' },
                     icon('help'),
-                    'Anyone with this key can take your money. It opens this wallet in the official Parano1d app.',
+                    'Never share it. Anyone who has it can take your funds.',
                   ),
                   h('p', { class: 'mono wrap boxed secret' }, code),
                 ],
@@ -1318,50 +1486,54 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
         ),
       ),
       setting(
-        '2. Your list of safes',
-        h(
-          'p',
-          { class: 'muted' },
-          'Your 24 words bring this back too. NoidSafe keeps the list online, locked on this device with your own key first. We cannot open it.',
-        ),
-        h('p', { class: lists.state() === 'saved' || file().inFile ? 'hint' : 'bad' }, listText()),
+        'Safes backup',
+        (syncing() || (!open && askLists)) &&
+          h('p', { class: 'muted' }, 'Encrypted and synced online. Restored with your recovery phrase.'),
+        open && h('p', { class: lists.state() === 'saved' || file().inFile ? 'hint' : 'bad' }, listText()),
         askLists &&
           h(
             'label',
             { class: 'choice' },
             h('input', {
               type: 'checkbox',
-              checked: !store.read('list.off', false),
+              checked: !open || !store.read('list.off', false),
               onchange: async (e) => {
                 if (e.target.checked) {
                   store.write('list.off', false);
                   await lists.sync();
                 } else
                   await lists.erase().then(
-                    () => toast('Your list is deleted from our server.'),
+                    () => toast('Online copy deleted.'),
                     (x) => toast(x.message),
                   );
                 await app.route();
               },
             }),
-            'Keep my list online',
+            'Sync online',
           ),
         askLists &&
-          h(
-            'p',
-            { class: 'hint' },
-            'Switching this off deletes the online copy. Do it on each of your devices, or another one puts it back.',
-          ),
+          h('p', { class: 'hint' }, 'Switching this off deletes the online copy. Do it on each of your devices.'),
+        h('p', { class: 'hint' }, 'You can also keep a backup file yourself.'),
         h(
-          'p',
-          { class: 'hint' },
-          'You can also keep a copy yourself. It works even if our service ever stops, and only your 24 words open it.',
+          'div',
+          { class: 'buttons' },
+          button('Download backup file', saveBackup),
+          button('Import backup file', app.importBackup),
         ),
-        h('div', { class: 'buttons' }, button('Save safes file', saveBackup)),
       ),
       setting(
-        'Lock',
-        h('p', { class: 'muted' }, 'The wallet locks by itself after 10 quiet minutes, also while this device sleeps.'),
+        'Auto-lock',
+        h('p', { class: 'muted' }, 'Locks your wallet when you are not active.'),
+        h(
+          'label',
+          {},
+          'Lock after',
+          choose(LOCKS, open ? String(quiet() / 60_000) : '10', (v) => {
+            if (!open) return;
+            store.write('lock.after', v);
+            if (timer) touch();
+          }),
+        ),
         h(
           'div',
           { class: 'buttons' },
@@ -1369,92 +1541,39 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
             await lock();
             toast('Wallet locked.');
           }),
-          button('Change password', changePassword),
         ),
       ),
       setting(
+        'Password',
+        h('p', { class: 'muted' }, 'Unlocks your wallet on this device.'),
+        h('div', { class: 'buttons' }, button('Change password', changePassword)),
+      ),
+      setting(
+        'Log out',
+        h('p', { class: 'muted' }, 'Your safes can still be viewed on this device.'),
+        h('div', { class: 'buttons' }, button('Log out', logOut)),
+      ),
+      setting(
         'Remove wallet',
-        h(
-          'p',
-          { class: 'muted' },
-          'Takes your key, your list of safes and your contacts off this device. Only your 24 words can bring them back.',
-        ),
-        h(
-          'div',
-          { class: 'buttons' },
-          button(
-            'Remove from this device',
-            () => {
-              const typed = h('input', { autocomplete: 'off', autocapitalize: 'none' });
-              const problem = problemLine();
-              const word = file().ok ? 'remove' : 'remove everything';
-
-              openDialog(
-                'Remove your wallet?',
-                [
-                  h(
-                    'p',
-                    {},
-                    backedUp()
-                      ? 'Make sure you still have your 24 words.'
-                      : 'You have not backed up. If this wallet holds money, it will be lost.',
-                  ),
-                  !file().ok &&
-                    h(
-                      'p',
-                      { class: 'bad' },
-                      'Your list of safes is not saved anywhere else. Save your safes file first, or you may not find your safes again.',
-                    ),
-                  h('label', {}, `Type ${word} to continue`, typed),
-                  problem,
-                ],
-                button('Cancel', closeDialog),
-                action(
-                  'Remove',
-                  async () => {
-                    if (typed.value.trim().toLowerCase() !== word) throw new Error(`Type ${word}.`);
-                    await lock();
-                    await lists.stop(); // or it could still store a list that is already half cleared
-                    for (const a of book.read().accounts) store.drop(`tokens.${a.address}`);
-                    lists.forget(); // while it still knows the accounts
-                    for (const k of [
-                      'vault',
-                      'wallet',
-                      'backedUp',
-                      'words.checked',
-                      'words.later',
-                      'words.since',
-                      'words.again',
-                      'backup.of',
-                      'backup.keptOf',
-                      'backup.checked',
-                    ])
-                      store.drop(k);
-                    // Its safes and contacts go too, or the next wallet on this device would take them into its own list.
-                    for (const { id } of mySafes())
-                      for (const k of ['handed', 'last', 'place', 'sent', 'funding.node']) store.drop(`${k}.${id}`);
-                    for (const k of ['last.node', 'book.node', 'list.marks', 'list.off']) store.drop(k);
-                    store.clear('node');
-                    closeDialog();
-                    app.go('');
-                  },
-                  { kind: 'danger', problem },
-                ),
-              );
-            },
-            'danger',
-          ),
-        ),
+        h('p', { class: 'muted' }, 'You need your recovery phrase to restore it.'),
+        h('div', { class: 'buttons' }, button('Remove from this device', removeWallet, 'danger')),
       ),
     ];
+
+    const [accounts, seed, list, ...security] = parts;
+    return { accounts: [accounts], backup: [seed, list], security };
   }
 
   return {
     book,
     exists,
+    loggedOut,
+    logOut,
     unlock,
     ensureOpen,
+    connect,
     welcome,
+    welcomeBack,
     start,
     restore,
     receive,

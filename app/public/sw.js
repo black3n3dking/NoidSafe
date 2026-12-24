@@ -9,10 +9,12 @@ const FILES = [
   '/app.webmanifest',
   ...[
     'address',
+    'alerts',
     'app',
     'backup',
     'clock',
     'config',
+    'contacts',
     'contract',
     'demo',
     'downloads',
@@ -26,6 +28,7 @@ const FILES = [
     'lists',
     'mywallet',
     'network',
+    'picker',
     'platform',
     'poseidon',
     'qr',
@@ -50,6 +53,17 @@ self.addEventListener('install', (e) => {
 });
 self.addEventListener('activate', (e) => {
   e.waitUntil(self.clients.claim());
+});
+self.addEventListener('notificationclick', (e) => {
+  e.notification.close();
+  const path = `/${e.notification.data?.path ?? ''}`;
+  e.waitUntil(
+    self.clients.matchAll({ type: 'window' }).then(async ([open]) => {
+      if (!open) return self.clients.openWindow(path);
+      await open.focus();
+      open.postMessage({ path: e.notification.data?.path }); // the page knows whether it may leave what it shows
+    }),
+  );
 });
 self.addEventListener('fetch', (e) => {
   const url = new URL(e.request.url);

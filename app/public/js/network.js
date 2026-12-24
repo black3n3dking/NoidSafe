@@ -1,4 +1,4 @@
-// One client for both the practice network and a real node. Everything a node returns is checked against local rules.
+// One client for both the demo network and a real node. Everything a node returns is checked against local rules.
 import { applyCall, contractAddress, encodeOpening, toHex } from './contract.js';
 import { DAY_BLOCKS, resetOf } from './safe.js';
 
@@ -140,15 +140,24 @@ export class Network {
     this.registered = new Map(); // the terms a node was told, and until when it need not hear them again
   }
 
+  async height() {
+    const height = this.usable(await this.rpc('getContractProtocol'));
+    await this.checkHeight(height);
+    return height;
+  }
+
+  usable(protocol) {
+    if (protocol.abi_version !== 3 || !protocol.runtime_available)
+      throw new Error('The network connection is still catching up. Try again in a minute.');
+    return safeNumber(protocol.tip_height);
+  }
+
   async status() {
     const [protocol, active, addresses, balance] = await Promise.all(
       ['getContractProtocol', 'walletActiveAddress', 'walletListAddresses', 'walletGetBalance'].map((m) => this.rpc(m)),
     );
 
-    if (protocol.abi_version !== 3 || !protocol.runtime_available)
-      throw new Error('The network connection is still catching up. Try again in a minute.');
-
-    const height = safeNumber(protocol.tip_height);
+    const height = this.usable(protocol);
     await this.checkHeight(height);
     return {
       height,

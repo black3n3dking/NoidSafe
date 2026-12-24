@@ -1,7 +1,7 @@
 // When is a person really protected? Two things are needed, and each counts only after proof, never after a click on "Save".
 //  1. The 24 words: typed from paper. Asked again after a month and then twice a year, without showing them.
 //  2. The list of safes. It is kept by itself: encrypted, on the server, and read back complete (lists.js). Without a server, a
-//     safes file does the same, once the saved copy was opened again and holds every safe and account on this device.
+//     backup file does the same, once the saved copy was opened again and holds every safe and account on this device.
 const DAY = 86_400_000;
 export const CHECK_WORDS_EVERY = 182 * DAY;
 

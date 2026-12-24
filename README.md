@@ -1,33 +1,33 @@
 <p align="center"><img src="brand/noidsafe-logo.svg" width="96" alt=""></p>
 <h1 align="center">NoidSafe</h1>
-<p align="center">Look after them, even when you're gone.</p>
+<p align="center">Safes with spending limits on Parano1d.</p>
 <p align="center"><a href="https://noidsafe.com">noidsafe.com</a> · <a href="SECURITY.md">Security</a> · <a href="CHANGELOG.md">Changes</a></p>
 
-NoidSafe is a family safe on the [Parano1d](https://parano1d.org) blockchain. You put NOID aside for someone you love. They can take out a little at a time, for as many years as you choose. If life needs more, the guardians you chose can approve a larger amount, or you decide that nobody can. Once a safe exists, nobody can change its rules.
+NoidSafe is a safe on the [Parano1d](https://parano1d.org) blockchain. A safe holds NOID for a recipient, who can spend up to a limit in every period until the end date. Guardians can approve larger amounts, or you can create a safe without them. A safe cannot be changed after it is created.
 
 > **Status:** early software on a young network, with no outside audit yet. Only put in what you can afford to lose. See [SECURITY.md](SECURITY.md).
 
 ## Features
 
-- **Automatic limit** per day, week, 30 days or year, enforced by the blockchain.
+- **Automatic limit** per day, week, 30 days, year or any number of days, enforced by the blockchain.
 - **Guardians** who approve larger amounts, one after another.
-- **Its own wallet** with 24 recovery words. The same key opens in the official Parano1d wallet.
-- **24 words bring back everything**: the wallet, the accounts and, with a NoidSafe server, the whole list of safes. A Windows app that is not connected to a server keeps the list in a safes file instead. The reminder to write them down goes away after you have typed some of them from paper, not after a click.
+- **Its own wallet** with a 24-word recovery phrase. The same key opens in the official Parano1d wallet.
+- **Full recovery** of the wallet, the accounts and, with a NoidSafe server, the list of safes from the recovery phrase. Without a server, the list is kept in a backup file.
 - **Shared by itself.** With a server, a new safe shows up in the NoidSafe of everybody it names, once they open it.
 - **Independent.** The Windows app has a full Parano1d node inside and works without NoidSafe's servers.
-- **Practice money**, so anyone can try it first.
+- **Demo mode** with demo funds.
 
 ## Repository
 
-| Folder | Contents |
-|---|---|
-| [`app`](app) | Web app, its server, and the tests. No runtime dependencies |
-| [`core`](core) | Keys, transactions and signing, in Rust. Also compiled to WebAssembly |
-| [`desktop`](desktop) | Windows app (Tauri) with the built-in node |
-| [`android`](android) | Android app around the same web app |
-| [`contracts`](contracts) | Source of the guardian contract |
-| [`hosting`](hosting) | The website as a Cloudflare Worker, a Docker setup, and a check that a live site matches this source |
-| [`scripts`](scripts) | Version numbering, and the fingerprints of released apps |
+| Folder                   | Contents                                                                                             |
+| ------------------------ | ---------------------------------------------------------------------------------------------------- |
+| [`app`](app)             | Web app, its server, and the tests. No runtime dependencies                                          |
+| [`core`](core)           | Keys, transactions and signing, in Rust. Also compiled to WebAssembly                                |
+| [`desktop`](desktop)     | Windows app (Tauri) with the built-in node                                                           |
+| [`android`](android)     | Android app around the same web app                                                                  |
+| [`contracts`](contracts) | Source of the guardian contract                                                                      |
+| [`hosting`](hosting)     | The website as a Cloudflare Worker, a Docker setup, and a check that a live site matches this source |
+| [`scripts`](scripts)     | Version numbering, and the fingerprints of released apps                                             |
 
 ## Quick start
 
@@ -38,7 +38,7 @@ cd core && cargo build --release --bins
 cd ../app && npm start
 ```
 
-Open the address it prints and choose practice money. For the real network, run a Parano1d node next to it, or set `NOID_RPC` to a comma-separated list of nodes. Public nodes work, but keep no safe history and list no tokens. The encrypted lists go to `app/data`; choose another folder with `NOIDSAFE_DATA`, or `none` to keep none.
+Open the address it prints and choose **Try the demo**. For the real network, run a Parano1d node next to it, or set `NOID_RPC` to a comma-separated list of nodes. Public nodes work, but keep no safe history and list no tokens. The encrypted lists go to `app/data`; choose another folder with `NOIDSAFE_DATA`, or `none` to keep none.
 
 ## Build
 
@@ -79,6 +79,7 @@ The website links to the Windows and Android apps on the GitHub releases page, a
    ```
 
    Everybody can read the name in `-dname`, so put nothing personal there. Keep copies of the key offline: without it, installed apps can never be updated, and whoever has it can sign false ones.
+
 2. On GitHub, run the **Release** workflow. It builds both apps from this source, signs a [proof of origin](https://docs.github.com/en/actions/security-for-github-actions/using-artifact-attestations/using-artifact-attestations-to-establish-provenance-for-builds) for each file, and makes a draft release.
 3. Download the files from the draft, check and try them, then publish it.
 4. `node scripts/release.mjs owner/repository windows=NoidSafe_<version>_x64-setup.exe android=NoidSafe_<version>.apk` records the fingerprints of exactly these files. Do not rename them. Commit `downloads.js`, and the website offers them.
@@ -98,7 +99,7 @@ cd app && npm test
 
 Without the programs from `core`, the tests that need real proofs are skipped. GitHub runs all of them on every push.
 
-The rules in JavaScript must match `test/vectors.json`, which was produced by Parano1d's official Rust code at commit `6a483f5`. The wallet tests run whole families on a private stand-in network that verifies every real proof with the official code. The attack tests act as a thief with a stolen key.
+The rules in JavaScript must match `test/vectors.json`, which was produced by Parano1d's official Rust code at commit `6a483f5`. The wallet tests run complete safes, with every member, on a private stand-in network that verifies every real proof with the official code. The attack tests act as a thief with a stolen key.
 
 ## How it works
 
@@ -111,7 +112,7 @@ The rules are in [`app/public/js/safe.js`](app/public/js/safe.js): one contract 
 
 The app works out every contract address and result itself and compares them with the network's answers before anything is signed. The recipient, amount and fee are read back from the finished transaction and compared with what you asked for. The current block is checked against the clock, or against your own node.
 
-**The list of safes** ([`lists.js`](app/public/js/lists.js)) is encrypted on the device with a key made from the 24 words, and stored in a place that only those words can name. To tell the others in a safe about it, the app seals its code with their public key, which they have signed with their own wallet. The server ([`app/lists.js`](app/lists.js)) only passes sealed boxes on.
+**The list of safes** ([`lists.js`](app/public/js/lists.js)) is encrypted on the device with a key made from the recovery phrase, and stored in a place that only those words can name. To tell the others in a safe about it, the app seals its code with their public key, which they have signed with their own wallet. The server ([`app/lists.js`](app/lists.js)) only passes sealed boxes on.
 
 A safe's address changes with every payment. If every record is lost, the Windows app finds it again from its rules and the blockchain. To make that possible, NoidSafe rounds each payment's use of the limit to 0.01 NOID through the network fee, and keeps the change near the slot of the next reset ([`find.js`](app/public/js/find.js)).
 
@@ -121,7 +122,7 @@ A safe's address changes with every payment. If every record is lost, the Window
 - Every guardian must approve. If one never answers, that money stays locked until the end date.
 - Each new deposit has its own limit.
 - Contracts can only hold NOID. Other tokens stay in the wallet, without limits.
-- Safes that allow more than 20,000 NOID per period cannot be found again from the blockchain, so keep a safes file of them (Wallet settings).
+- Safes that allow more than 20,000 NOID per period cannot be found again from the blockchain, so keep a backup file of them (Wallet settings).
 - Time is counted in blocks of about 30 seconds, so dates are estimates.
 
 ## Versions

@@ -24,11 +24,12 @@ export function svg(tag, props, ...children) {
 
 const ICONS = {
   overview: 'M4 7h14a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h11M16 13.5h.01',
+  coins: 'M9 13a5 5 0 1 0 0-10 5 5 0 0 0 0 10M14.500 8.100A5 5 0 1 1 10 15.900',
+  panel: 'M4 5h16v14H4zM9 5v14',
   swap: 'M4 8h15l-4-4M20 16H5l4 4',
   book: 'M6 3h12a1 1 0 0 1 1 1v16a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1M12 11.5a2 2 0 1 0 0-4 2 2 0 0 0 0 4M8.5 16.5c.7-3 6.300-3 7 0',
   settings:
     'M4 7h9M17 7h3M4 17h3M11 17h9M15 9.500a2.500 2.500 0 1 0 0-5 2.500 2.500 0 0 0 0 5M9 19.500a2.500 2.500 0 1 0 0-5 2.500 2.500 0 0 0 0 5',
-  plan: 'M4 19h16M5 15l5-5 3 3 6-7',
   help: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18M9.500 9.500a2.500 2.500 0 1 1 3.500 2.300c-.7.300-1 .8-1 1.700M12 16.800h.01',
   plus: 'M12 5v14M5 12h14',
   bell: 'M6 16V11a6 6 0 0 1 12 0v5l1.500 2h-15zM10 21h4',
@@ -42,10 +43,14 @@ const ICONS = {
   copy: 'M9 9h10v11H9zM5 15V4h10',
   close: 'M6 6l12 12M18 6L6 18',
   user: 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8M5 20c1-6 13-6 14 0',
-  heart: 'M12 20S4 15 4 9.500A4 4 0 0 1 12 7a4 4 0 0 1 8 2.500C20 15 12 20 12 20',
   lock: 'M6 11h12v9H6zM8.500 11V8a3.500 3.500 0 0 1 7 0v3',
   trash: 'M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13',
   clock: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18M12 7v5l3 2',
+  filter: 'M4 7h16M7 12h10M10 17h4',
+  download: 'M12 4v11M8 11l4 4 4-4M5 19h14',
+  github:
+    'M9 19c-5 1.500-5-2.500-7-3m14 6v-3.870a3.370 3.370 0 0 0-.940-2.610c3.140-.350 6.440-1.540 6.440-7A5.440 5.440 0 0 0 20 4.770 5.070 5.070 0 0 0 19.910 1S18.730.650 16 2.480a13.380 13.380 0 0 0-7 0C6.270.650 5.090 1 5.090 1A5.070 5.070 0 0 0 5 4.770a5.440 5.440 0 0 0-1.500 3.780c0 5.420 3.300 6.610 6.440 7A3.370 3.370 0 0 0 9 18.130V22',
+  upload: 'M12 15V4M8 8l4-4 4 4M5 19h14',
   share: 'M12 15V4M8 8l4-4 4 4M5 13v6h14v-6',
 };
 
@@ -89,28 +94,30 @@ export function avatar(address, size = 32) {
   );
 }
 
-/** The logo's ring, showing what is left of the limit. */
-export function dial(share, face, label) {
-  const point = (deg) =>
-    `${(256 + 164 * Math.sin((deg * Math.PI) / 180)).toFixed(1)} ${(256 - 164 * Math.cos((deg * Math.PI) / 180)).toFixed(1)}`;
-
-  const arc = (a, b) => `M${point(a)}A164 164 0 0 1 ${point(b)}`;
-  const parts = [];
-  for (let i = 0; i < 3; i++) {
-    const from = i * 120 + 13;
-    const to = (i + 1) * 120 - 13;
-    const filled = Math.min(1, Math.max(0, share * 3 - i));
-
-    parts.push(svg('path', { class: 'track', d: arc(from, to) }));
-    if (filled > 0.01) parts.push(svg('path', { class: 'fill', d: arc(from, from + (to - from) * filled) }));
-  }
-  return h(
-    'div',
-    { class: 'dial' },
-    svg('svg', { viewBox: '72 72 368 368', role: 'img', 'aria-label': label }, ...parts),
-    h('div', { class: 'face' }, face),
+/** The logo with its ring turning. This is what NoidSafe shows wherever it is loading. index.html has the same picture for the first moment. */
+export const spinner = (size) =>
+  svg(
+    'svg',
+    { viewBox: '0 0 512 512', width: size, height: size, class: 'spinner', 'aria-hidden': 'true' },
+    svg('rect', { width: 512, height: 512, rx: 112, fill: '#0d0d0d' }),
+    svg(
+      'g',
+      { class: 'turn', fill: 'none', 'stroke-width': 34, 'stroke-linecap': 'round' },
+      svg('path', { d: 'M375.94 367.85A164 164 0 0 1 136.05 367.85', stroke: '#F0B34A' }),
+      svg('path', { d: 'M99.17 303.95A164 164 0 0 1 219.11 96.20', stroke: '#F0B34A' }),
+      svg('path', { d: 'M292.89 96.20A164 164 0 0 1 412.83 303.95', stroke: '#404040' }),
+    ),
+    svg('path', {
+      d: 'M199 328V184L313 328V184',
+      fill: 'none',
+      stroke: '#F6F2E9',
+      'stroke-width': 36,
+      'stroke-linecap': 'round',
+      'stroke-linejoin': 'round',
+    }),
   );
-}
+
+export const loading = () => h('div', { class: 'loading', role: 'status', 'aria-label': 'Loading' }, spinner(72));
 
 export function money(micro, places = 6) {
   const n = Math.floor(micro / 10 ** (6 - places));
@@ -179,7 +186,8 @@ export const PERIODS = [
   ['year', DAY_BLOCKS * 365, 'per year'],
 ];
 export const periodText = (blocks) =>
-  PERIODS.find((p) => p[1] === blocks)?.[2] ?? `per ${blocks.toLocaleString('en-US')} blocks`;
+  PERIODS.find((p) => p[1] === blocks)?.[2] ??
+  (blocks % DAY_BLOCKS ? `per ${blocks.toLocaleString('en-US')} blocks` : `every ${blocks / DAY_BLOCKS} days`);
 export function span(blocks) {
   const minutes = Math.max(1, Math.round((blocks * BLOCK_SECONDS) / 60));
   const days = Math.round(minutes / 1440);
@@ -200,7 +208,7 @@ export const explain = (e) => e?.message || 'Something went wrong.';
 export function toast(message) {
   $('toast').replaceChildren(h('p', {}, message));
   clearTimeout(toast.timer);
-  toast.timer = setTimeout(() => $('toast').replaceChildren(), 5000);
+  toast.timer = setTimeout(() => $('toast').replaceChildren(), 4000);
 }
 
 /** A button that runs once at a time and reports any problem. */
@@ -214,6 +222,9 @@ export function action(
     if (button.disabled) return;
     button.disabled = true;
     button.lastChild.textContent = busy;
+    const turning = spinner(20);
+    button.prepend(turning);
+    button.classList.add('busy');
     if (problem) problem.textContent = '';
     try {
       await run();
@@ -222,6 +233,8 @@ export function action(
       if (problem) problem.textContent = explain(e);
       else toast(explain(e));
     } finally {
+      turning.remove();
+      button.classList.remove('busy');
       button.disabled = disabled;
       button.lastChild.textContent = label;
     }
@@ -261,7 +274,13 @@ export const rows = (list) =>
 export const card = (title, aside, ...body) =>
   h('section', { class: 'card' }, title && h('div', { class: 'card-head' }, h('h2', {}, title), aside), body);
 export const empty = (name, text, ...more) =>
-  h('div', { class: 'empty' }, h('span', { class: 'round' }, icon(name)), h('p', {}, text), more);
+  h(
+    'div',
+    { class: 'empty' },
+    name === 'loading' ? spinner(56) : h('span', { class: 'round' }, icon(name)),
+    h('p', {}, text),
+    more,
+  );
 export function menu(face, label, items, cls = '') {
   return h(
     'details',
