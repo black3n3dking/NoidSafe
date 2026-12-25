@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.2.8 (25 December 2026)
+
+### Changed
+
+- The first page, Home and “Get the app” show a moment from the life a safe is for, before they explain what NoidSafe is.
+- The first page says that NOID is a cryptocurrency and that its price can fall.
+- On a computer, short messages appear at the bottom, so they never cover the name of a safe.
+
 ## 2.2.7 (25 December 2026)
 
 ### Added

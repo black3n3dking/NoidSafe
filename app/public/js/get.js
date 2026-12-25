@@ -8,14 +8,14 @@ const APPS = [
   {
     id: 'windows',
     name: 'Windows',
-    text: 'With its own Parano1d node.',
+    text: 'A full Parano1d node is inside. Once it has caught up, your own computer checks the blockchain.',
     note: 'For Windows 10 and 11. Windows will say that it does not know us yet, so check the file below first.',
     proof: 'The same file as on GitHub, checked by its fingerprint.',
   },
   {
     id: 'android',
     name: 'Android',
-    text: 'NoidSafe on your phone, with its own code.',
+    text: 'You’re on the bus, and somebody you look after needs more this month. Open NoidSafe, read the request, give your approval.',
     note: 'For Android 9 and newer.',
     proof: 'Signed with our key. The same file as on GitHub, checked by its fingerprint.',
   },

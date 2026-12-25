@@ -361,6 +361,22 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
   });
 
   const HEADLINE = 'Look after them, even when you’re gone';
+  /** The moment a safe is for. Then, in one plain line, what NoidSafe is. */
+  const MOMENT =
+    'It’s a Saturday, years from now. Sam is at the till with the groceries, and pays from the safe you made today.';
+  const PLAIN =
+    'NoidSafe is a wallet and a safe for NOID, a cryptocurrency. Put some aside for somebody, and choose how much they can spend at a time. Its price can fall.';
+
+  /** The same moment as a picture: what Sam sees at the till. */
+  const till = () =>
+    h(
+      'figure',
+      { class: 'till', 'aria-label': 'Example: Sam pays for groceries from the safe' },
+      h('p', {}, h('span', {}, 'Sam’s safe'), h('small', {}, 'Saturday, 10:42')),
+      h('p', {}, h('span', {}, icon('out'), 'Groceries'), h('strong', {}, '−12 NOID')),
+      h('div', { class: 'bar' }, h('span', {})),
+      h('p', {}, h('small', {}, 'About 18 of 30 NOID left'), h('small', {}, 'Full again in 9 days')),
+    );
 
   /** What a safe is for, told as one example. The demo safe has the same people and numbers. */
   const example = () =>
@@ -368,6 +384,7 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
       'div',
       { class: 'tale stack' },
       h('h3', {}, 'For example'),
+      till(),
       h(
         'ol',
         { class: 'steps-list' },
@@ -391,11 +408,8 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
         { class: 'opening stack' },
         h('p', { class: 'brand' }, logo(36), 'NoidSafe'),
         h('h2', {}, HEADLINE),
-        h(
-          'p',
-          { class: 'muted' },
-          'Set money aside for the people you love and decide how much they can spend at a time. The blockchain keeps it that way for as many years as you choose.',
-        ),
+        h('p', { class: 'moment' }, MOMENT),
+        h('p', { class: 'muted' }, PLAIN),
       ),
       h(
         'div',
@@ -504,13 +518,7 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
       'section',
       { class: 'card welcome-card stack' },
       h('h1', {}, known ? 'Your wallet is locked' : HEADLINE),
-      h(
-        'p',
-        { class: 'muted' },
-        known
-          ? 'Unlock it to send, approve or create a safe.'
-          : 'Set money aside for the people you love and decide how much they can spend at a time.',
-      ),
+      h('p', { class: 'muted' }, known ? 'Unlock it to send, approve or create a safe.' : MOMENT),
       h(
         'div',
         { class: 'buttons' },

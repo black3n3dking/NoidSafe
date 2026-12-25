@@ -1376,9 +1376,9 @@ const howItWorks = () =>
       'ul',
       { class: 'points' },
       [
-        ['clock', 'A spending limit for every safe'],
-        ['lock', 'Rules cannot be changed'],
-        ['check', 'Enforced by the blockchain'],
+        ['clock', 'Groceries? Within the limit, nobody has to be asked'],
+        ['check', 'A bigger bill? If you chose guardians, they can approve it'],
+        ['lock', 'Years later? The same rules, until the end date. Nobody can change them'],
       ].map(([i, t]) => h('li', {}, icon(i), t)),
     ),
   );
@@ -1463,7 +1463,11 @@ async function accountsPage() {
           empty(
             'wallet',
             'No safes yet',
-            h('p', { class: 'muted' }, 'Create a safe, or add one that was shared with you.'),
+            h(
+              'p',
+              { class: 'muted' },
+              'For the one you would call first, or for yourself in ten years. Create a safe, or add one that was shared with you.',
+            ),
             demo && action('Create demo safe', sampleSafe, { kind: 'primary', busy: 'Setting up…' }),
           ),
         ),
