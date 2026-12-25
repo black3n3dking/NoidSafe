@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.2.9 (25 December 2026)
+
+### Added
+
+- The Windows app carries the public key that every update must be signed for.
+
 ## 2.2.8 (25 December 2026)
 
 ### Changed
