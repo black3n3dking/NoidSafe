@@ -62,6 +62,7 @@ const DEVICE = new Set([
   'node',
   'alone',
   'guest',
+  'update',
 ]);
 
 export class Store {

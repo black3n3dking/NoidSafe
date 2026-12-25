@@ -39,7 +39,9 @@ export const hideFromScreenshots = (on) => {
 export const setDark = (on) => phone?.dark(on);
 export const installed = desktop || !!phone;
 
+/** The website talks only to the server it came from. The apps can choose another one. */
 const saved = () => {
+  if (!installed) return SERVER;
   try {
     return JSON.parse(localStorage.getItem('noidsafe.server')) || SERVER;
   } catch {
@@ -146,18 +148,41 @@ const PUBLIC = ['https://rpc1.no1dwallet.tech', 'https://rpc2.no1dwallet.tech'];
 const open = new Map();
 let asked = 0;
 
-function phoneFetch(url, { method = 'GET', body = '' } = {}) {
+/** `start` hands a question with this number to the phone's own code. */
+function askPhone(start) {
   return new Promise((yes, no) => {
     const id = ++asked;
     open.set(id, (status, text) => {
       open.delete(id);
-      if (!status) return no(new Error('No answer.'));
+      if (!status) return no(new Error('No answer. Check your internet connection and try again.'));
       yes({ ok: status === 200, status, text: async () => text, json: async () => JSON.parse(text) });
     });
-    phone.ask(id, url, method === 'POST' ? body : null);
+    start(id);
   });
 }
+
+const phoneFetch = (url, { method = 'GET', body = '' } = {}) =>
+  askPhone((id) => phone.ask(id, url, method === 'POST' ? body : null));
 if (phone) globalThis.noidSafeAnswer = (id, status, text) => open.get(id)?.(status, text);
+
+/** What the installed apps do outside the page to update themselves. The website is always the newest version. */
+export const updater = desktop
+  ? {
+      check: () => native.invoke('update_check'),
+      install: () =>
+        native.invoke('update_install').catch((e) => {
+          throw new Error(String(e));
+        }),
+    }
+  : phone
+    ? {
+        check: async () => (await askPhone((id) => phone.latest(id))).text(),
+        install: async () => {
+          const r = await askPhone((id) => phone.update(id));
+          if (!r.ok) throw new Error(await r.text());
+        },
+      }
+    : null;
 
 /** The person's own node, in place of the public ones. Only the Android app. */
 export const ownNode = phone && {
@@ -175,6 +200,14 @@ function phoneNodes() {
     },
   });
 }
+
+/** Does a node, or a NoidSafe server, answer at this address? Fails if not. */
+export async function testNode(url) {
+  const { call } = createGateway({ nodeUrls: [url], shared: false, fetcher: phoneFetch });
+  const { result } = await call({ method: 'getContractProtocol', params: [] });
+  if (!result) throw new Error('No node.');
+}
+export const testServer = (base) => nodeTransport({ base })('getContractProtocol', []);
 
 const phoneGateway = phone && (remote ? withBackup(remote, phoneNodes()) : phoneNodes());
 

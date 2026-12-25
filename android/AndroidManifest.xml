@@ -1,11 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="app.noidsafe" android:versionCode="226" android:versionName="2.2.6">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="app.noidsafe" android:versionCode="227" android:versionName="2.2.7">
   <uses-sdk android:minSdkVersion="28" android:targetSdkVersion="36"/>
   <uses-permission android:name="android.permission.INTERNET"/>
   <uses-permission android:name="android.permission.HIDE_OVERLAY_WINDOWS"/>
+  <!-- So that the app can offer its own updates. Android still asks the person every time. -->
+  <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
   <application android:label="NoidSafe" android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher_round" android:theme="@style/App" android:allowBackup="false" android:enableOnBackInvokedCallback="true" android:dataExtractionRules="@xml/no_backup" android:networkSecurityConfig="@xml/network">
     <activity android:name=".MainActivity" android:exported="true" android:launchMode="singleTask" android:windowSoftInputMode="adjustResize" android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|uiMode|density">
       <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
     </activity>
+    <provider android:name=".UpdateFile" android:authorities="app.noidsafe.update" android:exported="false" android:grantUriPermissions="true"/>
   </application>
 </manifest>

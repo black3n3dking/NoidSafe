@@ -1,6 +1,6 @@
 [package]
 name = "noidsafe"
-version = "2.2.6"
+version = "2.2.7"
 edition = "2021"
 license-file = "../LICENSE"
 
@@ -11,6 +11,7 @@ tauri-build = { version = "2", features = [] }
 noidsafe-core = { path = "../core" }
 tauri = { version = "2", features = [] }
 tauri-plugin-single-instance = "2"
+tauri-plugin-updater = { version = "2", default-features = false, features = ["native-tls"] }
 reqwest = { version = "0.12", default-features = false, features = ["native-tls", "json"] }
 tokio = { version = "1", features = ["time", "sync"] }
 futures-util = "0.3"

@@ -60,7 +60,7 @@ cd android && ./build.sh https://your-server
 
 The app asks this server first. When it is slow, busy or gone, it asks the public nodes itself.
 
-**WebAssembly core.** `./core/build-wasm.sh` rebuilds `app/public/core.wasm`.
+**WebAssembly core.** `./core/build-wasm.sh` rebuilds `app/public/core.wasm`. The finished file is in the repository, and the workflows on GitHub do not rebuild it yet. So the proof of origin of a release shows which file went in, not that it matches `core/src`.
 
 ## Hosting
 
@@ -83,9 +83,17 @@ The website offers the Windows and Android apps, and lets people check their dow
 
    Everybody can read the name in `-dname`, so put nothing personal there. Keep copies of the key offline: without it, installed apps can never be updated, and whoever has it can sign false ones.
 
+   The Windows app has an update key of its own. Keep it just as safe. Its public half goes into `pubkey` in [`tauri.conf.json`](desktop/tauri.conf.json), the private one into the secrets `UPDATE_KEY` and `UPDATE_KEY_PASS`.
+
+   ```sh
+   cd desktop && npx tauri signer generate -w update.key
+   ```
+
 2. On GitHub, run the **Release** workflow. It builds both apps from this source, signs a [proof of origin](https://docs.github.com/en/actions/security-for-github-actions/using-artifact-attestations/using-artifact-attestations-to-establish-provenance-for-builds) for each file, and makes a draft release.
 3. Download the files from the draft, check and try them, then publish it.
-4. `node scripts/release.mjs owner/repository windows=NoidSafe_<version>_x64-setup.exe android=NoidSafe_<version>.apk` records the fingerprints of exactly these files. Do not rename them. Commit and push `downloads.js`. The website offers them at once, and has its own copy within about ten minutes.
+4. Put `NoidSafe_<version>_x64-setup.exe.sig` from the draft beside the Windows app. `node scripts/release.mjs owner/repository windows=NoidSafe_<version>_x64-setup.exe android=NoidSafe_<version>.apk` records the fingerprints of exactly these files. Do not rename them. Commit and push `downloads.js`. The website offers them at once, and has its own copy within about ten minutes.
+
+Installed apps look at `latest.json` in the newest release, so every release needs both apps, the `.sig` file and `latest.json`. The workflow makes them.
 
 Anybody can check that a file was built by that workflow, from the `main` branch, and never changed. The name of the file tells the version.
 
@@ -119,9 +127,9 @@ The app works out every contract address and result itself and compares them wit
 
 | | First | When that does not answer | In Settings, Network |
 | --- | --- | --- | --- |
-| Website | The server it came from | “Offline”, with what was last seen | Another server |
-| Windows | Our server until the built-in node has caught up, then the node | The other of the two, and public nodes | Only the built-in node |
-| Android | Our server | Public nodes, or your own node. Signing then happens on the phone alone | Nodes only, your own node, or another server |
+| Website | The server it came from | “Offline”, with what was last seen | No choice |
+| Windows | Our server until the built-in node has caught up, then the node | The other of the two, and public nodes. Our server also fills gaps in the history of a safe | Only the built-in node, or a NoidSafe server of your own |
+| Android | Our server | Public nodes, or your own node. Signing then happens on the phone alone | Public nodes, a node of your own, or a NoidSafe server of your own |
 
 Whichever of them answers can only show something wrong or nothing. It never gets a key, and the checks above are the same.
 

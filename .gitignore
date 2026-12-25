@@ -20,6 +20,7 @@ desktop/bin/*.exe
 *.jks
 *.pfx
 *.pem
+*.key
 
 # Editors and systems
 .idea/

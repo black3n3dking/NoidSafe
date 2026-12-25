@@ -39,6 +39,7 @@ const FILES = [
     'signer',
     'store',
     'ui',
+    'updates',
     'version',
     'wallet',
     'words',

@@ -15,7 +15,7 @@ import {
 import { covered, safesState, wordsState } from './backup.js';
 import { myLists } from './lists.js';
 import { explorerLink } from './explorer.js';
-import { copyText, hideFromScreenshots, saveFile, shareText } from './platform.js';
+import { copyText, hideFromScreenshots, installed, saveFile, shareText } from './platform.js';
 import { parts } from './pages.js';
 import { readShareCode, validateRecord } from './store.js';
 import { isAddress } from './address.js';
@@ -57,6 +57,26 @@ const LOCKS = [
   ['60', '1 hour'],
 ];
 const password = (props) => h('input', { type: 'password', autocomplete: 'off', ...props });
+/** A password field with an eye that shows what was typed. */
+const withEye = (input) => {
+  const eye = h('button', { type: 'button', class: 'icon-button' });
+  const show = (on) => {
+    input.type = on ? 'text' : 'password';
+    const label = on ? 'Hide password' : 'Show password';
+    eye.setAttribute('aria-label', label);
+    eye.title = label;
+    eye.replaceChildren(icon(on ? 'eyeOff' : 'eye'));
+  };
+  eye.addEventListener('mousedown', (e) => e.preventDefault()); // the keyboard of a phone stays open
+  eye.addEventListener('click', () => show(input.type === 'password'));
+  show(false);
+  return h('span', { class: 'password' }, input, eye);
+};
+/** The same with a label. The field carries its own name, or the name of the eye would become part of it. */
+const passwordField = (label, input) => {
+  input.setAttribute('aria-label', label);
+  return h('label', {}, label, withEye(input));
+};
 const problemLine = () => h('p', { class: 'bad', role: 'alert' });
 
 /** Token amounts can be larger than JavaScript counts exactly. */
@@ -183,7 +203,7 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
           logo(48),
           h('h2', { id: 'unlock-title' }, 'Unlock your wallet'),
           h('p', { class: 'muted' }, 'Your password stays on this device.'),
-          input,
+          withEye(input),
           problem,
           go,
           h(
@@ -377,7 +397,19 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
           'Set money aside for the people you love and decide how much they can spend at a time. The blockchain keeps it that way for as many years as you choose.',
         ),
       ),
-      card(null, null, h('div', { class: 'stack connect' }, h('h1', {}, title), content)),
+      h(
+        'div',
+        { class: 'stack way-in' },
+        card(null, null, h('div', { class: 'stack connect' }, h('h1', {}, title), content)),
+        !installed &&
+          h(
+            'a',
+            { class: 'get-app', href: '/get' },
+            icon('download'),
+            h('span', {}, h('strong', {}, 'Get the app'), h('small', {}, 'For Windows and Android')),
+            icon('right'),
+          ),
+      ),
       example(),
     );
 
@@ -801,13 +833,6 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
   function start() {
     const pass = password({ placeholder: 'At least 8 characters', autocomplete: 'new-password' });
     const problem = problemLine();
-
-    const show = h('input', {
-      type: 'checkbox',
-      onchange: (e) => {
-        pass.type = e.target.checked ? 'text' : 'password';
-      },
-    });
     const go = action(
       'Create wallet',
       async () => {
@@ -832,8 +857,7 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
           { class: 'stack' },
           h('h1', {}, 'Choose a password'),
           h('p', { class: 'muted' }, 'It unlocks your wallet on this device.'),
-          h('label', {}, 'Password', pass),
-          h('label', { class: 'choice' }, show, 'Show password'),
+          passwordField('Password', pass),
           problem,
           go,
           h('a', { class: 'button plain', href: '/' }, 'Back'),
@@ -945,7 +969,7 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
               saved,
               file,
             ),
-          h('label', {}, 'New password for this device', pass),
+          passwordField('New password for this device', pass),
           !old &&
             mySafes().length > 0 &&
             h('p', { class: 'hint' }, 'Safes already on this device are added to this wallet.'),
@@ -1081,7 +1105,7 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
     );
 
     onEnter(pass, () => go);
-    openDialog(title, [h('label', {}, 'Password', pass), problem], button('Cancel', closeDialog), go);
+    openDialog(title, [passwordField('Password', pass), problem], button('Cancel', closeDialog), go);
     pass.focus();
   }
 
@@ -1107,7 +1131,7 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
 
       openDialog(
         'Change password',
-        [h('label', {}, 'New password', pass), problem],
+        [passwordField('New password', pass), problem],
         button('Cancel', closeDialog),
         action(
           'Save',

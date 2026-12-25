@@ -5,7 +5,6 @@ import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Intent;
 import android.content.pm.ApplicationInfo;
-import android.content.res.Configuration;
 import android.graphics.Color;
 import android.graphics.Insets;
 import android.net.Uri;
@@ -74,8 +73,7 @@ public class MainActivity extends Activity {
     // No other app may draw over NoidSafe, or catch or fake taps through a window on top of it.
     web.setFilterTouchesWhenObscured(true);
     if (android.os.Build.VERSION.SDK_INT >= 31) getWindow().setHideOverlayWindows(true);
-    int night = getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK;
-    look(night == Configuration.UI_MODE_NIGHT_YES);
+    look(true); // the page says so if the person chose light
     if (state == null || web.restoreState(state) == null) web.loadUrl("https://" + HOST + "/");
     if (android.os.Build.VERSION.SDK_INT >= 33) getOnBackInvokedDispatcher().registerOnBackInvokedCallback(0, this::back);
   }
@@ -164,8 +162,38 @@ public class MainActivity extends Activity {
         } catch (IOException | RuntimeException e) {
           text = ""; // a status of 0 says that there was no answer
         }
-        String answer = "noidSafeAnswer(" + id + "," + status + "," + JSONObject.quote(text) + ")";
-        runOnUiThread(() -> web.evaluateJavascript(answer, null));
+        answer(id, status, text);
+      });
+    }
+
+    /** The newest version on GitHub. */
+    @JavascriptInterface
+    public void latest(int id) {
+      network.execute(() -> {
+        try {
+          answer(id, 200, Updates.latest());
+        } catch (Exception e) {
+          answer(id, 0, "");
+        }
+      });
+    }
+
+    /** Loads the newest version, checks it, and opens Android's own window that installs it. */
+    @JavascriptInterface
+    public void update(int id) {
+      network.execute(() -> {
+        try {
+          Updates.download(MainActivity.this);
+          Intent install = new Intent(Intent.ACTION_VIEW)
+              .setDataAndType(UpdateFile.ADDRESS, "application/vnd.android.package-archive")
+              .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+          runOnUiThread(() -> startActivity(install));
+          answer(id, 200, "");
+        } catch (SecurityException e) {
+          answer(id, 403, e.getMessage());
+        } catch (Exception e) {
+          answer(id, 0, "");
+        }
       });
     }
 
@@ -173,6 +201,11 @@ public class MainActivity extends Activity {
     public void dark(boolean on) {
       runOnUiThread(() -> look(on));
     }
+  }
+
+  private void answer(int id, int status, String text) {
+    String call = "globalThis.noidSafeAnswer?.(" + id + "," + status + "," + JSONObject.quote(text) + ")";
+    runOnUiThread(() -> web.evaluateJavascript(call, null));
   }
 
   private static String read(InputStream in) throws IOException {

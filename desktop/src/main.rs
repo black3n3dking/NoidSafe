@@ -5,7 +5,7 @@
 use serde_json::{json, Value};
 use std::{
     net::TcpListener,
-    os::windows::process::CommandExt,
+    os::windows::{io::AsRawHandle, process::CommandExt},
     process::{Child, Command, Stdio},
     sync::{
         atomic::{AtomicBool, AtomicU64, Ordering::Relaxed},
@@ -14,6 +14,7 @@ use std::{
     time::Duration,
 };
 use tauri::{Manager, RunEvent, State};
+use tauri_plugin_updater::UpdaterExt;
 use zeroize::{Zeroize, Zeroizing};
 
 const PUBLIC: [&str; 2] = ["https://rpc1.no1dwallet.tech", "https://rpc2.no1dwallet.tech"];
@@ -135,7 +136,7 @@ async fn call(net: &Net, node: &Node, c: &Value) -> Value {
         return json!({ "result": answer["result"].take() });
     }
     if node.alone.load(Relaxed) {
-        return json!({ "error": "Your own node is still getting ready. NoidSafe will continue by itself.", "code": "offline" });
+        return json!({ "error": "Your own node is not ready. See Settings, Network.", "code": "offline" });
     }
     json!({ "error": "The Parano1d network cannot be reached right now. NoidSafe will reconnect by itself.", "code": "offline" })
 }
@@ -252,6 +253,9 @@ fn node_alone(on: bool, node: State<'_, Node>) -> Result<(), String> {
 /// Takes effect at the next start.
 #[tauri::command]
 fn node_switch(on: bool, node: State<'_, Node>) -> Result<(), String> {
+    if !on && node.alone.load(Relaxed) {
+        return Err("Choose another connection first.".into());
+    }
     if on {
         std::fs::remove_file(&node.off).or_else(|e| {
             if e.kind() == std::io::ErrorKind::NotFound {
@@ -269,6 +273,34 @@ fn node_switch(on: bool, node: State<'_, Node>) -> Result<(), String> {
 fn restart(app: tauri::AppHandle) {
     stop_node(&app);
     app.restart()
+}
+
+/// The newest version on GitHub, or nothing when this is the newest.
+#[tauri::command]
+async fn update_check(app: tauri::AppHandle) -> Result<Option<String>, String> {
+    let updater = app.updater().map_err(|e| e.to_string())?;
+    let found = tokio::time::timeout(Duration::from_secs(20), updater.check()).await;
+    Ok(found.map_err(|_| "No answer.")?.map_err(|e| e.to_string())?.map(|u| u.version))
+}
+
+/// Loads the newest version and installs it. A file that is not signed with our update key is refused before anything else happens.
+#[tauri::command]
+async fn update_install(app: tauri::AppHandle) -> Result<(), String> {
+    use tauri_plugin_updater::Error::*;
+    let away = "The update could not be loaded. Check your internet connection and try again.";
+    let updater = app.updater().map_err(|e| e.to_string())?;
+    let update = updater.check().await.map_err(|_| away)?.ok_or("This is the newest version.")?;
+    let file = update.download(|_, _| {}, || {}).await.map_err(|e| match e {
+        Minisign(_) | SignatureUtf8(_) | Base64(_) | SignedVersionMismatch { .. } | MissingSignedVersion => {
+            "The new version is not signed by NoidSafe, so it was thrown away."
+        }
+        _ => away,
+    })?;
+    *app.state::<Key>().0.lock().unwrap() = None;
+    let handle = app.clone();
+    tauri::async_runtime::spawn_blocking(move || stop_node(&handle)).await.map_err(|e| e.to_string())?;
+    update.install(file).map_err(|_| "The update could not be installed. Start NoidSafe again.".into())
+    // closes the app
 }
 
 /// Opens our email address or the network's help page. The page can only choose between these two.
@@ -372,6 +404,18 @@ async fn wallet_sign(
     .map_err(|e| e.to_string())?
 }
 
+/// If NoidSafe itself is ended abruptly, Windows closes the node with it. Only the node: a restart and an update start a program that
+/// has to stay when NoidSafe closes.
+fn close_with_us(node: &Child) {
+    let job = win32job::Job::create().ok().and_then(|j| {
+        let mut i = j.query_extended_limit_info().ok()?;
+        i.limit_kill_on_job_close();
+        j.set_extended_limit_info(&i).ok()?;
+        j.assign_process(node.as_raw_handle() as isize).ok()?;
+        Some(j)
+    });
+    std::mem::forget(job); // Windows closes it together with NoidSafe
+}
 fn free_port() -> u16 {
     TcpListener::bind("127.0.0.1:0").and_then(|l| l.local_addr()).map(|a| a.port()).unwrap_or(9601)
 }
@@ -403,7 +447,7 @@ fn start_node(app: &tauri::App) -> Node {
         std::fs::create_dir_all(&dir)?;
         let exe = std::env::current_exe()?.with_file_name("parano1d.exe");
         let log = std::fs::File::create(dir.join("node.log"))?;
-        Ok(Command::new(exe)
+        let child = Command::new(exe)
             .arg("--config")
             .arg(dir.join("parano1d.toml"))
             .arg("--data-dir")
@@ -413,7 +457,9 @@ fn start_node(app: &tauri::App) -> Node {
             .stdout(log.try_clone()?)
             .stderr(log)
             .creation_flags(0x0800_0000 | 0x0000_4000)
-            .spawn()?) // no console window, gentle priority
+            .spawn()?; // no console window, gentle priority
+        close_with_us(&child);
+        Ok(child)
     };
     let (child, note) = match run() {
         Ok(c) => (Some(c), "Starting…".to_string()),
@@ -431,8 +477,11 @@ async fn follow_node(app: tauri::AppHandle) {
     loop {
         if let Some(Ok(Some(code))) = node.child.lock().unwrap().as_mut().map(|c| c.try_wait()) {
             node.synced.store(false, Relaxed);
-            *node.note.lock().unwrap() =
-                format!("It stopped ({code}), so NoidSafe uses public nodes. Restart NoidSafe to try again.");
+            *node.note.lock().unwrap() = if node.alone.load(Relaxed) {
+                format!("It stopped ({code}). Restart NoidSafe to try again, or choose another connection.")
+            } else {
+                format!("It stopped ({code}), so NoidSafe uses public nodes. Restart NoidSafe to try again.")
+            };
             return;
         }
         let status =
@@ -479,15 +528,6 @@ fn stop_node(app: &tauri::AppHandle) {
 }
 
 fn main() {
-    // If NoidSafe itself is ended abruptly, Windows closes the node with it.
-    let job = win32job::Job::create().ok().and_then(|j| {
-        let mut i = j.query_extended_limit_info().ok()?;
-        i.limit_kill_on_job_close();
-        j.set_extended_limit_info(&i).ok()?;
-        j.assign_current_process().ok()?;
-        Some(j)
-    });
-    std::mem::forget(job);
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _, _| {
             if let Some(w) = app.get_webview_window("main") {
@@ -495,6 +535,7 @@ fn main() {
                 let _ = w.set_focus();
             }
         }))
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(Key(Mutex::new(None)))
         .manage(Price(tokio::sync::Mutex::new((None, Value::Null))))
         .manage(Net {
@@ -515,6 +556,8 @@ fn main() {
             node_switch,
             node_alone,
             restart,
+            update_check,
+            update_install,
             open_help,
             open_explorer,
             private_screen,

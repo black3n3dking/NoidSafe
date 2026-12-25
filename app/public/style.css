@@ -46,11 +46,9 @@
 :root[data-theme='light'] {
   color-scheme: light;
 }
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme]) {
-    --bg: #0d0d0d; /* until the app has started */
-    --text: #f5f5f5;
-  }
+:root:not([data-theme]) {
+  --bg: #0d0d0d; /* until the app has started */
+  --text: #f5f5f5;
 }
 * {
   box-sizing: border-box;
@@ -575,9 +573,28 @@ main {
   row-gap: 32px;
   align-items: start;
 }
-.entrance > .card {
+.entrance > .way-in {
   grid-column: 2;
   grid-row: 1 / 3;
+}
+.get-app {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  text-decoration: none;
+}
+.get-app span {
+  flex: 1;
+}
+.get-app small {
+  display: block;
+  color: var(--muted);
+}
+.under {
+  padding-left: 28px;
 }
 .opening h2 {
   font-size: 2.3rem;
@@ -896,6 +913,28 @@ textarea {
 .suffix input:focus {
   outline: 0;
 }
+.password {
+  position: relative;
+  display: block;
+}
+.password input {
+  padding-right: 52px;
+}
+.password .icon-button {
+  position: absolute;
+  top: 50%;
+  right: 4px;
+  width: 44px;
+  height: 44px;
+  transform: translateY(-50%);
+}
+.password .icon-button .icon {
+  width: 20px;
+  height: 20px;
+}
+input::-ms-reveal {
+  display: none; /* Windows adds an eye of its own */
+}
 .choice {
   display: flex;
   align-items: center;
@@ -906,6 +945,7 @@ textarea {
   display: block;
 }
 .choice input {
+  flex: none;
   width: 20px;
   min-height: 20px;
   accent-color: var(--accent);
@@ -1551,6 +1591,9 @@ dialog footer {
   }
   .bottom.three {
     grid-template-columns: repeat(3, 1fr);
+  }
+  .bottom.four {
+    grid-template-columns: repeat(4, 1fr);
   }
   .with-side main {
     padding-bottom: 110px;

@@ -27,6 +27,10 @@ cat > "$OUT"/assets/public/js/config.js <<EOF
 export const SERVER = '$SERVER';
 EOF
 
+# Where the app looks for newer versions of itself. Only a test build can look elsewhere.
+RELEASES=https://github.com/black3n3dking/NoidSafe/releases
+if [ "$KIND" = debug ]; then RELEASES=${TEST_RELEASES:-$RELEASES}; fi
+
 # What the app may load and reach.
 CSP="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self'"
 CSP="$CSP; connect-src 'self' https: $SERVER; worker-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'"
@@ -35,6 +39,7 @@ package app.noidsafe;
 
 final class BuildInfo {
   static final String CSP = "$CSP";
+  static final String RELEASES = "$RELEASES";
   static final boolean DEBUG = $([ "$KIND" = debug ] && echo true || echo false);
 }
 EOF

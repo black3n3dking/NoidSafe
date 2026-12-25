@@ -21,6 +21,11 @@ if [ -n "${SERVER:-}" ]; then
   [[ "$SERVER" == https://* ]] || { echo "SERVER must start with https://"; exit 1; }
   echo "export const SERVER = '$SERVER';" > target/public/js/config.js
 fi
+# Without our public update key this app could never check an update, so it could never get one.
+[ -n "${UPDATE_TEST:-}" ] || node -e "process.exit(require('./tauri.conf.json').plugins.updater.pubkey ? 0 : 1)" || {
+  echo "Put the public update key in tauri.conf.json first."
+  exit 1
+}
 touch src/main.rs # the web app is built into the program, so a change there needs a new one
 npx tauri build --config '{"build":{"frontendDist":"target/public"}}' "$@"
 cd target/release/bundle/nsis && sha256sum ./*_"$(node -p "require('../../../../tauri.conf.json').version")"_*.exe

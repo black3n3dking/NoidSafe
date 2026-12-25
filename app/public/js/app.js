@@ -22,7 +22,12 @@ import {
   setDark,
   shareText,
   signer,
+  testNode,
+  testServer,
+  updater,
 } from './platform.js';
+import { appUpdates } from './updates.js';
+import { VERSION } from './version.js';
 import { getPage } from './get.js';
 import { footer, helpPage } from './help.js';
 import { byShortId, followLinks, open as openPage, parts, replace, shortId } from './pages.js';
@@ -151,12 +156,8 @@ let stale = null; // when the numbers on screen were saved, if they are not live
 let ticket = 0; // ignores results from a screen the person has already left
 let drafts = {};
 
-/** Light or dark as the person chose. Until then it follows the phone, the computer or the browser. */
-const theme = () => {
-  const chosen = store.read('theme', '');
-  return ['light', 'dark'].includes(chosen) ? chosen : deviceLight.matches ? 'light' : 'dark';
-};
-const deviceLight = matchMedia('(prefers-color-scheme: light)');
+/** Dark, until the person chooses light. */
+const theme = () => (store.read('theme', '') === 'light' ? 'light' : 'dark');
 
 function applyTheme() {
   const dark = theme() === 'dark';
@@ -166,7 +167,6 @@ function applyTheme() {
 }
 
 applyTheme();
-deviceLight.addEventListener('change', applyTheme);
 
 const themeSetting = () => {
   const pick = (id, label) =>
@@ -338,6 +338,7 @@ function walletNav(page) {
   const places = [
     ['', 'overview', 'Home'],
     ['wallet', 'settings', 'Settings'],
+    ...(installed ? [] : [['get', 'download', 'Get the app']]),
     ['help', 'help', 'Help'],
   ];
 
@@ -352,9 +353,8 @@ function walletNav(page) {
         foldButton(),
       ),
       h('nav', { 'aria-label': 'Wallet' }, places.map(item)),
-      !installed && h('nav', { class: 'side-foot', 'aria-label': 'Apps' }, item(['get', 'in', 'Get the app'])),
     ),
-    h('nav', { class: 'bottom three', 'aria-label': 'Wallet' }, places.map(item)),
+    h('nav', { class: `bottom ${installed ? 'three' : 'four'}`, 'aria-label': 'Wallet' }, places.map(item)),
   ];
 }
 
@@ -386,7 +386,7 @@ function sidebar(tab) {
     h(
       'nav',
       { class: 'side-foot', 'aria-label': 'Help' },
-      !installed && h('a', { href: '/get' }, icon('in'), 'Get the app'),
+      !installed && h('a', { href: '/get' }, icon('download'), 'Get the app'),
       h('a', { href: '/help' }, icon('help'), 'Help'),
     ),
   );
@@ -482,7 +482,7 @@ function topbar() {
             ]
           : [
               h('a', { href: '/wallet' }, icon('settings'), 'Wallet settings'),
-              !installed && h('a', { href: '/get' }, icon('in'), 'Get the app'),
+              !installed && h('a', { href: '/get' }, icon('download'), 'Get the app'),
               h('a', { href: '/help' }, icon('help'), 'Help'),
               button('Demo mode', () => setMode('demo')),
               h('hr'),
@@ -949,64 +949,146 @@ const appearance = () => [
   ),
 ];
 
-const SECURE = /^https:\/\/[^/]+$/;
+const SECURE = /^https:\/\/[^\s/@]+(\/[^\s@]*)?$/;
 
-/** The Android app: our server with the public nodes behind it, or nodes only. */
+/** Where the app gets the blockchain from. One choice, and only the choices that need an address have a field for it. */
 function connectionSetting() {
   const locked = serverLocked();
-  const problem = h('p', { class: 'bad', role: 'alert' });
-  const node = h('input', {
-    value: locked ? '' : ownNode.get(),
-    placeholder: 'Public nodes',
-    spellcheck: 'false',
-    autocapitalize: 'none',
-  });
+  const ownServer = !locked && server.get() !== server.fixed;
+  const now = locked ? 'ours' : alone.get() ? (ownNode?.get() ? 'node' : 'only') : ownServer ? 'server' : 'ours';
 
-  const way = (on, name, note) =>
-    h(
-      'label',
-      { class: 'choice' },
-      h('input', {
-        type: 'radio',
-        name: 'way',
-        checked: alone.get() === on,
-        onchange: () => alone.set(on).catch((e) => toast(explain(e))),
-      }),
-      h('span', {}, name, h('small', {}, note)),
+  const use = async ({ only = false, node = '', at = '' }) => {
+    if (!only || ownNode) server.set(at);
+    ownNode?.set(node);
+    await alone.set(only); // starts the app again
+  };
+
+  /** The field of a choice, and what is checked before it is used. */
+  const field = (label, value, hint, test, save) => {
+    const problem = h('p', { class: 'bad', role: 'alert' });
+    const input = h('input', { value, placeholder: 'https://…', spellcheck: 'false', autocapitalize: 'none' });
+    return h(
+      'div',
+      { class: 'stack under' },
+      h('label', {}, label, input),
+      h('p', { class: 'hint' }, hint),
+      problem,
+      h(
+        'div',
+        { class: 'buttons' },
+        action(
+          'Save',
+          async () => {
+            const v = input.value
+              .trim()
+              .replace(/\/+$/, '')
+              .replace(/^http:\/\/localhost\b/, 'http://127.0.0.1');
+            if (!SECURE.test(v) && !(desktop && /^http:\/\/127\.0\.0\.1(:\d+)?$/.test(v)))
+              throw new Error('Enter a whole address that starts with https://');
+            await test(v).catch(() => {
+              throw new Error('This address does not answer. Check it and try again.');
+            });
+            await save(v);
+          },
+          { problem, busy: 'Checking…' },
+        ),
+      ),
     );
+  };
+
+  const ways = desktop
+    ? [
+        [
+          'ours',
+          'Automatic (recommended)',
+          'Your built-in node, with the NoidSafe server and public nodes when it is not ready. The server also helps with the history of your safes.',
+          () => use({}),
+        ],
+        [
+          'only',
+          'Only my built-in node',
+          'Most private. Nothing else is asked, and your list of safes is not synced online.',
+          () => use({ only: true }),
+        ],
+      ]
+    : [
+        [
+          'ours',
+          'NoidSafe server (recommended)',
+          'Fast, and your list of safes is synced. Public nodes take over when it cannot be reached.',
+          () => use({}),
+        ],
+        [
+          'only',
+          'Public Parano1d nodes',
+          'Without the NoidSafe server. Your list of safes is not synced online, so keep a backup file.',
+          () => use({ only: true }),
+        ],
+        [
+          'node',
+          'My own Parano1d node',
+          'Your node’s RPC address, for people who run one. Your list of safes is not synced online.',
+          null,
+          () =>
+            field(
+              'Node address (RPC)',
+              locked ? '' : ownNode.get(),
+              'For example https://node.example.com',
+              testNode,
+              (v) => use({ only: true, node: v }),
+            ),
+        ],
+      ];
+  ways.push([
+    'server',
+    'My own NoidSafe server',
+    'For people who run the NoidSafe server themselves.',
+    null,
+    () =>
+      field('Server address', ownServer ? server.get() : '', 'For example https://safe.example.com', testServer, (v) =>
+        use({ at: v === server.fixed ? '' : v }),
+      ),
+  ]);
+
+  const place = h('div', {});
+  const open = (id) => place.replaceChildren(...[ways.find(([x]) => x === id)?.[4]?.()].filter(Boolean));
+  open(now);
 
   return setting(
     'Connection',
-    way(false, 'NoidSafe server', 'Nodes take over when it cannot be reached.'),
-    way(true, 'Nodes only', 'Your list of safes is not synced online. Keep a backup file.'),
-    h('label', {}, 'Your own Parano1d node', node),
-    problem,
-    h(
-      'div',
-      { class: 'buttons' },
-      action(
-        'Save node',
-        async () => {
-          const v = node.value.trim().replace(/\/+$/, '');
-          if (v && !SECURE.test(v)) throw new Error('Enter an address that starts with https://');
-          ownNode.set(v);
-          location.reload();
-        },
-        { problem },
+    h('p', { class: 'muted' }, 'Where NoidSafe reads the blockchain. None of these can see your key.'),
+    ways.map(([id, name, note, choose]) =>
+      h(
+        'label',
+        { class: 'choice' },
+        h('input', {
+          type: 'radio',
+          name: 'way',
+          checked: now === id,
+          onchange: () => {
+            open(id);
+            choose?.().catch((e) => {
+              toast(explain(e));
+              route();
+            });
+          },
+        }),
+        h('span', {}, name, h('small', {}, note)),
       ),
     ),
+    place,
   );
 }
 
 function networkSettings() {
-  const address = h('input', {
-    value: serverLocked() ? '' : server.get(),
-    placeholder: 'https://…',
-    spellcheck: 'false',
-    autocapitalize: 'none',
-  });
+  if (!installed)
+    return setting(
+      'Connection',
+      h('p', {}, 'This website reads the blockchain through the NoidSafe server. It never sees your key.'),
+      h('p', { class: 'muted' }, 'To use public nodes, or a node or server of your own, get the app.'),
+      h('div', { class: 'buttons' }, h('a', { class: 'button', href: '/get' }, icon('download'), 'Get the app')),
+    );
 
-  const problem = h('p', { class: 'bad', role: 'alert' });
   const node = h('p', { class: 'muted' }, 'Checking…');
   const toggle = h('div', { class: 'buttons' });
 
@@ -1015,28 +1097,16 @@ function networkSettings() {
       .then((n) => {
         node.textContent = n.message;
         toggle.replaceChildren(
-          action(n.on ? 'Switch off and restart' : 'Switch on and restart', () => nodeSwitch(!n.on)),
-          ...(n.on
-            ? [
-                h(
-                  'label',
-                  { class: 'choice' },
-                  h('input', {
-                    type: 'checkbox',
-                    checked: alone.get(),
-                    onchange: (e) => alone.set(e.target.checked).catch((x) => toast(explain(x))),
-                  }),
-                  'Use only this node, nothing else',
-                ),
-              ]
-            : []),
+          n.alone
+            ? h('p', { class: 'hint' }, 'To switch it off, choose another connection above first.')
+            : action(n.on ? 'Switch off and restart' : 'Switch on and restart', () => nodeSwitch(!n.on)),
         );
       })
       .catch((e) => {
         node.textContent = explain(e);
       });
   return [
-    ownNode && connectionSetting(),
+    connectionSetting(),
     nodeStatus &&
       setting(
         'Built-in node',
@@ -1048,33 +1118,6 @@ function networkSettings() {
         ),
         toggle,
       ),
-    setting(
-      desktop ? 'NoidSafe cloud' : 'Server',
-      h(
-        'p',
-        { class: 'muted' },
-        desktop
-          ? 'Faster while your own node catches up. Optional, and it never sees your key.'
-          : 'Reads the blockchain. It never sees your key.',
-      ),
-      h('label', {}, 'Address', address),
-      problem,
-      h(
-        'div',
-        { class: 'buttons' },
-        action(
-          'Save',
-          async () => {
-            const v = address.value.trim().replace(/\/+$/, '');
-            if (v && !SECURE.test(v) && !/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(v))
-              throw new Error('Enter an address that starts with https://');
-            server.set(v === server.fixed ? '' : v);
-            location.reload();
-          },
-          { problem },
-        ),
-      ),
-    ),
   ];
 }
 
@@ -1112,8 +1155,8 @@ function walletParts() {
   return Object.fromEntries(Object.entries(own).map(([id, body]) => [id, needsWallet(walletless(), body)]));
 }
 
-/** On the web a server is chosen by the owner of a wallet. The apps can reach the network by themselves, also before there is a wallet. */
-const serverLocked = () => mode === 'demo' || (guest() && (away() || !installed));
+/** The apps can reach the network by themselves, also before there is a wallet. While one is locked, only its owner may change this. */
+const serverLocked = () => installed && (mode === 'demo' || (guest() && away()));
 const networkPart = () => needsWallet(serverLocked(), networkSettings());
 
 function notificationSettings() {
@@ -1156,6 +1199,56 @@ function notificationSettings() {
   );
 }
 
+/* ---------- new versions of the installed apps ---------- */
+const updates = appUpdates({
+  store,
+  updater,
+  quiet: () => alone.get(),
+  changed: () => {
+    if (['', 'todo'].includes(parts()[0]) && !secretShown() && !$('dialog').open) route();
+  },
+});
+
+const HOW = desktop
+  ? 'NoidSafe closes for a moment, installs it and opens again. Your wallet stays on this computer.'
+  : 'Android asks you to confirm, and the first time also to allow updates from NoidSafe. Your wallet stays on this phone.';
+
+const updateButton = () => action('Update now', () => updates.install(), { kind: 'primary', busy: 'Downloading…' });
+
+function updatesPart() {
+  const problem = h('p', { class: 'bad', role: 'alert' });
+  const version = updates.ready();
+  return setting(
+    'NoidSafe app',
+    h('p', {}, version ? `Version ${version} is available. You have ${VERSION}.` : `You have version ${VERSION}.`),
+    version && h('p', { class: 'hint' }, HOW),
+    h(
+      'div',
+      { class: 'buttons' },
+      version && action('Update now', () => updates.install(), { kind: 'primary', busy: 'Downloading…', problem }),
+      action(
+        'Check for updates',
+        async () => {
+          const found = await updates.check().catch(() => {
+            throw new Error('GitHub could not be reached. Try again later.');
+          });
+          if (!found) toast('This is the newest version.');
+          route();
+        },
+        { busy: 'Checking…', problem },
+      ),
+    ),
+    problem,
+    h(
+      'label',
+      { class: 'choice' },
+      h('input', { type: 'checkbox', checked: updates.auto(), onchange: (e) => updates.setAuto(e.target.checked) }),
+      'Check automatically',
+    ),
+    h('p', { class: 'hint' }, 'Twice a day, on GitHub. Only an update signed by NoidSafe can be installed.'),
+  );
+}
+
 /** Settings outside a safe, one short page per subject. */
 function walletPage() {
   const pages = [
@@ -1166,6 +1259,7 @@ function walletPage() {
     ['backup', 'Backup', () => walletParts().backup],
     ['data', 'Data', contactsSetting],
     ['network', 'Network', networkPart],
+    ...(updates.possible ? [['updates', 'Updates', updatesPart]] : []),
   ];
 
   const [id, , body] = pages.find(([x]) => x === parts()[1]) ?? pages[0];
@@ -1226,6 +1320,8 @@ function attention() {
         }),
       ],
     });
+  if (updates.ready())
+    list.unshift({ title: `NoidSafe ${updates.ready()} is available`, text: HOW, actions: updateButton });
   return [...mine.tasks(), ...list];
 }
 

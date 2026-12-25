@@ -1,5 +1,22 @@
 # Changelog
 
+## 2.2.7 (25 December 2026)
+
+### Added
+
+- The Windows and Android apps update themselves. They look for a new version on GitHub twice a day, show it on Home, and install it when you press “Update now”. Only an update signed by NoidSafe is accepted. Settings, Updates can switch the search off.
+- “Get the app” is in the main menu and on the first page of the website.
+
+### Changed
+
+- Every password field has an eye to show what was typed.
+- Settings, Network explains each way to reach the blockchain, and shows a field only for the one that needs an address. On the website it says that this choice is in the apps.
+- NoidSafe starts dark on every device. Light is under Settings, Appearance.
+
+### Fixed
+
+- The Windows app opens again after its own node is switched on or off.
+
 ## 2.2.6 (25 December 2026)
 
 ### Changed

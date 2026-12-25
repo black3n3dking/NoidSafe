@@ -42,7 +42,7 @@ function appCard({ id, name, text, note, proof }) {
               h(
                 'a',
                 { class: 'button primary', href: `${SERVER}/download/${file.file}`, ...(SERVER && outside) },
-                icon('in'),
+                icon('download'),
                 `Download for ${name}`,
               ),
             ),

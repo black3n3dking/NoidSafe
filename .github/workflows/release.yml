@@ -8,10 +8,17 @@ concurrency: release
 env:
   SERVER: https://noidsafe.com
 jobs:
+  test:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/test.yml
+
   windows:
+    needs: test
     if: github.ref == 'refs/heads/main'
     runs-on: windows-2025
     timeout-minutes: 60
+    environment: release
     permissions:
       contents: read
     defaults:
@@ -35,15 +42,23 @@ jobs:
           npm ci
           ./build.sh
           mkdir out && cp target/release/bundle/nsis/NoidSafe_*-setup.exe out/
+      # Installed apps only accept an update with this signature, for exactly this version.
+      - name: Sign the update
+        working-directory: desktop
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.UPDATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.UPDATE_KEY_PASS }}
+        run: npx tauri signer sign --app-version "$(node ../scripts/version.mjs)" out/*.exe
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: windows
           path: desktop/out/*
           if-no-files-found: error
 
-  # The signing key is a secret of the "release" environment, so only this job on main can use it. Without the key there is no
-  # Android app, because an unsigned one cannot be installed.
+  # The signing keys are secrets of the "release" environment, so only main can use them. Without its key there is no Android
+  # app, because an unsigned one cannot be installed.
   android:
+    needs: test
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -66,9 +81,8 @@ jobs:
         run: |
           mkdir out
           if [ -z "$KEYSTORE_BASE64" ]; then
-            echo "::warning::No signing key, so no Android app."
-            echo "No Android app in this release." > out/none.txt
-            exit
+            echo "::error::No signing key. Installed Android apps would look for an update that is not there."
+            exit 1
           fi
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "build-tools;36.0.0" "platforms;android-36" > /dev/null
           export KEYSTORE="$RUNNER_TEMP/release.keystore"
@@ -101,15 +115,12 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          rm -f apps/none.txt
           version=$(node scripts/version.mjs)
           if gh release view "v$version" > /dev/null 2>&1 || gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/v$version" > /dev/null 2>&1; then
             echo "::error::Version $version has a release, a draft or a tag already."
             exit 1
           fi
-          files=(windows="apps/NoidSafe_${version}_x64-setup.exe")
-          if [ -f "apps/NoidSafe_$version.apk" ]; then files+=(android="apps/NoidSafe_$version.apk"); fi
-          node scripts/release.mjs "$GITHUB_REPOSITORY" "${files[@]}"
+          node scripts/release.mjs "$GITHUB_REPOSITORY" windows="apps/NoidSafe_${version}_x64-setup.exe" android="apps/NoidSafe_$version.apk"
       - name: Sign a proof that these files were built here, from this source
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
