@@ -100,8 +100,10 @@ export function worker(module, { repository = REPOSITORY, apps = DOWNLOADS } = {
 
   async function fetch(request, env) {
     const url = new URL(request.url);
-    if (url.protocol === 'http:' && env.HTTPS !== 'off')
-      return Response.redirect(url.href.replace('http:', 'https:'), 301);
+    const wanted = new URL(url);
+    if (env.HTTPS !== 'off') wanted.protocol = 'https:';
+    wanted.hostname = url.hostname.replace(/^www\./, ''); // one address, because a browser keeps wallets apart for each
+    if (wanted.href !== url.href) return Response.redirect(wanted.href, 301);
 
     const who = visitor(request.headers.get('cf-connecting-ip'));
     const origin = request.headers.get('origin');

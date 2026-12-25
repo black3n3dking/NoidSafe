@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.3.1 (25 December 2026)
+
+### Fixed
+
+- www.noidsafe.com stays connected after an update of the website, and leads to noidsafe.com.
+
 ## 2.3.0 (25 December 2026)
 
 ### Changed

@@ -106,6 +106,23 @@ test('pages: the app with its security headers, and nothing else', async () => {
   assert.equal(old.headers.get('location'), 'https://safe.example.org/start');
 });
 
+test('one address: www and http both lead to the plain https one', async () => {
+  const { ask } = cloud();
+  const target = async (site, path) => {
+    const answer = await ask(path, undefined, site);
+    return [answer.status, answer.headers.get('location')];
+  };
+
+  assert.deepEqual(await target('https://www.example.org', '/help?a=1'), [301, 'https://example.org/help?a=1']);
+  assert.deepEqual(await target('http://www.example.org', '/'), [301, 'https://example.org/']);
+  assert.deepEqual(await target('http://example.org', '/help'), [301, 'https://example.org/help']);
+  assert.deepEqual(await target('https://www.example.org', '//evil.example/x'), [
+    301,
+    'https://example.org//evil.example/x',
+  ]);
+  assert.equal((await target('https://example.org', '/'))[0], 200);
+});
+
 test('downloads: the published app from our own storage, and only with its fingerprint', async (t) => {
   const real = Buffer.from('the real app');
   const file = {
