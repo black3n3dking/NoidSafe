@@ -380,6 +380,10 @@ fn wallet_inspect(records: String) -> Result<String, String> {
 fn wallet_signed_by(intent: Vec<u8>) -> Result<String, String> {
     noidsafe_core::signed_by(&intent)
 }
+#[tauri::command]
+fn wallet_payment(intent: Vec<u8>) -> Result<String, String> {
+    noidsafe_core::payment(&intent)
+}
 /// Work out where a safe is from its rules and the blockchain. Takes seconds, so it runs beside the window.
 #[tauri::command]
 async fn wallet_find(search: String) -> Result<String, String> {
@@ -569,6 +573,7 @@ fn main() {
             wallet_inspect,
             wallet_find,
             wallet_signed_by,
+            wallet_payment,
             wallet_sign
         ])
         .build(tauri::generate_context!())

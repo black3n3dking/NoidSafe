@@ -50,6 +50,15 @@ The key is encrypted with your password (AES-256-GCM, PBKDF2-SHA256 with 600,000
 
 **The Android app** carries all its code. Its web view loads pages only from inside the app, accepts only https, and opens every other link in the phone's browser. Other apps cannot draw over it, and the phone's backup leaves it out. For questions to nodes there is one small bridge to the phone's own network code. It only passes on text, does not follow redirects, stops after 8 MB, and cannot reach a key.
 
+## Payments without internet
+
+- **They are a promise until a block has them.** The receiver's device checks the signature and the amount, but only the network knows whether the money is still there. A dishonest payer can spend it elsewhere first. The app says so on the screen, and never adds such a payment to the balance.
+- A signed payment fits only the current stretch of 144 blocks, so it is worthless after 72 minutes at most.
+- A request can contain false network data. Then the payment is invalid and no money moves. The payer's device compares the block number with its clock and with what it saw last, and shows the fee before signing.
+- The payer's own device does not use the same coins again until the payment is settled or over.
+- The payment file holds no key. Whoever gets it can only send that one payment, to the person it names.
+- The camera is used only while a code is being scanned. The pictures never leave the device.
+
 ## What protects your privacy
 
 - **Your list of safes, accounts and contacts** is encrypted on your device (AES-256-GCM) with a key made from your recovery phrase, before it is stored online. The server keeps it under the hash of a second secret, also made from the words, so nobody who copies the storage can look up whose it is. Switching this off in Wallet settings deletes the online copy. Do that on each of your devices, because another one that still keeps the list online puts it back.
@@ -72,6 +81,7 @@ The key is encrypted with your password (AES-256-GCM, PBKDF2-SHA256 with 600,000
 | `app/test/liar.test.js`: a server that lies about blocks, keeps or hides payments of a wallet or a safe, loses answers, raises fees or sends oversized answers | Nothing was paid twice                                                                                                                      |
 | `app/test/lists.test.js`: the online list, two devices, a lost server, deletion                                                                                | All pass                                                                                                                                    |
 | `app/test/lists-attacks.test.js`: copied storage, false cards, a payment used as a card, floods of notes                                                       | All refused                                                                                                                                 |
+| `app/test/wallet.test.js`: payments without internet that are damaged, late, meant for somebody else, or whose money was spent elsewhere | None was counted as money |
 | `app/test/wallet.test.js`: real proofs, a dishonest prover, lost records, words, expired payments                                                              | All pass                                                                                                                                    |
 | `app/test/protect.test.js`: backups, passwords, server headers and limits                                                                                      | All pass                                                                                                                                    |
 | `app/test/cloudflare.test.js`: the Cloudflare Worker, foreign websites, limits, private methods                                                                | All refused                                                                                                                                 |

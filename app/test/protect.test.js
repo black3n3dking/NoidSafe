@@ -123,7 +123,7 @@ test('the server sends every protection header and counts one home as one visito
     ['content-security-policy', /default-src 'none'.*frame-ancestors 'none'/],
     ['strict-transport-security', /max-age=63072000/],
     ['x-content-type-options', /nosniff/],
-    ['permissions-policy', /camera=\(\)/],
+    ['permissions-policy', /^camera=\(self\), microphone=\(\), geolocation=\(\)/], // our own page scans QR codes
     ['referrer-policy', /no-referrer/],
   ])
     assert.match(page.headers.get(k), v);

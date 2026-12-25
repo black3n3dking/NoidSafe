@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.3.5 (25 December 2026)
+
+### Added
+
+- Pay without internet. The receiver shows a request, the payer scans and signs it, and hands back a payment file.
+- Scan an address or a request with the camera.
+
 ## 2.3.4 (25 December 2026)
 
 ### Changed

@@ -15,6 +15,7 @@ NoidSafe is a safe on the [Parano1d](https://parano1d.org) blockchain. A safe ho
 - The 24 words bring back the wallet, its accounts and the list of safes. If you do not use a NoidSafe server, keep a backup file for the list.
 - With a server, a new safe appears by itself for everybody it names.
 - The apps for Windows and Android contain all their code. Windows has a full Parano1d node inside. Android uses NoidSafe's server first and public nodes when that is down. In Settings, Network you can choose nodes only, your own node or another server.
+- Pay without internet: scan a request, sign, and hand over the payment as a file. Whoever is online first sends it. It is final only once the network has confirmed it.
 - Transactions link to a public block explorer.
 - The demo uses pretend money.
 

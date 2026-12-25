@@ -73,6 +73,11 @@ pub extern "C" fn inspect_records(len: usize) -> i32 {
 pub extern "C" fn check_signed(len: usize) -> i32 {
     answer(signed_by(&input(len)).map(String::into_bytes))
 }
+/// Buffer: a finished payment that somebody handed over.
+#[no_mangle]
+pub extern "C" fn check_payment(len: usize) -> i32 {
+    answer(payment(&input(len)).map(String::into_bytes))
+}
 /// Buffer: where to look for a safe.
 #[no_mangle]
 pub extern "C" fn find_safe(len: usize) -> i32 {

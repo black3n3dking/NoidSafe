@@ -15,7 +15,10 @@ import {
 import { covered, safesState, wordsState } from './backup.js';
 import { myLists } from './lists.js';
 import { explorerLink } from './explorer.js';
-import { copyText, hideFromScreenshots, installed, saveFile, shareText } from './platform.js';
+import { believable } from './clock.js';
+import { FILE, paymentFile, readPaymentFile, readRequest, requestText } from './offline.js';
+import { copyText, handOver, hideFromScreenshots, installed, pickFile, saveFile, shareText } from './platform.js';
+import { canScan, scan } from './scan.js';
 import { parts } from './pages.js';
 import { readShareCode, validateRecord } from './store.js';
 import { isAddress } from './address.js';
@@ -77,6 +80,8 @@ const passwordField = (label, input) => {
   input.setAttribute('aria-label', label);
   return h('label', {}, label, withEye(input));
 };
+const hexOf = (bytes) => Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+
 const problemLine = () => h('p', { class: 'bad', role: 'alert' });
 
 /** Token amounts can be larger than JavaScript counts exactly. */
@@ -100,6 +105,12 @@ const onEnter = (input, press) =>
 
 export function myWallet({ store, signer, gateway, askLists, app }) {
   const book = { read: () => store.read('wallet', emptyBook()), write: (v) => store.write('wallet', v) };
+  /** Payments signed without internet, until they are settled. */
+  const signed = {
+    get: (txid) => store.read(`signed.${txid}`, null),
+    set: (txid, hex) => store.write(`signed.${txid}`, hex),
+    drop: (txid) => store.drop(`signed.${txid}`),
+  };
   const exists = () => !!store.read('vault', null) && book.read().accounts.length > 0;
   const backedUp = () => store.read('backedUp', false);
 
@@ -248,6 +259,8 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
     store.write('out', true);
     store.drop('guest'); // the way in is the first page again
     store.drop('last.node'); // it holds the balance
+    const { purse, ...rest } = book.read(); // and so do the remembered coins
+    book.write(rest);
     app.forgetTyped();
     closeDialog();
     app.go('');
@@ -1164,31 +1177,132 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
     });
 
   /* ---------- wallet home ---------- */
+  function picture(text, label) {
+    const cells = qr(text);
+    const n = cells.length;
+    const path = cells.map((r, y) => r.map((on, x) => (on ? `M${x + 2} ${y + 2}h1v1h-1z` : '')).join('')).join('');
+    const look = {
+      viewBox: `0 0 ${n + 4} ${n + 4}`,
+      role: 'img',
+      'aria-label': label,
+      'shape-rendering': 'crispEdges',
+    };
+    return h('div', { class: 'qr' }, svg('svg', look, svg('path', { d: path, fill: '#121312' })));
+  }
+
+  const clock = (at) => new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+
+  /** Asks for an amount. The code also tells the other device what it needs to pay without internet. */
+  function request() {
+    const problem = problemLine();
+    const value = h('input', { inputmode: 'decimal', placeholder: '0', autocomplete: 'off' });
+
+    const go = action(
+      'Create request',
+      async () => {
+        const asked = parseMoney(value.value);
+        if (!asked) throw new Error('Enter an amount, for example 6 or 6.5.');
+        const { address, net, until } = await app.net().rpc('walletAsk');
+        openDialog(
+          'Payment request',
+          h(
+            'div',
+            { class: 'stack center' },
+            h('p', { class: 'headline num' }, noid(asked)),
+            picture(requestText({ address, amount: asked, net }), 'QR code of your request'),
+            h(
+              'p',
+              { class: 'hint' },
+              net
+                ? `Can also be paid without internet, until ${clock(until)}. They then hand you a payment file.`
+                : 'You have been offline for too long. The person who pays needs internet.',
+            ),
+          ),
+          button('Open payment file', openPayment),
+          button('Done', closeDialog, 'primary'),
+        );
+      },
+      { kind: 'primary', problem, busy: 'Creating…' },
+    );
+
+    onEnter(value, () => go);
+    openDialog(
+      'Request NOID',
+      [h('label', {}, 'Amount', h('span', { class: 'suffix' }, value, 'NOID')), problem],
+      button('Back', receive),
+      go,
+    );
+    value.focus();
+  }
+
+  const openPayment = () =>
+    pickFile()
+      .then((bytes) => bytes && takePayment(bytes))
+      .catch((e) => toast(e.message));
+
+  /** Somebody handed over a signed payment. */
+  async function takePayment(bytes) {
+    try {
+      const p = await app.net().rpc('walletAccept', [readPaymentFile(bytes)]);
+      const [title, text, kind] = {
+        done: ['Payment arrived', 'The network has confirmed it. The money is yours.', ''],
+        sent: ['Payment on its way', 'It is yours once the network has confirmed it, in about a minute.', ''],
+        waiting: [
+          'Not confirmed yet',
+          `The signature is genuine, but this is not your money yet. Connect to the internet before ${clock(p.until)}. Until it is confirmed, the same money can still be spent elsewhere.`,
+          'warn',
+        ],
+        refused: [
+          'Payment refused',
+          'The network did not accept this payment. The money may already be spent. Do not hand over anything for it.',
+          'warn',
+        ],
+      }[p.status];
+      openDialog(
+        title,
+        [
+          h('p', { class: 'headline num' }, noid(p.amount)),
+          h('p', { class: 'muted' }, `From ${app.nameOf(p.from)}`),
+          h('p', { class: `notice ${kind}` }, icon(kind ? 'clock' : 'check'), h('span', {}, text)),
+        ],
+        button('Done', closeDialog, 'primary'),
+      );
+    } catch (e) {
+      openDialog('Payment not taken', h('p', { class: 'bad' }, e.message), button('Done', closeDialog, 'primary'));
+      return;
+    }
+    await app.route();
+  }
+
+  /** The payer's side: the signed payment, ready to be handed to the other person. */
+  function giveDialog({ txid, to, amount }) {
+    const give = async () => handOver(FILE, paymentFile(hexOf(await app.net().rpc('walletSigned', [txid]))));
+    openDialog(
+      'Hand over the payment',
+      [
+        h('p', { class: 'headline num' }, noid(amount, 6)),
+        h('p', { class: 'muted' }, `To ${app.nameOf(to)}`),
+        h(
+          'p',
+          { class: 'notice' },
+          icon('clock'),
+          h('span', {}, 'Signed, but not sent yet. It is sent as soon as you or they are online.'),
+        ),
+        h('p', { class: 'hint' }, 'Give them the file now, for example with Quick Share. It works without internet.'),
+      ],
+      button('Done', closeDialog),
+      action('Share file', give, { kind: 'primary', lead: 'share' }),
+    );
+  }
+
   function receive() {
     const { address } = app.status().addresses.find((a) => a.address === app.status().active);
-    const cells = qr(address);
-    const n = cells.length;
-
-    const path = cells.map((r, y) => r.map((on, x) => (on ? `M${x + 2} ${y + 2}h1v1h-1z` : '')).join('')).join('');
     openDialog(
       'Receive NOID',
       h(
         'div',
         { class: 'stack center' },
-        h(
-          'div',
-          { class: 'qr' },
-          svg(
-            'svg',
-            {
-              viewBox: `0 0 ${n + 4} ${n + 4}`,
-              role: 'img',
-              'aria-label': 'QR code of your address',
-              'shape-rendering': 'crispEdges',
-            },
-            svg('path', { d: path, fill: '#121312' }),
-          ),
-        ),
+        picture(address, 'QR code of your address'),
         h('p', { class: 'mono wrap' }, address),
         h(
           'div',
@@ -1202,6 +1316,7 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
             { kind: 'primary', lead: 'copy' },
           ),
           shareText && action('Share', () => shareText(address), { lead: 'share' }),
+          !app.demo() && button('Request amount', request),
         ),
         h('p', { class: 'hint' }, 'Only send NOID or Parano1d tokens to this address.'),
       ),
@@ -1212,6 +1327,7 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
     const net = app.net();
     const problem = problemLine();
     const d = { to: '', amount: '' };
+    let asked = null; // the request that was scanned
 
     const to = suggest(
       h('input', {
@@ -1237,11 +1353,32 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
       showWorth();
     });
 
+    const look = () =>
+      scan((text) => {
+        const found = readRequest(text);
+        if (!found) return false;
+        asked = found;
+        to.value = found.address;
+        if (found.amount) {
+          max = false;
+          value.value = money(found.amount).replace(/,/g, '');
+          showWorth();
+        }
+        first();
+      }, first);
+
     const first = () =>
       openDialog(
         'Send NOID',
         [
           h('label', {}, 'To', to),
+          canScan() &&
+            !app.demo() &&
+            h(
+              'div',
+              { class: 'buttons' },
+              h('button', { type: 'button', class: 'small', onclick: look }, icon('scan'), 'Scan QR code'),
+            ),
           h('label', {}, 'Amount', h('span', { class: 'suffix' }, value, 'NOID'), worth),
           h(
             'div',
@@ -1269,7 +1406,16 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
       if (!d.amount) throw new Error('Enter an amount, for example 6 or 6.5.');
       if (!isAddress(d.to)) throw new Error('Check the recipient. A Parano1d address starts with o1.');
       if (d.to === app.status().active) throw new Error('That is your own address.');
-      const seen = await net.previewPay(d.to, d.amount);
+      let offline = false;
+      const seen = await net.previewPay(d.to, d.amount).catch(async (e) => {
+        if (!e.offline || app.demo()) throw e;
+        offline = true;
+        const known = asked?.address === d.to ? asked.net : null;
+        if (known && !believable(known.height))
+          throw new Error('This request does not fit today’s date. Check the date on this device.');
+        const p = await net.rpc('walletPreviewOffline', [d.to, d.amount, known]);
+        return { ...p, to: d.to, fee: p.fee_micronoid, amount: p.amount_micronoid };
+      });
       await app.ensureOpen();
       problem.textContent = '';
       openDialog(
@@ -1284,20 +1430,37 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
             h('span', {}, h('strong', {}, app.nameOf(d.to)), h('small', { class: 'mono wrap' }, d.to)),
           ),
           app.nameNote(d.to),
-          rows([['Network fee', noid(seen.fee, 6)]]),
+          rows([['Network fee', noid(seen.fee, 6)], offline && ['Valid until', clock(seen.until)]]),
+          offline &&
+            h(
+              'p',
+              { class: 'notice' },
+              icon('clock'),
+              h(
+                'span',
+                {},
+                'You are offline. Sign here, then hand the payment to the other person as a file. Signing can take a minute.',
+              ),
+            ),
           h('p', { class: 'hint' }, 'Payments cannot be undone.'),
           problem,
         ],
         button('Back', first),
         action(
-          'Send',
+          offline ? 'Sign' : 'Send',
           async () => {
+            if (offline) {
+              await net.rpc('walletSignOffline', [seen.txid]);
+              giveDialog(seen);
+              await app.route();
+              return;
+            }
             await net.pay(seen);
             closeDialog();
             toast(app.demo() ? 'Sent.' : 'Sent. It is confirmed in about a minute.');
             await app.route();
           },
-          { kind: 'primary', problem, busy: 'Sending…' },
+          { kind: 'primary', problem, busy: offline ? 'Signing…' : 'Sending…' },
         ),
       );
     }
@@ -1309,7 +1472,13 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
   function walletCard(people) {
     const s = app.status();
     const b = app.demo() ? emptyBook() : book.read();
-    const waiting = b.pending.filter((p) => !p.doubt && p.from === s.active && (!p.call || p.token)).length;
+    const waiting = b.pending.filter(
+      (p) => !p.doubt && !p.offline && p.from === s.active && (!p.call || p.token),
+    ).length;
+
+    const sum = (list) => list.reduce((n, p) => n + p.amount, 0);
+    const signedOnes = sum(b.pending.filter((p) => p.offline && !p.doubt && p.from === s.active));
+    const promised = sum((b.incoming ?? []).filter((p) => ['waiting', 'refused'].includes(p.status)));
 
     return [
       h(
@@ -1321,6 +1490,8 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
           h('h2', {}, app.nameOf(s.active)),
           amount(s.total ?? s.balance),
           waiting > 0 && h('p', { class: 'hint' }, `${waiting} payment${waiting > 1 ? 's' : ''} being confirmed`),
+          signedOnes > 0 && h('p', { class: 'hint' }, `${noid(signedOnes)} signed, not sent yet`),
+          promised > 0 && h('p', { class: 'hint' }, `${noid(promised)} promised to you, not confirmed`),
         ),
         h(
           'div',
@@ -1475,14 +1646,24 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
     const b = book.read();
 
     const list = [
+      ...(b.incoming ?? []).map((p) => ({ ...p, kind: 'received' })),
       ...b.pending
         .filter((p) => (!p.doubt || p.lost) && (!p.call || p.token) && p.from === s.active)
-        .map((p) => ({ ...p, kind: 'sent', status: p.lost && p.doubt ? 'unsure' : 'waiting' })),
+        .map((p) => ({
+          ...p,
+          kind: 'sent',
+          status: p.lost && p.doubt ? 'unsure' : p.offline ? 'signed' : 'confirming',
+        })),
       ...b.activity.filter((a) => a.address === s.active),
     ].slice(0, 8);
 
     const text = {
-      waiting: 'Confirming…',
+      confirming: 'Confirming…',
+      sent: 'Confirming…',
+      signed: 'Signed. Sent when you or they are online.',
+      waiting: 'Not confirmed. Connect to the internet.',
+      refused: 'Refused by the network. Do not rely on it.',
+      failed: 'Expired. This money did not arrive.',
       expired: 'Not sent. Your money did not move.',
       unsure: 'Not known if it arrived. Ask the person.',
       done: null,
@@ -1497,7 +1678,7 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
           h(
             'div',
             { class: 'line brief' },
-            a.status === 'waiting'
+            ['confirming', 'sent'].includes(a.status)
               ? spinner(36)
               : h('span', { class: 'round' }, icon(a.kind === 'sent' ? 'out' : 'in')),
             h(
@@ -1506,11 +1687,17 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
               h('strong', {}, a.kind === 'sent' ? `To ${app.nameOf(a.to)}` : 'Received'),
               h(
                 'small',
-                { class: ['expired', 'unsure'].includes(a.status) ? 'bad' : null },
+                { class: ['expired', 'unsure', 'refused', 'failed'].includes(a.status) ? 'bad' : null },
                 text[a.status] ?? app.dayText(a.height),
               ),
             ),
             a.status === 'done' && explorerLink('tx', a.txid, ''),
+            a.status === 'signed' && iconButton('share', 'Share payment file', () => giveDialog(a)),
+            a.status === 'failed' &&
+              iconButton('close', 'Remove from the list', async () => {
+                await app.net().rpc('walletForget', [a.txid]);
+                await app.route();
+              }),
             a.token
               ? h('strong', { class: 'num' }, `-${units(a.token.units)} ${a.token.symbol ?? 'tokens'}`)
               : h('strong', { class: 'num' }, `${a.kind === 'sent' ? '-' : '+'}${noid(a.amount)}`),
@@ -1723,6 +1910,7 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
 
   return {
     book,
+    signed,
     exists,
     loggedOut,
     known: () => wallets().length > 0,
@@ -1734,6 +1922,7 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
     start,
     restore,
     receive,
+    takePayment,
     send,
     walletCard,
     tokensCard,

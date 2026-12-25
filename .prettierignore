@@ -7,3 +7,4 @@ app/public/js/words.js
 app/test/vectors.json
 package-lock.json
 *.md
+app/public/js/jsqr.js

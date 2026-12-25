@@ -2132,3 +2132,12 @@ dialog button.plain:not(.primary, .danger, .icon-button),
   display: grid;
   gap: 8px;
 }
+
+/* The camera while it looks for a QR code. */
+.camera {
+  width: 100%;
+  aspect-ratio: 1;
+  object-fit: cover;
+  border-radius: 12px;
+  background: #000;
+}

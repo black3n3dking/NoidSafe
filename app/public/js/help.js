@@ -100,6 +100,14 @@ const TOPICS = [
     'Other',
     [
       [
+        'Can I pay without internet?',
+        'Yes. The person you pay chooses Receive, then Request amount. Scan the code with Send, sign, and hand them the payment file, for example with Quick Share. It is sent when one of you is online, which must be within about an hour.',
+      ],
+      [
+        'Is a payment without internet safe to accept?',
+        'Only once the network has confirmed it. Until then the same money can still be spent elsewhere. If you do not know the person, wait for the confirmation.',
+      ],
+      [
         'Why is my transaction pending?',
         'It usually takes a minute or two. You can close NoidSafe meanwhile. If it fails, the money stays where it was.',
       ],

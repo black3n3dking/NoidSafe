@@ -79,6 +79,8 @@ export async function loadCore(bytes) {
     find: (search) => JSON.parse(read.decode(take(core.find_safe(put(text.encode(JSON.stringify(search))))))),
     /** Who signed a card, and over which anchor. Fails for anything else, and if the proof is not perfect. */
     signedBy: (bytes) => JSON.parse(read.decode(take(core.check_signed(put(bytes))))),
+    /** What a finished payment does that somebody handed over. Fails if its proof is not perfect. */
+    payment: (bytes) => JSON.parse(read.decode(take(core.check_payment(put(bytes))))),
     begin(index, txid, request) {
       const n = put(need(), text.encode(txid), text.encode(JSON.stringify(request)));
       early = null;
@@ -153,6 +155,7 @@ export function workerSigner(url = '/js/worker.js') {
     inspect: reader('inspect'),
     find: reader('find'),
     signedBy: reader('signedBy'),
+    payment: reader('payment'),
     proveHere: reader('proveHere'),
   };
 }

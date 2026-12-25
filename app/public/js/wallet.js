@@ -29,6 +29,7 @@ const hex = (b) => {
   return s;
 };
 
+const unhex = (text) => Uint8Array.from(text.match(/../g), (x) => parseInt(x, 16));
 const salt = () => hex(crypto.getRandomValues(new Uint8Array(16)));
 const keyOf = (c) => `${c.slot}:${c.creation_id}`;
 
@@ -40,6 +41,10 @@ const safeOf = (opening) => {
 
 const epoch = (height) => Math.floor(height / EPOCH); // a transaction only fits blocks of the epoch it was signed in
 
+const BLOCK = 30_000; // milliseconds
+const PLACES = 8; // free places on the blockchain kept for payments without internet
+const PURSE = 64; // coins remembered for them
+
 export const emptyBook = () => ({ accounts: [], active: 0, pending: [], past: [], news: [], activity: [], known: {} });
 
 const plain = (e) =>
@@ -50,7 +55,7 @@ const plain = (e) =>
       : e;
 
 /** Answers the wallet methods here and passes everything else to the network. */
-export function walletTransport({ gateway, prove, signer, book, unlock, now = Date.now }) {
+export function walletTransport({ gateway, prove, signer, book, unlock, keep = null, now = Date.now }) {
   const built = new Map();
   const sent = new Map();
 
@@ -135,7 +140,9 @@ export function walletTransport({ gateway, prove, signer, book, unlock, now = Da
           if (gone(p)) return [p.txid, surelyOver(p, height) ? { status: 'unsure', height } : null];
           if (p.doubt) return [p.txid, surelyOver(p, height) ? { status: 'over', height } : null];
           if (over(p, height)) return [p.txid, { status: p.call ? 'unknown' : 'expired', height }];
-          if (sent.has(p.txid) && height > p.height + 1 && !(await gateway('getMempoolEntry', [p.txid])))
+          if (p.offline && !sent.has(p.txid) && keep?.get(p.txid)) sent.set(p.txid, keep.get(p.txid));
+          const due = p.offline || height > p.height + 1;
+          if (sent.has(p.txid) && due && !(await gateway('getMempoolEntry', [p.txid])))
             await gateway('submitTxIntent', [sent.get(p.txid)]).catch(() => {});
           return [p.txid, null];
         }),
@@ -193,6 +200,7 @@ export function walletTransport({ gateway, prove, signer, book, unlock, now = Da
         const r = outcome.get(p.txid);
         if (!r) continue;
         sent.delete(p.txid);
+        keep?.drop(p.txid);
 
         const last =
           ['done', 'unsure'].includes(r.status) || r.beaten || surelyOver(p, height) || (p.call && !p.token && !p.coin);
@@ -210,9 +218,15 @@ export function walletTransport({ gateway, prove, signer, book, unlock, now = Da
         x.news.push({ about: address, sure: !!found });
         if (found) write(p, { status: 'done', height: num(found.height) });
       }
+      if (keep) {
+        const largest = [...coins].sort((a, b) => b.amount - a.amount).slice(0, PURSE);
+        x.purse = { ...x.purse, [address]: { coins: largest, at: now() } };
+      }
       x.news.splice(0, Math.max(0, x.news.length - 20));
       x.activity.splice(100);
     });
+
+    if (keep) await Promise.allSettled([learn(height), deliver(height)]);
 
     const busy = held(s);
 
@@ -359,6 +373,14 @@ export function walletTransport({ gateway, prove, signer, book, unlock, now = Da
     }
     const others = coins.filter((c) => !keys.includes(c)).sort((a, b) => b.amount - a.amount);
 
+    const chosen = await choose(keys, others, amount, async (count, outputs) =>
+      num((await gateway('estimateFeeDetailed', [count, outputs])).fee_micronoid),
+    );
+    return build(address, to, chosen, { height, anchor, slots });
+  }
+
+  /** Which coins to spend. `keys` must be among them. `amount` may be 'max'. */
+  async function choose(keys, others, amount, feeFor) {
     const all = amount === 'max';
     const most = [...keys, ...others].slice(0, MAX_COINS);
     const have = most.reduce((n, c) => n + c.amount, 0);
@@ -371,28 +393,32 @@ export function walletTransport({ gateway, prove, signer, book, unlock, now = Da
         while (sum < amount + guess && count < most.length) sum += most[count++].amount;
         if (sum < amount + guess)
           throw new Error(
-            coins.length > MAX_COINS
+            keys.length + others.length > MAX_COINS
               ? 'This amount needs too many small coins at once. Send a smaller amount first.'
               : state().pending.length
                 ? 'Not enough free money yet. Wait for your last payment to be confirmed.'
                 : 'You do not have enough NOID for this and the network fee.',
           );
-        fee = num((await gateway('estimateFeeDetailed', [count, 2])).fee_micronoid);
+        fee = await feeFor(count, 2);
         if (sum >= amount + fee) break;
       }
     if (all) {
       if (!count) throw new Error('There is no money to send.');
-      fee = num((await gateway('estimateFeeDetailed', [count, 1])).fee_micronoid);
+      fee = await feeFor(count, 1);
       amount = sum - fee;
       if (amount <= 0) throw new Error('What is left is smaller than the network fee.');
     }
     if (fee > FEE_CEILING) throw new Error('The network fee is unusually high right now. Try again later.');
 
+    return { inputs: most.slice(0, count), sum, amount, fee };
+  }
+
+  async function build(address, to, { inputs: coins, sum, amount, fee }, { height, anchor, slots }, extra = {}) {
     const rest = sum - amount - fee;
     const outputs = [{ slot: num(slots[0]), amount: String(amount), address: to }];
 
     if (rest > 0) outputs.push({ slot: num(slots[1]), amount: String(rest), address });
-    const inputs = most.slice(0, count).map((c) => ({ ...c, amount: String(c.amount) }));
+    const inputs = coins.map((c) => ({ ...c, amount: String(c.amount) }));
 
     const d = await describe(
       { kind: 'pay', from: address, inputs, outputs, fee: String(fee), anchor },
@@ -403,10 +429,151 @@ export function walletTransport({ gateway, prove, signer, book, unlock, now = Da
         fee,
         inputs: inputs.map(keyOf),
         own: outputs.slice(1).map((o) => o.slot),
+        ...extra,
       },
     );
 
     return { txid: d.txid, fee_micronoid: fee, amount_micronoid: amount, height };
+  }
+
+  /* ---------- without internet ----------
+     A signed payment only fits blocks of its epoch, so it must reach the network within 72 minutes at most. What signing needs is
+     learned while there is a connection, or comes with the request of the person who is paid. If any of that is false, the payment
+     is invalid and no money moves. */
+  const likely = (n) => Math.floor(n.height + Math.max(0, now() - n.at) / BLOCK);
+  const until = (n) => n.at + ((epoch(n.height) + 1) * EPOCH - n.height) * BLOCK;
+  const fits = (n) => !!n && epoch(likely(n) + 4) === epoch(n.height); // with two minutes to spare
+
+  async function learn(height) {
+    const { near } = state();
+    if (near && epoch(near.height) === epoch(height) && near.slots.length > 3) return;
+    if ([0, EPOCH - 1].includes(height % EPOCH)) return; // the epoch may change between two answers
+    const [anchor, slots, estimate] = await Promise.all([
+      gateway('getEpochAnchor'),
+      gateway('getSlotHintsSalted', [PLACES, salt()]),
+      gateway('estimateFeeDetailed', [1, 2]),
+    ]);
+    change((x) => {
+      x.near = { height, at: now(), anchor, slots: slots.map(num), fee: num(estimate.fee_micronoid) };
+    });
+  }
+
+  /** What a request tells the person who pays. Every request gets its own free places. */
+  async function ask() {
+    await refresh().catch((e) => {
+      if (!e.offline) throw e;
+    });
+    const { address } = me();
+    const { near } = state();
+    if (!fits(near) || near.slots.length < 2) return { address, net: null };
+    const { anchor, fee } = near;
+    const height = likely(near);
+    change((x) => {
+      x.near.slots = near.slots.slice(2);
+      x.asked = [...(x.asked ?? []), { anchor, height, at: now() }].slice(-20);
+    });
+    return { address, net: { height, anchor, fee, slots: near.slots.slice(0, 2) }, until: until(near) };
+  }
+
+  /** Work out a payment from what this device remembers. `net` comes from the request, if it says. */
+  async function prepareOffline(to, amount, net) {
+    const s = state();
+    const { address } = me(s);
+    const purse = s.purse?.[address];
+    if (!purse) throw new Error('Connect to the internet once, so that NoidSafe knows your coins.');
+    if (s.pending.some((p) => p.from === address && (p.doubt || p.lost || p.token)))
+      throw new Error('An earlier payment is not settled yet. Connect to the internet first.');
+
+    const known = net ? { ...net, at: now() } : s.near;
+    if (!fits(known) || known.slots.length < 2)
+      throw new Error(
+        net
+          ? 'This request has expired. Ask for a new one.'
+          : 'You have been offline for too long. Scan a request instead.',
+      );
+    if (net && s.near && Math.abs(net.height - likely(s.near)) > 40 + (now() - s.near.at) / BLOCK / 50)
+      throw new Error('This request does not fit what your device knows about the network. Nothing was signed.');
+
+    const busy = held(s);
+    const coins = purse.coins.filter((c) => !busy.has(keyOf(c)));
+    const chosen = await choose([], coins, amount, async (count) => known.fee + 100 * (count - 1));
+    const seen = await build(address, to, chosen, { ...known, height: likely(known) }, { offline: true });
+    if (!net)
+      change((x) => {
+        x.near.slots = x.near.slots.slice(2);
+      });
+    return { ...seen, until: until(known) };
+  }
+
+  /** A payment that somebody handed over. It is kept, and sent as soon as there is a connection. */
+  async function accept(bytes) {
+    let p;
+    try {
+      p = await signer.payment(bytes);
+    } catch {
+      throw new Error('This payment is damaged or false. Do not rely on it.');
+    }
+    const s = state();
+    const mine = (a) => s.accounts.some((x) => x.address === a);
+    if (mine(p.from)) throw new Error('This is your own payment. Hand it to the person you are paying.');
+    const paid = p.outputs.filter((o) => mine(o.address));
+    const amount = paid.reduce((n, o) => n + num(o.amount), 0);
+    if (!amount) throw new Error('This payment is for somebody else.');
+    if (s.incoming?.some((x) => x.txid === p.txid)) throw new Error('You already have this payment.');
+
+    await refresh().catch((e) => {
+      if (!e.offline) throw e;
+    });
+    const later = state();
+    const known = [later.near, ...(later.asked ?? [])].find((n) => n?.anchor === p.anchor);
+    if (!known || !fits(known)) throw new Error('This payment is too old to be sent. Ask for a new one.');
+
+    const { slot, address } = paid[0];
+    const entry = { txid: p.txid, from: p.from, amount, slot, address, height: known.height, until: until(known) };
+    const arrived = { ...entry, status: 'done' };
+    let taken = later.purse?.[address]?.coins.some((c) => c.slot === slot);
+    try {
+      const [found, there] = await Promise.all([gateway('getTx', [p.txid]), gateway('getSlot', [slot])]);
+      if (found) return arrived;
+      taken ||= !there.empty;
+    } catch (e) {
+      if (!e.offline) throw e;
+    }
+    // A false payment could name a place where older money of ours already is, and look as if it had arrived.
+    if (taken) throw new Error('This payment has already arrived, or it cannot work. Look at your balance.');
+
+    keep.set(p.txid, hex(bytes));
+    change((x) => {
+      x.incoming = [...(x.incoming ?? []), { ...entry, status: 'waiting' }];
+    });
+    await tip()
+      .then(deliver)
+      .catch((e) => {
+        if (!e.offline) throw e;
+      });
+    return state().incoming.find((x) => x.txid === p.txid) ?? arrived;
+  }
+
+  async function deliver(height) {
+    const open = (state().incoming ?? []).filter((p) => !['done', 'failed'].includes(p.status));
+    const status = new Map();
+    for (const p of open) {
+      const [found, there] = await Promise.all([gateway('getTx', [p.txid]), gateway('getSlot', [p.slot])]);
+      if (found || (!there.empty && there.owner === p.address)) status.set(p.txid, 'done');
+      else if (over(p, height)) status.set(p.txid, 'failed');
+      else if (await gateway('getMempoolEntry', [p.txid])) status.set(p.txid, 'sent');
+      else
+        await gateway('submitTxIntent', [keep.get(p.txid)]).then(
+          () => status.set(p.txid, 'sent'),
+          (e) => !e.offline && status.set(p.txid, /already admitted/i.test(e.message) ? 'sent' : 'refused'),
+        );
+    }
+    if (!status.size) return;
+    for (const [txid, is] of status) if (['done', 'failed'].includes(is)) keep.drop(txid);
+    change((x) => {
+      x.incoming = x.incoming.map((p) => ({ ...p, status: status.get(p.txid) ?? p.status }));
+      x.incoming = x.incoming.filter((p) => p.status !== 'done'); // from here on it is ordinary money
+    });
   }
 
   async function freeSlot(range) {
@@ -522,11 +689,11 @@ export function walletTransport({ gateway, prove, signer, book, unlock, now = Da
   }
 
   /** The finished, proven bytes of a reviewed request. */
-  async function sign(index, txid, request) {
+  async function sign(index, txid, request, alone = false) {
     if (signer.signHere) return signer.signHere(index, txid, request); // the Windows app proves by itself
 
     const job = await signer.begin(index, txid, request);
-    const proof = await prove(job).catch(() => null);
+    const proof = !alone && (await prove(job).catch(() => null));
     if (proof)
       try {
         return hex(await signer.finish(proof));
@@ -554,7 +721,7 @@ export function walletTransport({ gateway, prove, signer, book, unlock, now = Da
 
       const { txid } = await signer.describe(request);
       const bytes = await sign(index, txid, request);
-      return Uint8Array.from(bytes.match(/../g), (x) => parseInt(x, 16));
+      return unhex(bytes);
     };
 
     const turn = queue.then(run);
@@ -563,7 +730,7 @@ export function walletTransport({ gateway, prove, signer, book, unlock, now = Da
   }
 
   /** Sign and send something that was previewed. One at a time. */
-  function send(txid) {
+  function send(txid, handOver = false) {
     const run = async () => {
       const b = built.get(txid);
       if (!b) throw new Error('Please check the details again.');
@@ -573,7 +740,7 @@ export function walletTransport({ gateway, prove, signer, book, unlock, now = Da
 
       if (!(await signer.isOpen())) await unlock();
 
-      const bytes = await sign(account.index, txid, b.request);
+      const bytes = await sign(account.index, txid, b.request, handOver);
 
       // Written down before it leaves, because from here on a server could use it whatever it answers.
       const { request, ...note } = b;
@@ -582,6 +749,15 @@ export function walletTransport({ gateway, prove, signer, book, unlock, now = Da
       change((x) => {
         x.pending = [...x.pending.filter((p) => p.txid !== txid), { ...entry, doubt: true }];
       });
+
+      if (handOver) {
+        keep.set(txid, bytes);
+        built.delete(txid);
+        change((x) => {
+          x.pending = [...x.pending.filter((p) => p.txid !== txid), entry];
+        });
+        return { ...b, bytes: unhex(bytes) };
+      }
 
       const answer = await gateway('submitTxIntent', [bytes]).catch((e) => {
         if (/already admitted/i.test(e.message)) return txid;
@@ -638,6 +814,16 @@ export function walletTransport({ gateway, prove, signer, book, unlock, now = Da
     walletPay: async (txid) => {
       const b = await send(txid);
       return { txid, amount_micronoid: b.amount, fee_micronoid: b.fee };
+    },
+    walletAsk: ask,
+    walletPreviewOffline: prepareOffline,
+    walletSignOffline: async (txid) => (await send(txid, true)).bytes,
+    walletSigned: async (txid) => unhex(keep.get(txid)),
+    walletAccept: accept,
+    walletForget: async (txid) => {
+      change((x) => {
+        x.incoming = x.incoming.filter((p) => p.txid !== txid || p.status !== 'failed');
+      });
     },
     previewObjectCall: previewCall,
     walletCallObject: async (r) => {

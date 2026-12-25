@@ -20,6 +20,42 @@ export const saveFile = phone
       a.click();
       setTimeout(() => URL.revokeObjectURL(a.href), 60_000);
     };
+/** Hands a finished payment to somebody nearby. Android offers Quick Share for this, which needs no internet. */
+export async function handOver(name, bytes) {
+  if (phone) return phone.hand(btoa(Array.from(bytes, (b) => String.fromCharCode(b)).join('')));
+  const file = new File([bytes], name, { type: 'application/octet-stream' });
+  if (navigator.canShare?.({ files: [file] })) return navigator.share({ files: [file] }).catch(() => {});
+  saveFile(name, bytes);
+}
+
+const unpack = (text) => Uint8Array.from(atob(text), (c) => c.charCodeAt(0));
+
+/** Lets the person choose a file and returns its bytes, or null. */
+export const pickFile = phone
+  ? async () => {
+      const text = await (await askPhone((id) => phone.pick(id))).text();
+      return text ? unpack(text) : null;
+    }
+  : () =>
+      new Promise((yes) => {
+        const input = document.createElement('input');
+        input.type = 'file';
+        input.onchange = async () => yes(new Uint8Array(await input.files[0].arrayBuffer()));
+        input.oncancel = () => yes(null);
+        input.click();
+      });
+
+/** A payment that was opened from outside, such as from Quick Share. Only the Android app. */
+export const onHanded = (use) => {
+  if (!phone) return;
+  const look = () => {
+    const text = phone.handed();
+    if (text) use(unpack(text));
+  };
+  globalThis.noidSafeHanded = look;
+  look();
+};
+
 export const shareText = phone
   ? async (text) => phone.share(text)
   : navigator.share
@@ -74,6 +110,7 @@ function nativeSigner() {
     inspect: async (records) => JSON.parse(await call('wallet_inspect')({ records: JSON.stringify(records) })),
     find: async (search) => JSON.parse(await call('wallet_find')({ search: JSON.stringify(search) })),
     signedBy: async (bytes) => JSON.parse(await call('wallet_signed_by')({ intent: Array.from(bytes) })),
+    payment: async (bytes) => JSON.parse(await call('wallet_payment')({ intent: Array.from(bytes) })),
     signHere: (index, txid, request) => call('wallet_sign')({ index, txid, request: JSON.stringify(request) }),
   }; // proves on this computer, returns the finished transaction as hex
 }

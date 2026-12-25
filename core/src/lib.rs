@@ -213,6 +213,32 @@ fn card_body(owner: Address, anchor: [u8; 32]) -> TxBody {
     }
 }
 
+/// What a finished ordinary payment does, for the person it is handed to without internet. Fails unless its proof is perfect.
+/// Whether its coins still exist is something only the network knows.
+pub fn payment(intent: &[u8]) -> Result<String> {
+    let pages = PagedSpendIntent::from_bytes(intent).map_err(|_| "not a payment")?.pages;
+    let first = &pages.first().ok_or("not a payment")?.body;
+    if pages
+        .iter()
+        .any(|p| p.body.input_owner != first.input_owner || p.body.epoch_anchor != first.epoch_anchor)
+    {
+        return Err("not a payment".into());
+    }
+    let txid = verify(intent, 0)?;
+    let outputs: Vec<_> = pages
+        .iter()
+        .flat_map(|p| p.body.live_outputs())
+        .map(|(_, o)| serde_json::json!({ "slot": o.slot_index, "address": o.owner.to_bech32(), "amount": o.amount.to_string() }))
+        .collect();
+    Ok(serde_json::json!({
+        "txid": txid,
+        "from": first.input_owner.to_bech32(),
+        "anchor": hex::encode(first.epoch_anchor),
+        "outputs": outputs,
+    })
+    .to_string())
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Place {

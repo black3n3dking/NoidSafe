@@ -8,3 +8,5 @@ The wallet core (core/, app/public/core.wasm, and the Windows app) contains comp
 comes with the Parano1d node. Both are used under the Apache License 2.0, which stays in force for them. The notices of
 Parano1d and of the works it is based on are in desktop/bin/PARANO1D-NOTICE, and its licence is in
 desktop/bin/PARANO1D-LICENSE. The apps carry both files.
+
+app/public/js/jsqr.js is jsQR 1.4.0, which reads QR codes (https://github.com/cozmo/jsQR), under the Apache License 2.0.

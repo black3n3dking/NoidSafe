@@ -1,14 +1,29 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="app.noidsafe" android:versionCode="234" android:versionName="2.3.4">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="app.noidsafe" android:versionCode="235" android:versionName="2.3.5">
   <uses-sdk android:minSdkVersion="28" android:targetSdkVersion="36"/>
   <uses-permission android:name="android.permission.INTERNET"/>
   <uses-permission android:name="android.permission.HIDE_OVERLAY_WINDOWS"/>
+  <!-- Only to scan QR codes, and only after the person allows it. -->
+  <uses-permission android:name="android.permission.CAMERA"/>
+  <uses-feature android:name="android.hardware.camera" android:required="false"/>
   <!-- So that the app can offer its own updates. Android still asks the person every time. -->
   <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
   <application android:label="NoidSafe" android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher_round" android:theme="@style/App" android:allowBackup="false" android:enableOnBackInvokedCallback="true" android:dataExtractionRules="@xml/no_backup" android:networkSecurityConfig="@xml/network">
     <activity android:name=".MainActivity" android:exported="true" android:launchMode="singleTask" android:windowSoftInputMode="adjustResize" android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|uiMode|density">
       <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
+      <!-- Payment files that somebody handed over. -->
+      <intent-filter>
+        <action android:name="android.intent.action.VIEW"/>
+        <category android:name="android.intent.category.DEFAULT"/>
+        <data android:scheme="content" android:mimeType="application/octet-stream"/>
+      </intent-filter>
+      <intent-filter>
+        <action android:name="android.intent.action.SEND"/>
+        <category android:name="android.intent.category.DEFAULT"/>
+        <data android:mimeType="application/octet-stream"/>
+      </intent-filter>
     </activity>
     <provider android:name=".UpdateFile" android:authorities="app.noidsafe.update" android:exported="false" android:grantUriPermissions="true"/>
+    <provider android:name=".PaymentFile" android:authorities="app.noidsafe.payment" android:exported="false" android:grantUriPermissions="true"/>
   </application>
 </manifest>

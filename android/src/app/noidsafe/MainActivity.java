@@ -1,19 +1,25 @@
 package app.noidsafe;
 
+import android.Manifest;
 import android.app.Activity;
 import android.content.ClipData;
 import android.content.ClipboardManager;
+import android.content.ComponentName;
 import android.content.Intent;
 import android.content.pm.ApplicationInfo;
+import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.graphics.Insets;
 import android.net.Uri;
 import android.os.Bundle;
+import android.util.Base64;
 import android.view.View;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 import android.view.WindowManager;
 import android.webkit.JavascriptInterface;
+import android.webkit.PermissionRequest;
+import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
@@ -21,6 +27,7 @@ import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
+import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
@@ -42,8 +49,14 @@ public class MainActivity extends Activity {
       + "return location.pathname === '/' ? 2 : 3;"
       + "})()";
   private static final int MOST = 8 << 20; // bytes of one answer
+  private static final int MOST_PAYMENT = 2 << 20;
   private final ExecutorService network = Executors.newFixedThreadPool(6);
+  private static final int PICK = 1;
+  private static final int CAMERA = 2;
   private WebView web;
+  private PermissionRequest camera; // the page waits for the person's answer
+  private int picking; // the question that waits for a file
+  private Uri handed; // a payment file that another app opened with NoidSafe
   private final Runnable reveal = () -> getWindow().clearFlags(WindowManager.LayoutParams.FLAG_SECURE);
 
   @Override
@@ -61,6 +74,8 @@ public class MainActivity extends Activity {
     s.setMixedContentMode(debug ? WebSettings.MIXED_CONTENT_ALWAYS_ALLOW : WebSettings.MIXED_CONTENT_NEVER_ALLOW);
     web.addJavascriptInterface(new Bridge(), "NoidSafeApp");
     web.setWebViewClient(new Client());
+    web.setWebChromeClient(new Camera());
+    if (state == null) take(getIntent());
     web.setOnApplyWindowInsetsListener((v, insets) -> {
       if (android.os.Build.VERSION.SDK_INT >= 30) {
         Insets i = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout() | WindowInsets.Type.ime());
@@ -76,6 +91,75 @@ public class MainActivity extends Activity {
     look(true); // the page says so if the person chose light
     if (state == null || web.restoreState(state) == null) web.loadUrl("https://" + HOST + "/");
     if (android.os.Build.VERSION.SDK_INT >= 33) getOnBackInvokedDispatcher().registerOnBackInvokedCallback(0, this::back);
+  }
+
+  @Override
+  protected void onNewIntent(Intent intent) {
+    super.onNewIntent(intent);
+    take(intent);
+    if (handed != null) web.evaluateJavascript("globalThis.noidSafeHanded?.()", null);
+  }
+
+  private void take(Intent intent) {
+    boolean again = (intent.getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0;
+    Uri file = Intent.ACTION_VIEW.equals(intent.getAction()) ? intent.getData()
+        : Intent.ACTION_SEND.equals(intent.getAction()) ? (Uri) intent.getParcelableExtra(Intent.EXTRA_STREAM) : null;
+    if (!again && file != null && "content".equals(file.getScheme())) handed = file;
+  }
+
+  /** The bytes of a chosen file, as text. Empty if it is far too large for a payment. */
+  private String load(Uri file) throws IOException {
+    try (InputStream in = getContentResolver().openInputStream(file)) {
+      ByteArrayOutputStream all = new ByteArrayOutputStream();
+      byte[] part = new byte[16384];
+      for (int n; in != null && (n = in.read(part)) > 0; ) {
+        all.write(part, 0, n);
+        if (all.size() > MOST_PAYMENT) return "";
+      }
+      return Base64.encodeToString(all.toByteArray(), Base64.NO_WRAP);
+    }
+  }
+
+  @Override
+  protected void onActivityResult(int request, int result, Intent data) {
+    super.onActivityResult(request, result, data);
+    if (request != PICK) return;
+    int id = picking;
+    Uri file = result == RESULT_OK && data != null ? data.getData() : null;
+    network.execute(() -> {
+      String text = "";
+      try {
+        if (file != null) text = load(file);
+      } catch (IOException | RuntimeException e) { /* the page treats it like no file */ }
+      answer(id, 200, text);
+    });
+  }
+
+  /** Only our own page, only the camera, and only after the person said yes to Android. */
+  private class Camera extends WebChromeClient {
+    @Override
+    public void onPermissionRequest(PermissionRequest r) {
+      String[] asked = r.getResources();
+      boolean video = asked.length == 1 && PermissionRequest.RESOURCE_VIDEO_CAPTURE.equals(asked[0]);
+      if (!video || !HOST.equals(r.getOrigin().getHost())) {
+        r.deny();
+      } else if (checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+        r.grant(asked);
+      } else {
+        camera = r;
+        requestPermissions(new String[] {Manifest.permission.CAMERA}, CAMERA);
+      }
+    }
+  }
+
+  @Override
+  public void onRequestPermissionsResult(int request, String[] names, int[] results) {
+    super.onRequestPermissionsResult(request, names, results);
+    if (request != CAMERA || camera == null) return;
+    boolean yes = results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED;
+    if (yes) camera.grant(new String[] {PermissionRequest.RESOURCE_VIDEO_CAPTURE});
+    else camera.deny();
+    camera = null;
   }
 
   @Override
@@ -121,6 +205,46 @@ public class MainActivity extends Activity {
     public void share(String text) {
       Intent send = new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text);
       runOnUiThread(() -> startActivity(Intent.createChooser(send, null)));
+    }
+
+    /** Offers a signed payment to the apps that can pass it on. Quick Share works without internet. */
+    @JavascriptInterface
+    public void hand(String payment) {
+      network.execute(() -> {
+        try (FileOutputStream out = new FileOutputStream(PaymentFile.in(MainActivity.this))) {
+          out.write(Base64.decode(payment, Base64.NO_WRAP));
+        } catch (IOException | RuntimeException e) {
+          return;
+        }
+        Intent send = new Intent(Intent.ACTION_SEND)
+            .setType(PaymentFile.TYPE)
+            .putExtra(Intent.EXTRA_STREAM, PaymentFile.ADDRESS)
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        send.setClipData(ClipData.newRawUri("NoidSafe", PaymentFile.ADDRESS));
+        Intent choose = Intent.createChooser(send, null)
+            .putExtra(Intent.EXTRA_EXCLUDE_COMPONENTS, new ComponentName[] {getComponentName()});
+        runOnUiThread(() -> startActivity(choose));
+      });
+    }
+
+    /** Lets the person choose a file. */
+    @JavascriptInterface
+    public void pick(int id) {
+      picking = id;
+      Intent open = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*");
+      runOnUiThread(() -> startActivityForResult(open, PICK));
+    }
+
+    /** The payment file that was opened with NoidSafe, once. */
+    @JavascriptInterface
+    public String handed() {
+      Uri file = handed;
+      handed = null;
+      try {
+        return file == null ? "" : load(file);
+      } catch (IOException | RuntimeException e) {
+        return "";
+      }
     }
 
     /** Keeps recovery words out of screenshots and the recent apps list. Lifted late, once the words have left the screen. */

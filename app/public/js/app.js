@@ -24,6 +24,7 @@ import {
   signer,
   testNode,
   testServer,
+  onHanded,
   updater,
 } from './platform.js';
 import { appUpdates } from './updates.js';
@@ -144,7 +145,10 @@ if (oldDemo) {
 }
 const networks = {
   demo: new Network(demoRpc),
-  node: new Network(walletTransport({ gateway, prove, signer, book: mine.book, unlock: mine.unlock }), { checkHeight }),
+  node: new Network(
+    walletTransport({ gateway, prove, signer, book: mine.book, unlock: mine.unlock, keep: mine.signed }),
+    { checkHeight },
+  ),
 };
 
 let net = networks[mode];
@@ -3959,3 +3963,12 @@ for (const event of ['online', 'focus'])
   });
 if (!installed && isSecureContext) navigator.serviceWorker?.register('/sw.js').catch(() => {}); // the installed apps already carry their files
 route();
+
+// Last, once the page is there: a payment file that was opened with the Android app.
+onHanded((bytes) => {
+  if (mode !== 'node' || !mine.exists())
+    return toast('Add or unlock your wallet first, then open the payment file again.');
+  if (secretShown() || $('dialog').open || $('unlock').open)
+    return toast('Finish this first, then open the payment file again.');
+  mine.takePayment(bytes);
+});

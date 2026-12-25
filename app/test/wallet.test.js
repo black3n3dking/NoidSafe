@@ -9,6 +9,7 @@ import { emptyBook, walletTransport } from '../public/js/wallet.js';
 import { Network, nodeTransport, remoteProver } from '../public/js/network.js';
 import { Store, readSafe, validateRecord } from '../public/js/store.js';
 import { findSafe } from '../public/js/find.js';
+import { paymentFile, readPaymentFile, readRequest, requestText } from '../public/js/offline.js';
 import {
   lockKey,
   newKey,
@@ -66,8 +67,15 @@ async function world(t) {
     const seen = { jobs: [] };
     const prove = remoteProver({ base });
 
+    const online = nodeTransport({ base });
+    const kept = new Map();
+    const place = { offline: false, ahead: 0 };
+
     const rpc = walletTransport({
-      gateway: nodeTransport({ base }),
+      gateway: (...a) =>
+        place.offline ? Promise.reject(Object.assign(new Error('You are offline.'), { offline: true })) : online(...a),
+      keep: { get: (k) => kept.get(k) ?? null, set: (k, v) => kept.set(k, v), drop: (k) => kept.delete(k) },
+      now: () => Date.now() + place.ahead,
       signer,
       book,
       prove: (job) => {
@@ -82,6 +90,8 @@ async function world(t) {
 
     return {
       net: new Network(rpc),
+      place,
+      kept,
       store: new Store(memory()),
       rpc,
       key,
@@ -312,6 +322,116 @@ run('payments settle, expire honestly and never spend the same coin twice', { sk
   assert.equal((await b.net.status()).balance, 0);
   assert.equal(b.book().pending.length, 0);
   await assert.rejects(b.net.previewPay(a.address, 1), /enough/);
+});
+
+run('without internet: a request, a signed payment, and whoever is online first sends it', { skip }, async (t) => {
+  const { chain, member } = await world(t);
+  const [a, b, c] = [await member(), await member(), await member()];
+  const pay = async (to, amount, net) => {
+    const p = await a.rpc('walletPreviewOffline', [to, amount, net]);
+    return { p, bytes: await a.rpc('walletSignOffline', [p.txid]) };
+  };
+
+  chain.give(a.address, 10 * NOID);
+  chain.give(a.address, 20 * NOID);
+  chain.give(a.address, 5 * NOID);
+  await chain.mine(10); // away from the edge of an epoch
+  for (const m of [a, b, c]) await m.net.status();
+
+  // The one who pays has no internet. The request goes through the QR code and back.
+  a.place.offline = true;
+  const { net } = await b.rpc('walletAsk');
+  const scanned = readRequest(requestText({ address: b.address, amount: 12 * NOID, net }));
+  assert.deepEqual(scanned, { address: b.address, amount: 12 * NOID, net });
+  await assert.rejects(a.net.previewPay(b.address, NOID), (e) => e.offline);
+  const one = await pay(scanned.address, scanned.amount, scanned.net);
+  assert.equal(a.seen.jobs.length, 0, 'no server was asked for the proof');
+  assert.equal(chain.mempool.size, 0);
+
+  // Only the right person can take it, and only undamaged.
+  const file = readPaymentFile(paymentFile(Buffer.from(one.bytes).toString('hex')));
+  assert.deepEqual(file, one.bytes);
+  const broken = file.slice();
+  broken[broken.length >> 1] ^= 1;
+  await assert.rejects(b.rpc('walletAccept', [broken]), /damaged or false/);
+  await assert.rejects(c.rpc('walletAccept', [file]), /somebody else/);
+  await assert.rejects(a.rpc('walletAccept', [file]), /your own/);
+  assert.equal((await b.rpc('walletAccept', [file])).status, 'sent');
+  await assert.rejects(b.rpc('walletAccept', [file]), /already have/);
+  await chain.mine();
+  assert.equal((await b.net.status()).balance, 12 * NOID);
+  assert.deepEqual([b.book().incoming.length, b.kept.size], [0, 0]);
+
+  // A second one cannot use the same coins. Both are offline now, and the one who pays is back first.
+  b.place.offline = true;
+  await assert.rejects(pay(b.address, 16 * NOID, (await b.rpc('walletAsk')).net), /last payment/);
+  const two = await pay(b.address, 6 * NOID, (await b.rpc('walletAsk')).net);
+  assert.equal((await b.rpc('walletAccept', [two.bytes])).status, 'waiting');
+  const inputs = a.book().pending.flatMap((p) => p.inputs);
+  assert.equal(new Set(inputs).size, inputs.length);
+  a.place.offline = false;
+  await a.net.status();
+  assert.equal(chain.mempool.size, 1);
+  await chain.mine();
+  assert.deepEqual([(await a.net.status()).total > 16 * NOID, a.book().pending.length, a.kept.size], [true, 0, 0]);
+  b.place.offline = false;
+  await b.net.status();
+  assert.equal((await b.net.status()).balance, 18 * NOID);
+  assert.equal(b.book().incoming.length, 0);
+
+  // The file is opened only after the payment has arrived.
+  assert.equal((await b.rpc('walletAccept', [two.bytes])).status, 'done');
+  b.place.offline = true;
+  await assert.rejects(b.rpc('walletAccept', [two.bytes]), /already arrived/);
+  assert.deepEqual([b.book().incoming.length, b.kept.size], [0, 0]);
+});
+
+run('without internet: too late, spent elsewhere, or a false request', { skip }, async (t) => {
+  const { chain, member } = await world(t);
+  const [a, b] = [await member(), await member()];
+  chain.give(a.address, 10 * NOID);
+  await chain.mine(10);
+  await a.net.status();
+  await b.net.status();
+  a.place.offline = true;
+  const { net } = await b.rpc('walletAsk');
+
+  // What a request claims is checked against what this device knows.
+  const ask = (x) => a.rpc('walletPreviewOffline', [b.address, NOID, { ...net, ...x }]);
+  await assert.rejects(ask({ height: net.height + 1000 }), /does not fit/);
+  await assert.rejects(ask({ fee: 2_000_000 }), /unusually high/);
+  await assert.rejects(ask({ height: 143 }), /expired/);
+
+  // A payment into a place where the receiver already has money cannot work, and must not look as if it had arrived.
+  const c = await member();
+  chain.give(c.address, 10 * NOID);
+  chain.give(b.address, NOID);
+  await c.net.status();
+  c.place.offline = true;
+  const older = [...chain.coins.values()].find((coin) => coin.owner === b.address);
+  const slots = [older.slot_index, net.slots[1]];
+  const trick = await c.rpc('walletPreviewOffline', [b.address, NOID, { ...net, slots }]);
+  const useless = await c.rpc('walletSignOffline', [trick.txid]);
+  await assert.rejects(b.rpc('walletAccept', [useless]), /cannot work/);
+  assert.equal(b.kept.size, 0);
+  chain.coins.delete(older.slot_index);
+
+  // The same coins are spent from another device, so the payment that was handed over is worth nothing.
+  const p = await ask({});
+  const bytes = await a.rpc('walletSignOffline', [p.txid]);
+  for (const coin of [...chain.coins.values()]) if (coin.owner === a.address) chain.coins.delete(coin.slot_index);
+  assert.equal((await b.rpc('walletAccept', [bytes])).status, 'refused');
+  assert.equal((await b.net.status()).balance, 0);
+  await chain.mine(150);
+  await b.net.status();
+  assert.deepEqual([b.book().incoming[0].status, b.kept.size], ['failed', 0]);
+  await b.rpc('walletForget', [p.txid]);
+  assert.equal(b.book().incoming.length, 0);
+
+  // After the epoch nothing can be signed from memory, and an old payment is not taken.
+  a.place.ahead = b.place.ahead = 72 * 60_000;
+  await assert.rejects(a.rpc('walletPreviewOffline', [b.address, NOID, null]), /not settled|offline for too long/);
+  await assert.rejects(b.rpc('walletAccept', [bytes]), /too old/);
 });
 
 run('a dishonest or broken prover cannot get anything sent', { skip }, async (t) => {
