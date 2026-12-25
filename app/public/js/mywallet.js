@@ -399,14 +399,14 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
       h('p', { class: 'promise' }, icon('lock'), 'Once a safe is made, nobody can change its rules, including us.'),
     );
 
-  const page = (title, ...content) =>
+  const page = (title, content, brand = true) =>
     h(
       'div',
       { class: 'entrance' },
       h(
         'div',
         { class: 'opening stack' },
-        h('p', { class: 'brand' }, logo(36), 'NoidSafe'),
+        brand && h('p', { class: 'brand' }, logo(36), 'NoidSafe'),
         h('h2', {}, HEADLINE),
         h('p', { class: 'moment' }, MOMENT),
         h('p', { class: 'muted' }, PLAIN),
@@ -485,29 +485,38 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
   };
 
   /** The way in: for somebody new, for somebody whose wallet is locked, and for whoever wants to do something that needs a wallet. */
-  const entrance = () => {
+  const entrance = (elsewhere = '') => {
+    // On the front page, where the wallet has another address.
+    if (elsewhere)
+      return page(
+        'Get started',
+        [
+          h('a', { class: 'button primary wide', href: `${elsewhere}start` }, 'Create a new wallet'),
+          h('p', { class: 'hint' }, 'It is built into NoidSafe. Nothing else to install.'),
+          h('a', { class: 'button wide', href: `${elsewhere}restore` }, 'Import wallet'),
+        ],
+        false,
+      );
     const known = wallets();
     const back = store.read('guest', false)
       ? h('a', { class: 'button plain', href: '/' }, 'Back')
       : button('Continue as guest', asGuest, 'plain');
 
     if (!known.length)
-      return page(
-        'Get started',
+      return page('Get started', [
         h('a', { class: 'button primary wide', href: '/start' }, 'Create a new wallet'),
         h('p', { class: 'hint' }, 'It is built into NoidSafe. Nothing else to install.'),
         h('a', { class: 'button wide', href: '/restore' }, 'Import wallet'),
         back,
-      );
-    return page(
-      'Welcome back',
+      ]);
+    return page('Welcome back', [
       h('div', { class: 'wallet-rows' }, known.map(walletRow)),
       h('p', { class: 'or' }, 'or'),
       action('Create a new wallet', another('start'), { kind: 'wide' }),
       action('Import another wallet', another('restore'), { kind: 'wide' }),
       h('p', { class: 'hint' }, 'The wallets above stay on this device.'),
       back,
-    );
+    ]);
   };
 
   /* ---------- first run ---------- */

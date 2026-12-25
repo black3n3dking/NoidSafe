@@ -66,6 +66,8 @@ The app asks this server first. When it is slow, busy or gone, it asks the publi
 
 **Cloudflare.** The Worker in [`hosting/cloudflare`](hosting/cloudflare) is the whole website: the app, the connection to public Parano1d nodes, and the encrypted lists. People's own devices do the proving, in a second or two on a computer. [`wrangler.toml`](wrangler.toml) says what to prepare first. Connect the repository in Cloudflare with the build command `npm --prefix app test` and the deploy command `npx wrangler@4.177.0 deploy`, and every push to `main` updates the site. That build runs the tests that need no Rust; look at GitHub for the result of all of them. To try it on your own computer: `npx wrangler@4.177.0 dev --var HTTPS:off`.
 
+noidsafe.com is the front page and app.noidsafe.com the wallet, see [`place.js`](app/public/js/place.js). On any other address the wallet has its own first page. Every push sets the Worker's addresses to exactly the ones in `wrangler.toml`, so add new ones there and not in the dashboard.
+
 **Your own server.** Put the official Linux node in `hosting/node/`, then `DOMAIN=safe.example.org docker compose -f hosting/compose.yml up -d`. This also runs a node of your own. Behind Cloudflare, set `TRUSTED_PROXIES` as described in the [`Caddyfile`](hosting/Caddyfile).
 
 Run `node hosting/verify-site.mjs https://safe.example.org` regularly from another computer.

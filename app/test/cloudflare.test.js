@@ -124,6 +124,8 @@ test('one address: www and http both lead to the plain https one', async () => {
     301,
     'https://example.org//evil.example/x',
   ]);
+  assert.deepEqual(await target('https://example.org:8443', '/help'), [301, 'https://example.org/help']);
+  assert.deepEqual(await target('http://example.org:8080', '/'), [301, 'https://example.org/']);
   assert.equal((await target('https://example.org', '/'))[0], 200);
 });
 

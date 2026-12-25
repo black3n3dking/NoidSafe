@@ -635,6 +635,35 @@ main {
 .opening .muted {
   font-size: 1.05rem;
 }
+.front-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  width: 100%;
+  max-width: 1028px;
+  margin: 0 auto;
+  padding: 16px 24px;
+}
+.front-top .home {
+  margin-left: -8px; /* the logo stands above the text, not its padding */
+}
+.front-top nav {
+  display: flex;
+  align-items: center;
+  gap: 24px;
+}
+.front-top nav a:not(.button) {
+  color: var(--muted);
+  text-decoration: none;
+}
+.front-top nav a:not(.button):hover {
+  color: inherit;
+}
+.front main > .stack {
+  max-width: 760px;
+  margin: 0 auto;
+}
 .wallet-rows {
   display: grid;
   gap: 8px;
@@ -1854,6 +1883,15 @@ dialog button.plain:not(.primary, .danger, .icon-button),
   }
   .opening h2 {
     font-size: 1.75rem;
+  }
+  .front-top {
+    padding: 12px 16px;
+  }
+  .front-top nav {
+    gap: 14px;
+  }
+  .front-top nav a:not(.button) {
+    display: none; /* both are further down the page */
   }
   .only-small,
   .home.only-small {

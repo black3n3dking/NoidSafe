@@ -1,5 +1,16 @@
 # Changelog
 
+## 2.3.3 (25 December 2026)
+
+### Changed
+
+- noidsafe.com is now the front page, and the wallet has its own address: app.noidsafe.com. Browsers keep the two apart, so nothing on the front page can reach a wallet. A wallet that was made on noidsafe.com still works there, and the page says how to move it.
+
+### Security
+
+- Every other port that Cloudflare listens on leads to the ordinary address.
+- Other websites cannot load our files into their pages.
+
 ## 2.3.2 (25 December 2026)
 
 ### Changed

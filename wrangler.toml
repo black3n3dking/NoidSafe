@@ -16,7 +16,8 @@ preview_urls = false
 # Every push sets the Worker's domains to exactly this list, so one that is only added in the dashboard disappears again.
 # The Worker sends www on to the plain address, because a browser keeps wallets apart for each address.
 routes = [
-  { pattern = "noidsafe.com", custom_domain = true },
+  { pattern = "noidsafe.com", custom_domain = true }, # the front page, and the server of the Windows and Android apps
+  { pattern = "app.noidsafe.com", custom_domain = true }, # the wallet
   { pattern = "www.noidsafe.com", custom_domain = true },
 ]
 

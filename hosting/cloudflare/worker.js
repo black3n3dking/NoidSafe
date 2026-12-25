@@ -103,7 +103,7 @@ export function worker(module, { repository = REPOSITORY, apps = DOWNLOADS } = {
   async function fetch(request, env) {
     const url = new URL(request.url);
     const wanted = new URL(url);
-    if (env.HTTPS !== 'off') wanted.protocol = 'https:';
+    if (env.HTTPS !== 'off') Object.assign(wanted, { protocol: 'https:', port: '' }); // Cloudflare listens on more ports than ours
     wanted.hostname = url.hostname.replace(/^www\./, ''); // one address, because a browser keeps wallets apart for each
     if (wanted.href !== url.href) return Response.redirect(wanted.href, 301);
 

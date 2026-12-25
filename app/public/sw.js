@@ -32,6 +32,7 @@ const FILES = [
     'network',
     'pages',
     'picker',
+    'place',
     'platform',
     'poseidon',
     'qr',

@@ -31,6 +31,7 @@ import { VERSION } from './version.js';
 import { getPage } from './get.js';
 import { footer, helpPage } from './help.js';
 import { byShortId, followLinks, open as openPage, parts, replace, shortId } from './pages.js';
+import { frontPage, inApp, isFront } from './place.js';
 import { explorerLink } from './explorer.js';
 import { buildTransactions, spreadsheet } from './history.js';
 import { Store, readSafe, settled, readShareCode, shareCode, validateRecord } from './store.js';
@@ -589,6 +590,55 @@ function frame(...content) {
   hideFromScreenshots(secretShown());
 }
 
+/** The page that tells people about NoidSafe. A browser that kept a wallet here before the wallet had its own address still finds it. */
+const front = () => isFront(location) && !mine.exists() && !store.wallets().length && !store.list('node').length;
+
+function drawFront(content) {
+  $('shell').className = 'front';
+  $('shell').replaceChildren(
+    h(
+      'header',
+      { class: 'front-top' },
+      h('a', { class: 'home', href: '/' }, logo(32), 'NoidSafe'),
+      h(
+        'nav',
+        { 'aria-label': 'Main' },
+        h('a', { href: '/get' }, 'Get the app'),
+        h('a', { href: '/help' }, 'Help'),
+        h('a', { class: 'button primary', href: inApp(location) }, 'Open wallet'),
+      ),
+    ),
+    h('main', { id: 'main', tabindex: '-1' }, content),
+    footer({ settings: false }),
+  );
+}
+
+function routeFront() {
+  const page = frontPage(location.pathname);
+  if (!page) return location.replace(inApp(location, location.pathname));
+  drawFront({ story: () => mine.entrance(inApp(location)), get: getPage, help: helpPage }[page]());
+}
+
+/** Says where the wallet lives now, to somebody whose wallet is still kept under the old address. */
+const movedNotice = () =>
+  isFront(location) &&
+  h(
+    'section',
+    { class: 'notice warn' },
+    icon('help'),
+    h(
+      'span',
+      { class: 'stack tight' },
+      h('strong', {}, 'The wallet now has its own address: app.noidsafe.com'),
+      h(
+        'span',
+        {},
+        'Yours still works here. To move, open the new address, choose “Import wallet” and enter your recovery phrase. If online sync is off, take your backup file with you.',
+      ),
+      h('a', { href: inApp(location) }, 'Open app.noidsafe.com'),
+    ),
+  );
+
 /** The owner of the wallet on this device locked it and left. */
 const away = () => mode === 'node' && mine.loggedOut();
 
@@ -761,6 +811,7 @@ const look = (record, height) =>
 async function route(moving = false) {
   const turn = ++ticket;
   reuse = moving ? REUSE : 0;
+  if (front()) return routeFront();
   const [page, , tab = 'home'] = parts();
   const id = inSafePage();
 
@@ -1437,6 +1488,7 @@ async function accountsPage() {
   const main = h(
     'div',
     { class: 'stack' },
+    movedNotice(),
     attentionLine(),
     guest() ? mine.welcome() : mine.walletCard(people),
     h(
@@ -3792,6 +3844,7 @@ async function walletStatus() {
 }
 
 async function follow() {
+  if (front()) return;
   // Follow the real network, but never redraw while someone is typing, reading a menu or reviewing.
   const [page, , tab = 'home'] = parts();
   const id = inSafePage();

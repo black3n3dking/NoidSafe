@@ -2146,7 +2146,7 @@ dependencies = [
 
 [[package]]
 name = "noidsafe"
-version = "2.3.2"
+version = "2.3.3"
 dependencies = [
  "futures-util",
  "hex",

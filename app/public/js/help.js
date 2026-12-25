@@ -11,7 +11,7 @@ const SOURCE = 'https://github.com/black3n3dking/NoidSafe';
 const DOCS = 'https://docs.parano1d.org/getting-started/wallet';
 
 /** Below every page. The Windows app opens no websites, so it shows only what works there. */
-export function footer() {
+export function footer({ settings = true } = {}) {
   const web = (label, path, ...lead) =>
     h('a', { href: SOURCE + path, target: '_blank', rel: 'noopener' }, ...lead, label);
 
@@ -36,7 +36,7 @@ export function footer() {
     !desktop && web('Security and privacy', '/blob/main/SECURITY.md'),
     !desktop && web('License', '/blob/main/LICENSE'),
     !desktop && h('a', { href: EXPLORER, target: '_blank', rel: 'noopener noreferrer' }, 'Block explorer'),
-    h('a', { href: '/wallet/appearance' }, 'Preferences'),
+    settings && h('a', { href: '/wallet/appearance' }, 'Preferences'),
     h('a', { href: '/help' }, 'Help'),
     mail,
     desktop ? h('span', {}, `v${VERSION}`) : web(`v${VERSION}`, '', icon('github')),
