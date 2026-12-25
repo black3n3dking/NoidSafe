@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.3.4 (25 December 2026)
+
+### Changed
+
+- The download buttons lead straight to our GitHub release. The website no longer keeps a copy of its own.
+
 ## 2.3.3 (25 December 2026)
 
 ### Changed

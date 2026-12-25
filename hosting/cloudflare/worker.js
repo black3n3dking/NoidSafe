@@ -7,7 +7,7 @@ import { requested } from '../../app/public/js/fingerprint.js';
 import { exists, isPage } from '../../app/public/js/pages.js';
 import { MAX_ASK, answer, asked, changes } from '../../app/lists.js';
 import { APPS, HEADERS, MAX_CALLS, MAX_RPC, createGateway, visitor } from '../../app/gateway.js';
-import { collect, download } from './downloads.js';
+import { download } from './downloads.js';
 
 const memory = { best: 0, price: null, triedAt: 0, gotAt: 0 }; // lasts as long as Cloudflare keeps this copy of the Worker
 
@@ -76,9 +76,9 @@ export function worker(module, { repository = REPOSITORY, apps = DOWNLOADS } = {
     return Promise.all(calls.map((c) => call(c, who)));
   }
 
-  async function app(request, file, env, who) {
+  async function app(file, env, who) {
     await allowed(env.READS, who);
-    const answer = await download(request, env.LISTS, repository, file);
+    const answer = download(repository, file);
     for (const [name, value] of Object.entries(HEADERS)) answer.headers.set(name, value);
     answer.headers.set('cache-control', 'no-cache');
     return answer;
@@ -87,7 +87,7 @@ export function worker(module, { repository = REPOSITORY, apps = DOWNLOADS } = {
   async function page(request, url, env, who) {
     if (request.method !== 'GET' && request.method !== 'HEAD') refuse(405, 'Not allowed.');
     const file = requested(url.pathname, apps);
-    if (file) return app(request, file, env, who);
+    if (file) return app(file, env, who);
     const inApp = isPage(url.pathname);
     const found = await env.ASSETS.fetch(inApp ? new Request(new URL('/index.html', url), request) : request);
     if (found.status !== 200 && found.status !== 304) refuse(404, 'Not found.');
@@ -148,7 +148,5 @@ export function worker(module, { repository = REPOSITORY, apps = DOWNLOADS } = {
     }
   }
 
-  const scheduled = (event, env) => collect(env.LISTS, repository, apps);
-
-  return { fetch, scheduled };
+  return { fetch };
 }

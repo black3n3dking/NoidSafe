@@ -1,7 +1,6 @@
 // Where to get the Windows and Android apps, and a check that a download is exactly the file we published.
-import { SERVER } from './config.js';
 import { DOWNLOADS, REPOSITORY } from './downloads.js';
-import { published } from './fingerprint.js';
+import { published, releaseFile } from './fingerprint.js';
 import { action, card, copyButton, h, icon } from './ui.js';
 
 const APPS = [
@@ -10,14 +9,14 @@ const APPS = [
     name: 'Windows',
     text: 'A full Parano1d node is inside. Once it has caught up, your own computer checks the blockchain.',
     note: 'For Windows 10 and 11. Windows will say that it does not know us yet, so check the file below first.',
-    proof: 'The same file as on GitHub, checked by its fingerprint.',
+    proof: 'Comes straight from our GitHub. No account needed.',
   },
   {
     id: 'android',
     name: 'Android',
     text: 'You’re on the bus, and somebody you look after needs more this month. Open NoidSafe, read the request, give your approval.',
     note: 'For Android 9 and newer.',
-    proof: 'Signed with our key. The same file as on GitHub, checked by its fingerprint.',
+    proof: 'Signed with our key. Comes straight from our GitHub. No account needed.',
   },
 ];
 
@@ -41,12 +40,12 @@ function appCard({ id, name, text, note, proof }) {
               { class: 'buttons' },
               h(
                 'a',
-                { class: 'button primary', href: `${SERVER}/download/${file.file}`, ...(SERVER && outside) },
+                { class: 'button primary', href: releaseFile(REPOSITORY, file), rel: 'noreferrer' },
                 icon('download'),
                 `Download for ${name}`,
               ),
             ),
-            h('p', { class: 'verified' }, h('span', { class: 'tag good' }, icon('check'), 'Verified'), proof),
+            h('p', { class: 'verified' }, h('span', { class: 'tag good' }, icon('check'), 'Official release'), proof),
             h('p', { class: 'hint' }, `Version ${file.version}, ${Math.ceil(file.size / 1_000_000)} MB. ${note}`),
             h(
               'div',
@@ -59,7 +58,7 @@ function appCard({ id, name, text, note, proof }) {
               ),
               copyButton(file.sha256),
             ),
-            h('p', { class: 'hint' }, h('a', { href: release(file.version), ...outside }, 'Also on GitHub')),
+            h('p', { class: 'hint' }, h('a', { href: release(file.version), ...outside }, 'See it on GitHub')),
           ]
         : h('p', { class: 'hint' }, 'Not published yet.'),
     ),
