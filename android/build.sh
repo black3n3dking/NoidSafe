@@ -2,11 +2,20 @@
 # Builds the Android app with the SDK's own tools. No Gradle needed.
 #   ./build.sh https://your-noidsafe-server        release (unsigned unless KEYSTORE, KEY_ALIAS and KEYSTORE_PASS are set)
 #   ./build.sh https://your-noidsafe-server debug  test build, which may also use a server without https
+# A last word `node` puts the Parano1d node inside. That app is called NoidSafe_node.apk, and everything else in it is the same.
 set -euo pipefail
 cd "$(dirname "$0")"
 
 SERVER=${1:?server address}
-KIND=${2:-release}
+KIND=release
+NAME=NoidSafe
+for word in "${@:2}"; do
+  case $word in
+    release | debug) KIND=$word ;;
+    node) NAME=NoidSafe_node ;;
+    *) echo "Not understood: $word"; exit 1 ;;
+  esac
+done
 SDK=${ANDROID_HOME:-$LOCALAPPDATA/Android/Sdk}
 TOOLS=$SDK/build-tools/36.0.0
 JAR=$SDK/platforms/android-36/android.jar
@@ -72,20 +81,18 @@ java -cp "$TOOLS"/lib/d8.jar com.android.tools.r8.D8 --release --min-api 28 --li
 ABIS=(arm64-v8a)
 if [ "$KIND" = debug ]; then ABIS=("${ABI:-x86_64}"); fi
 rm -rf "$OUT"/lib
-for abi in "${ABIS[@]}"; do
-  if [ -f "build/node/$abi/libparano1d.so" ]; then
+if [ $NAME = NoidSafe_node ]; then
+  for abi in "${ABIS[@]}"; do
+    [ -f "build/node/$abi/libparano1d.so" ] || { echo "Build the node first: node/build.sh"; exit 1; }
     mkdir -p "$OUT/lib/$abi"
     cp "build/node/$abi/libparano1d.so" "$OUT/lib/$abi/"
-  elif [ "$KIND" != debug ]; then
-    echo "Build the node first: node/build.sh"
-    exit 1
-  fi
-done
+  done
+fi
 
 (cd "$OUT" && jar uf base.apk classes.dex assets $([ -d lib ] && echo lib))
-"$TOOLS"/zipalign -f 4 "$OUT"/base.apk "$OUT"/NoidSafe.apk
+"$TOOLS"/zipalign -f 4 "$OUT"/base.apk "$OUT"/$NAME.apk
 
-sign() { java -jar "$TOOLS"/lib/apksigner.jar sign "$@" "$OUT"/NoidSafe.apk; }
+sign() { java -jar "$TOOLS"/lib/apksigner.jar sign "$@" "$OUT"/$NAME.apk; }
 
 if [ "$KIND" = debug ]; then
   # A throwaway key for this computer. Its password protects nothing.
@@ -97,4 +104,4 @@ elif [ -n "${KEYSTORE:-}" ]; then
 else
   echo "Not signed. Set KEYSTORE, KEY_ALIAS and KEYSTORE_PASS to sign it."
 fi
-ls -l "$OUT"/NoidSafe.apk
+ls -l "$OUT"/$NAME.apk

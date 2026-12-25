@@ -18,6 +18,13 @@ const APPS = [
     note: 'Android 9 and newer.',
     proof: 'From our GitHub. No account needed.',
   },
+  {
+    id: 'androidNode',
+    name: 'Android with its own node',
+    text: 'Also works when every server is down.',
+    note: 'Android 9 and newer. The node needs 2 GB of free memory, and is off until you switch it on.',
+    proof: 'From our GitHub. No account needed.',
+  },
 ];
 
 const release = (version) => `https://github.com/${REPOSITORY}/releases/tag/v${version}`;
@@ -106,7 +113,7 @@ function checkCard() {
 }
 
 /** The app for the device somebody is on comes first. */
-const yoursFirst = () => (/Android/i.test(navigator.userAgent) ? APPS.toReversed() : APPS);
+const yoursFirst = () => (/Android/i.test(navigator.userAgent) ? [...APPS.slice(1), APPS[0]] : APPS);
 
 export function getPage() {
   const some = REPOSITORY && APPS.some(({ id }) => DOWNLOADS[id]);
@@ -115,7 +122,11 @@ export function getPage() {
     'div',
     { class: 'stack' },
     h('div', { class: 'title-row' }, h('h1', {}, 'Get the app'), h('a', { class: 'button', href: '/' }, 'Back')),
-    yoursFirst().map(appCard),
+    yoursFirst()
+      .filter(({ id }) => id !== 'androidNode' || DOWNLOADS[id])
+      .map(appCard),
+    DOWNLOADS.androidNode &&
+      h('p', { class: 'hint' }, 'You can change between the two Android apps. Your wallet stays.'),
     h('p', { class: 'hint' }, 'iPhone, Mac, Linux: use the browser.'),
     some && checkCard(),
   );

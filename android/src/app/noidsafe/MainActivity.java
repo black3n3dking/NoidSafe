@@ -64,6 +64,7 @@ public class MainActivity extends Activity {
   protected void onCreate(Bundle state) {
     super.onCreate(state);
     if (node == null) node = new Node(getApplicationContext());
+    if (!Node.inside(this)) network.execute(node::clear);
     boolean debug = (getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE) != 0;
     WebView.setWebContentsDebuggingEnabled(debug);
     web = new WebView(this);
@@ -319,6 +320,11 @@ public class MainActivity extends Activity {
     @JavascriptInterface
     public void nodeStatus(int id) {
       network.execute(() -> answer(id, 200, node.status()));
+    }
+
+    @JavascriptInterface
+    public boolean hasNode() {
+      return Node.inside(MainActivity.this);
     }
 
     /** Switches the node inside the app on or off. */

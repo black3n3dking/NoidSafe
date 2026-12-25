@@ -33,7 +33,7 @@ flowchart LR
 | **Guest and demo** | Look around without a wallet |
 | **Encrypted sync** | Your safes on every device |
 | **Offline payments** | Scan their code, sign, let them scan yours. Final once confirmed |
-| **Own node** | In the Windows app. In the Android app from 2.3.6, off by default |
+| **Own node** | In the Windows app, and in the larger Android app from 2.3.7 |
 
 ## Get NoidSafe
 
@@ -41,7 +41,8 @@ flowchart LR
 | --- | --- |
 | Web | [app.noidsafe.com](https://app.noidsafe.com) |
 | Windows 10 and 11 | [Latest release](https://github.com/black3n3dking/NoidSafe/releases/latest) |
-| Android 9 and newer | [Latest release](https://github.com/black3n3dking/NoidSafe/releases/latest) |
+| Android 9 and newer | [Latest release](https://github.com/black3n3dking/NoidSafe/releases/latest): `NoidSafe_<version>.apk` |
+| Android with its own node | The same, from 2.3.7: `NoidSafe_<version>_node.apk` |
 
 Check a download on [app.noidsafe.com/get](https://app.noidsafe.com/get), or compare its SHA-256 with [`downloads.js`](app/public/js/downloads.js).
 

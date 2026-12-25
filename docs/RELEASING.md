@@ -1,6 +1,6 @@
 # Releasing the apps
 
-A release consists of the Windows app, its `.sig` file, the Android app and `latest.json`. Installed apps read `latest.json` from the newest release, so every release needs all four.
+A release consists of the Windows app, its `.sig` file, the two Android apps and `latest.json`. Installed apps read `latest.json` from the newest release, so every release needs all five.
 
 The buttons on the website lead straight to the GitHub release. The website stores only the fingerprints, in [`downloads.js`](../app/public/js/downloads.js).
 
@@ -32,28 +32,30 @@ Keep offline copies of both keys. Without them, installed apps can never be upda
 The workflow cannot build the node of the Android app yet, so for now the apps are built and signed on your own computer.
 
 1. Build the node once per version of Parano1d: `android/node/build.sh` lists what it needs.
-2. Build both apps, with the address of your server:
+2. Build the apps, with the address of your server:
 
    ```sh
    SERVER=https://your-server desktop/build.sh
    android/build.sh https://your-server
+   android/build.sh https://your-server node
    ```
 
-3. Sign the Windows app for updates and the Android app for phones. Both ask for the password of their key.
+3. Name the Android apps `NoidSafe_<version>.apk` and `NoidSafe_<version>_node.apk`. Sign the Windows app for updates, and both Android apps with the same key.
 
    ```sh
    cd desktop && npx tauri signer sign -f update.key NoidSafe_<version>_x64-setup.exe
    java -jar "$ANDROID_HOME/build-tools/36.0.0/lib/apksigner.jar" sign --ks noidsafe.keystore --ks-key-alias noidsafe NoidSafe_<version>.apk
    ```
 
-4. Try both files. Then record the fingerprints, with the `.sig` file beside the Windows app. This also writes `latest.json`:
+4. Try the files. Then record the fingerprints, with the `.sig` file beside the Windows app. This also writes `latest.json`:
 
    ```sh
    node scripts/release.mjs owner/repository \
-     windows=NoidSafe_<version>_x64-setup.exe android=NoidSafe_<version>.apk
+     windows=NoidSafe_<version>_x64-setup.exe android=NoidSafe_<version>.apk \
+     androidNode=NoidSafe_<version>_node.apk
    ```
 
-5. Create a release on GitHub with the tag `v<version>` and upload the four files.
+5. Create a release on GitHub with the tag `v<version>` and upload the five files.
 6. Commit `downloads.js`. The website offers the new version after the next deployment.
 
 The name of a file is part of its link, so files must not be renamed.
@@ -69,7 +71,8 @@ This works once the workflow can build the node.
 
    ```sh
    node scripts/release.mjs owner/repository \
-     windows=NoidSafe_<version>_x64-setup.exe android=NoidSafe_<version>.apk
+     windows=NoidSafe_<version>_x64-setup.exe android=NoidSafe_<version>.apk \
+     androidNode=NoidSafe_<version>_node.apk
    ```
 
 5. Commit `downloads.js`. The website offers the new version after the next deployment.

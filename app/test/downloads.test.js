@@ -21,7 +21,11 @@ test('what is recorded is complete', () => {
     assert.match(REPOSITORY, /^[\w.-]+\/[\w.-]+$/);
     assert.match(file.version, /^\d+\.\d\.\d$/);
     assert.match(file.file, /^[\w.-]+$/);
-    assert.ok(file.file.endsWith({ windows: '.exe', android: '.apk' }[id]));
+    assert.ok(
+      file.file.endsWith(
+        { windows: '_x64-setup.exe', android: `_${file.version}.apk`, androidNode: `_${file.version}_node.apk` }[id],
+      ),
+    );
     assert.match(file.sha256, /^[0-9a-f]{64}$/);
     assert.ok(file.size > 100_000);
   }

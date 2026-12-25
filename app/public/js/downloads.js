@@ -14,4 +14,5 @@ export const DOWNLOADS = {
     size: 910412,
     sha256: '418e691f0131052f805b156a13f86e45a6c4206ed0781a9fb9db6cbd1598bc57',
   },
+  androidNode: null,
 };

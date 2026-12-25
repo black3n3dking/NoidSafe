@@ -34,6 +34,26 @@ final class Node {
     this.context = context;
   }
 
+  private static File program(Context context) {
+    return new File(context.getApplicationInfo().nativeLibraryDir, "libparano1d.so");
+  }
+
+  /** There are two apps, one with the node and one without. */
+  static boolean inside(Context context) {
+    return program(context).exists();
+  }
+
+  /** Frees the space after somebody changed to the app without the node. Its data is public, and its own wallet is never used. */
+  void clear() {
+    delete(folder());
+  }
+
+  private static void delete(File f) {
+    File[] files = f.listFiles();
+    if (files != null) for (File x : files) delete(x);
+    f.delete();
+  }
+
   synchronized void on(boolean on) {
     this.on = on;
     problem = "";
@@ -130,7 +150,7 @@ final class Node {
     int rpc = freePort();
     ProcessBuilder b = new ProcessBuilder(
         "/system/bin/nice", "-n", "10", // the app itself goes first
-        context.getApplicationInfo().nativeLibraryDir + "/libparano1d.so",
+        program(context).getPath(),
         "--config", new File(home, "parano1d.toml").getPath(),
         "--data-dir", data.getPath(),
         "--p2p-listen", "127.0.0.1:" + freePort(),

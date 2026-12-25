@@ -19,7 +19,7 @@ import org.json.JSONObject;
 
 /** Loads a newer NoidSafe from the project's releases on GitHub. Only an app with this name and this signature is ever offered to Android. */
 final class Updates {
-  private static final int MOST = 64 << 20; // bytes of an app
+  private static final int MOST = 256 << 20; // bytes of an app
   /** Both ways to ask. Android 9, 10 and 13 only know the older one for an app that is still a file. */
   private static final int SIGNERS = PackageManager.GET_SIGNING_CERTIFICATES | PackageManager.GET_SIGNATURES;
 
@@ -32,12 +32,16 @@ final class Updates {
     return version;
   }
 
-  /** The newest app, ready to be installed. */
+  /** The newest app of the same kind, with or without the node, ready to be installed. */
   static File download(Context context) throws Exception {
     String version = latest();
     File file = file(context);
     try (OutputStream out = new FileOutputStream(file)) {
-      load(BuildInfo.RELEASES + "/download/v" + version + "/NoidSafe_" + version + ".apk", out, MOST);
+      String kind = Node.inside(context) ? "_node" : "";
+      load(BuildInfo.RELEASES + "/download/v" + version + "/NoidSafe_" + version + kind + ".apk", out, MOST);
+    } catch (IOException e) {
+      file.delete(); // half an app is only in the way
+      throw e;
     }
     if (!ours(context, file)) {
       file.delete();

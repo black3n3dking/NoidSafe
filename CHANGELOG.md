@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.3.7 (25 December 2026)
+
+### Added
+
+- Two Android apps to choose from: a small one, and one with its own Parano1d node. Changing between them keeps the wallet.
+
 ## 2.3.6 (25 December 2026)
 
 ### Added

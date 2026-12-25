@@ -26,6 +26,7 @@ import {
   testServer,
   onHanded,
   insideNode,
+  otherApp,
   updater,
 } from './platform.js';
 import { appUpdates } from './updates.js';
@@ -1165,13 +1166,19 @@ function networkSettings() {
         toggle,
       ),
     insideNode && insideNodeSetting(),
+    otherApp &&
+      setting(
+        'Your own node',
+        h('p', { class: 'muted' }, 'In the larger Android app. Your wallet stays when you change.'),
+        h('a', { class: 'button', href: otherApp }, icon('download'), 'Get it'),
+      ),
   ];
 }
 
 const SIZE = (bytes) => (bytes > 1e9 ? `${(bytes / 1e9).toFixed(1)} GB` : `${Math.round(bytes / 1e6)} MB`);
 
 const STAGES = {
-  starting: 'Starting…',
+  starting: 'Starting',
   headers: 'Catching up: checking the blocks (step 1 of 3)',
   state: 'Catching up: loading the balances (step 2 of 3)',
   tip: 'Catching up: the newest blocks (step 3 of 3)',

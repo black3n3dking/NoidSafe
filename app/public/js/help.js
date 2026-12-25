@@ -91,7 +91,10 @@ const TOPICS = [
       ],
       ['Is an offline payment safe to accept?', 'Only once confirmed. Until then it can be spent elsewhere.'],
       ['Why is my payment pending?', 'It takes a minute or two.'],
-      ['Can I run my own node?', 'Windows: built in. Android: Settings, Network. It needs about 2 GB of free memory.'],
+      [
+        'Can I run my own node?',
+        'Windows: built in. Android: in the app with its own node, under Settings, Network. It needs about 2 GB of free memory.',
+      ],
       ['Where can I check a payment?', 'Open it, then View on explorer.'],
       ['Does NOID keep its value?', 'Nobody can promise that.'],
     ],

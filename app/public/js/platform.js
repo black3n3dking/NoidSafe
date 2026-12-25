@@ -246,8 +246,9 @@ export async function testNode(url) {
 }
 export const testServer = (base) => nodeTransport({ base })('getContractProtocol', []);
 
-/** The node inside the Android app. Off until somebody switches it on, and then it runs while the app is open. */
-export const insideNode = phone && {
+/** The node inside the larger of the two Android apps. Off until somebody switches it on, and then it runs while the app is open. */
+const hasNode = !!phone?.hasNode();
+export const insideNode = hasNode && {
   on: () => localStorage.getItem('noidsafe.inside') === 'yes',
   status: async () => (await askPhone((id) => phone.nodeStatus(id))).json(),
   run: (on) => {
@@ -257,6 +258,8 @@ export const insideNode = phone && {
   },
 };
 if (insideNode) phone.runNode(insideNode.on());
+/** Where the app without a node offers the other one. */
+export const otherApp = phone && !hasNode && `${SERVER}/get`;
 
 function withInside(others) {
   let seen = { at: 0, ready: false };
@@ -272,7 +275,8 @@ function withInside(others) {
 
 const nodes = phone && phoneNodes(ownNode.get() ? [ownNode.get()] : PUBLIC);
 const away = phone && (remote ? withBackup(remote, nodes) : nodes);
-const phoneGateway = phone && Object.assign(withInside(away), { resting: away.resting });
+const phoneGateway =
+  phone && Object.assign(insideNode ? withInside(away) : (...ask) => away(...ask), { resting: away.resting });
 
 export const gateway = !desktop
   ? phoneGateway || remote

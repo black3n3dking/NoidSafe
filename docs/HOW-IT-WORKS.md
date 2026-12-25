@@ -15,9 +15,9 @@ The app works out every contract address and result itself and compares them wit
 | --- | --- | --- | --- |
 | Website | The server it came from | “Offline”, with what was last seen | No choice |
 | Windows | The NoidSafe server until the built-in node has caught up, then the node | The other of the two, and public nodes. The NoidSafe server also fills gaps in the history of a safe | Only the built-in node, or a NoidSafe server of your own |
-| Android | The NoidSafe server | Public nodes, or your own node, and last the node inside the app if it is switched on. Signing then happens on the phone alone | Public nodes, a node of your own, or a NoidSafe server of your own |
+| Android | The NoidSafe server | Public nodes, or your own node, and last, in the larger app, the node inside it if that is switched on. Signing then happens on the phone alone | Public nodes, a node of your own, or a NoidSafe server of your own |
 
-**The node inside the Android app** ([`Node.java`](../android/src/app/noidsafe/Node.java)) is Parano1d's own node, built for phones. It is off by default and is switched on in Settings, Network. It then runs while the app is open, and stops a minute after the app has left the screen. It answers once it has caught up, and only when neither the server nor a node outside does. It mines nothing, accepts no connections from outside and never gets a key of yours.
+**The node inside the larger Android app** ([`Node.java`](../android/src/app/noidsafe/Node.java)) is Parano1d's own node, built for phones. It is off by default and is switched on in Settings, Network. It then runs while the app is open, and stops a minute after the app has left the screen. It answers once it has caught up, and only when neither the server nor a node outside does. It mines nothing, accepts no connections from outside and never gets a key of yours.
 
 Whichever of them answers can only show something wrong or nothing. It never gets a key, and the checks above are the same.
 
