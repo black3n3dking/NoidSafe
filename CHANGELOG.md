@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.3.2 (25 December 2026)
+
+### Changed
+
+- Addresses that NoidSafe does not have are answered with “not found”, so programs that search websites for secrets see at once that there is nothing here. A person still sees Home.
+
 ## 2.3.1 (25 December 2026)
 
 ### Fixed

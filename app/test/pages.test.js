@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { byShortId, followLinks, isPage, parts, shortId } from '../public/js/pages.js';
+import { byShortId, exists, followLinks, isPage, parts, shortId } from '../public/js/pages.js';
 import { createServer } from '../server.js';
 
 test('pages and files are told apart', () => {
@@ -21,6 +21,17 @@ test('pages and files are told apart', () => {
     assert.ok(!isPage(p), p);
   const worker = readFileSync(new URL('../public/sw.js', import.meta.url), 'utf8');
   assert.ok(worker.includes(String(isPage)), 'the service worker must use the same rule');
+});
+
+test('every page that the app opens or links to exists', () => {
+  const code = readFileSync(new URL('../public/js/app.js', import.meta.url), 'utf8');
+  const used = [
+    ...[...code.matchAll(/\bpage === '(\w*)'/g)].map((m) => m[1]),
+    ...[...code.matchAll(/(?:href: |replace\(|open\()['`]\/([a-z]+)/g)].map((m) => m[1]),
+  ];
+  assert.ok(new Set(used).size >= 9);
+  for (const page of used) assert.ok(exists(`/${page}`), page);
+  for (const path of ['/id_rsa', '/secrets', '/actuator/env', '/constructor']) assert.ok(!exists(path), path);
 });
 
 test('an old address becomes the new one, and never leads elsewhere', () => {
@@ -65,5 +76,8 @@ test('the server answers every page with the app, and nothing else', async (t) =
     assert.match(await r.text(), /<title>NoidSafe<\/title>/);
     assert.match(r.headers.get('content-security-policy'), /default-src 'none'/);
   }
+  const guess = await ask('/actuator/heapdump');
+  assert.equal(guess.status, 404);
+  assert.match(await guess.text(), /<title>NoidSafe<\/title>/); // a person still gets the app
   for (const path of ['/js/none.js', '/package.json', '/.env']) assert.equal((await ask(path)).status, 404, path);
 });

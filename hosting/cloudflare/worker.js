@@ -4,7 +4,7 @@
 import { loadCore } from '../../app/public/js/signer.js';
 import { DOWNLOADS, REPOSITORY } from '../../app/public/js/downloads.js';
 import { requested } from '../../app/public/js/fingerprint.js';
-import { isPage } from '../../app/public/js/pages.js';
+import { exists, isPage } from '../../app/public/js/pages.js';
 import { MAX_ASK, answer, asked, changes } from '../../app/lists.js';
 import { APPS, HEADERS, MAX_CALLS, MAX_RPC, createGateway, visitor } from '../../app/gateway.js';
 import { collect, download } from './downloads.js';
@@ -88,11 +88,13 @@ export function worker(module, { repository = REPOSITORY, apps = DOWNLOADS } = {
     if (request.method !== 'GET' && request.method !== 'HEAD') refuse(405, 'Not allowed.');
     const file = requested(url.pathname, apps);
     if (file) return app(request, file, env, who);
-    const found = await env.ASSETS.fetch(
-      isPage(url.pathname) ? new Request(new URL('/index.html', url), request) : request,
-    );
+    const inApp = isPage(url.pathname);
+    const found = await env.ASSETS.fetch(inApp ? new Request(new URL('/index.html', url), request) : request);
     if (found.status !== 200 && found.status !== 304) refuse(404, 'Not found.');
-    const answer = new Response(found.body, found);
+    const answer = new Response(
+      found.body,
+      inApp && !exists(url.pathname) ? { status: 404, headers: found.headers } : found,
+    );
     for (const [name, value] of Object.entries(HEADERS)) answer.headers.set(name, value);
     answer.headers.set('cache-control', 'no-cache');
     return answer;

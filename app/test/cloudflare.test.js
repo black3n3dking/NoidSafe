@@ -95,6 +95,10 @@ test('pages: the app with its security headers, and nothing else', async () => {
   for (const path of ['/help', '/safe/k3x9q7wd/send'])
     assert.equal(await (await ask(path)).text(), '<!doctype html>', path);
 
+  const guess = await ask('/id_rsa');
+  assert.equal(guess.status, 404);
+  assert.equal(await guess.text(), '<!doctype html>'); // a person still gets the app
+
   const none = await ask('/wrangler.toml');
   assert.equal(none.status, 404);
   assert.ok(!(await none.text()).includes('secret detail'));

@@ -14,7 +14,7 @@ import { MAX_ASK, answer, asked, changes } from './lists.js';
 import { cardChecker } from './card-check.js';
 import { REPOSITORY } from './public/js/downloads.js';
 import { releaseFile, requested } from './public/js/fingerprint.js';
-import { isPage } from './public/js/pages.js';
+import { exists, isPage } from './public/js/pages.js';
 import { APPS, HEADERS, MAX_CALLS, MAX_JOB, MAX_RPC, createGateway, limiter, visitor } from './gateway.js';
 
 const HERE = fileURLToPath(new URL('.', import.meta.url));
@@ -265,7 +265,7 @@ export function createServer({
 
       if (packed) head['content-encoding'] = packed;
       const body = packed ? f[packed] : f.body;
-      res.writeHead(200, { ...head, 'content-length': body.length });
+      res.writeHead(isPage(path) && !exists(path) ? 404 : 200, { ...head, 'content-length': body.length });
       res.end(req.method === 'HEAD' ? undefined : body);
     } catch (e) {
       if (!res.headersSent) reply(e.status ?? 400, { error: e.status ? e.message : 'Bad request.' });

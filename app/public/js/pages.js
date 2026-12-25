@@ -4,6 +4,11 @@
 /** Pages have no dot in their address, and files always do. Below /download there are only files. */
 export const isPage = (path) => path === '/' || /^(?!\/download\b)(\/[\w-]+)+\/?$/.test(path);
 
+const NAMES = ['', 'connect', 'start', 'restore', 'help', 'get', 'new', 'todo', 'wallet', 'safe'];
+
+/** Does the app really have this page? A person who mistypes still sees Home, but a program that looks for secrets gets a 404. */
+export const exists = (path) => NAMES.includes(path.split('/')[1]);
+
 /** The parts of the address: ['wallet', 'security'], or [''] on the first page. */
 export const parts = () => location.pathname.replace(/^\/+|\/+$/g, '').split('/');
 
