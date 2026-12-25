@@ -3,15 +3,15 @@ export const REPOSITORY = 'black3n3dking/NoidSafe';
 
 export const DOWNLOADS = {
   windows: {
-    version: '2.2.4',
-    file: 'NoidSafe_2.2.4_x64-setup.exe',
-    size: 96597295,
-    sha256: '2d33f07f4738d42964712fafe1eb57e4141513fdc57acc9849eaa709169f8163',
+    version: '2.2.9',
+    file: 'NoidSafe_2.2.9_x64-setup.exe',
+    size: 96893756,
+    sha256: '3e85133131f5516c515f574ced31545cd5daad26b63874d0f35ae6c72690d7e0',
   },
   android: {
-    version: '2.2.4',
-    file: 'NoidSafe_2.2.4.apk',
-    size: 881120,
-    sha256: '344f528bbd30f3c6d2b8c4a9ad5e412f4714aaef87557f500a717688dad8ef54',
+    version: '2.2.9',
+    file: 'NoidSafe_2.2.9.apk',
+    size: 910412,
+    sha256: '418e691f0131052f805b156a13f86e45a6c4206ed0781a9fb9db6cbd1598bc57',
   },
 };

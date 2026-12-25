@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.3.0 (25 December 2026)
+
+### Changed
+
+- The website offers version 2.2.9 of the Windows and Android apps.
+
 ## 2.2.9 (25 December 2026)
 
 ### Added
