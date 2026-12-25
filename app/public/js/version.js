@@ -1,2 +1,2 @@
 /** Written by scripts/version.mjs. */
-export const VERSION = '2.3.8';
+export const VERSION = '2.3.9';

@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.3.9 (26 December 2026)
+
+### Changed
+
+- The website offers version 2.3.8 of the apps, including the Android app with its own node.
+
 ## 2.3.8 (26 December 2026)
 
 ### Added

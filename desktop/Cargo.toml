@@ -1,6 +1,6 @@
 [package]
 name = "noidsafe"
-version = "2.3.8"
+version = "2.3.9"
 edition = "2021"
 license-file = "../LICENSE"
 
