@@ -138,6 +138,24 @@ test('a family uses a safe from start to finish', async () => {
   assert.equal(v.history[0].kind, 'collect');
 });
 
+test('a block that arrives between two answers does not count the same money twice', async () => {
+  const { net, view, act, a } = await family(fresh());
+  const before = await view();
+  await act(1, before.coins[0], { payout: { address: a.child, amount: 2 * NOID } });
+  const { total } = await view();
+
+  const real = net.coins.bind(net);
+  let late = true;
+  net.coins = async (definition) => {
+    const now = await real(definition);
+    if (!late || definition.state.join() !== before.coins[0].definition.state.join()) return now;
+    late = false; // this one answer is from before the payment
+    return Object.assign([...before.coins], { heights: [now.heights[0] - 1] });
+  };
+  assert.equal((await view()).total, total);
+  assert.equal(late, false);
+});
+
 test('requests of the same size keep separate records, and unapproved ones are recovered', async () => {
   const f = await family(fresh());
   for (let i = 0; i < 3; i++)

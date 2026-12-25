@@ -49,6 +49,7 @@ export function createGateway({
 }) {
   const cache = new Map();
   const names = new Map();
+  const watched = new Set(); // opening a safe again costs nothing
 
   let id = 0;
   let asking = null;
@@ -145,9 +146,16 @@ export function createGateway({
       return { error: 'NoidSafe does not use that method.' };
     const key = !each && JSON.stringify([c.method, c.params]);
     if (key && cache.has(key)) return cache.get(key);
-    if (c.method === 'walletWatchObject' && !watches(who))
+    const safe = c.method === 'walletWatchObject' && key;
+    if (safe && !watched.has(safe) && !watches(who))
       return { error: 'Too many safes were opened at once. Try again in a few minutes.' };
     const answer = relay(c.method, c.params);
+    if (safe && shared)
+      answer.then((a) => {
+        if (a.error) return;
+        if (watched.size > 4000) watched.clear();
+        watched.add(safe);
+      });
     if (key) {
       cache.set(key, answer);
       answer.then((a) => {

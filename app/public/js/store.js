@@ -304,6 +304,16 @@ export function settled(store, record, view, height, book) {
   };
 }
 
+/** A payment moves money from one address of the safe to the next. If a block arrives between two answers, the same money is seen at both
+ *  or at neither. So answers from different heights are asked for again, once servers no longer repeat the old ones. */
+async function atOneHeight(ask) {
+  for (let tries = 1; ; tries++) {
+    const lists = await ask();
+    if (new Set(lists.flatMap((l) => l.heights ?? [])).size < 2 || tries === 4) return lists;
+    await new Promise((r) => setTimeout(r, 1100));
+  }
+}
+
 /** Read the live position of a safe: money still inside, and requests waiting at each signer. */
 export async function readSafe(network, store, record, height) {
   const built = buildSafe(record.terms);
@@ -314,12 +324,14 @@ export async function readSafe(network, store, record, height) {
   const candidates = [built.definition.state, ...record.states.slice(-8)];
   const unique = [...new Map(candidates.map((s) => [s.join(), s])).values()];
 
-  const [pockets, requests, safeCalls, gateCalls] = await Promise.all([
-    Promise.all(unique.map((s) => network.coins(withState(built.definition, s)))),
-    Promise.all(built.gates.map((g) => network.coins(g.definition))),
+  const places = [...unique.map((s) => withState(built.definition, s)), ...built.gates.map((g) => g.definition)];
+  const [money, safeCalls, gateCalls] = await Promise.all([
+    atOneHeight(() => Promise.all(places.map((d) => network.coins(d)))),
     network.history(built.definition),
     Promise.all(built.gates.map((g) => network.history(g.definition))),
   ]);
+  const pockets = money.slice(0, unique.length);
+  const requests = money.slice(unique.length);
   const coins = pockets
     .flat()
     .map((c) => ({ ...c, ...allowance(record.terms, c.definition.state, height + 1) }))

@@ -96,7 +96,6 @@ const TOPICS = [
         'Windows: built in. Android: in the app with its own node, under Settings, Network. It needs about 2 GB of free memory.',
       ],
       ['Where can I check a payment?', 'Open it, then View on explorer.'],
-      ['Does NOID keep its value?', 'Nobody can promise that.'],
     ],
   ],
 ];

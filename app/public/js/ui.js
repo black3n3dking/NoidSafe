@@ -36,6 +36,10 @@ const ICONS = {
   wallet: 'M4 7h15a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V6a2 2 0 0 1 2-2h11M16 13.500h.01',
   down: 'M7 10l5 5 5-5',
   right: 'M10 7l5 5-5 5',
+  left: 'M14 6l-6 6 6 6',
+  key: 'M8 19a4 4 0 1 0 0-8 4 4 0 0 0 0 8M11 12l9-8M16.500 7l2.500 3',
+  sun: 'M12 16a4 4 0 1 0 0-8 4 4 0 0 0 0 8M12 2.500v2M12 19.500v2M2.500 12h2M19.500 12h2M5.300 5.300l1.400 1.400M17.300 17.300l1.400 1.400M5.300 18.700l1.400-1.400M17.300 6.700l1.400-1.400',
+  globe: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18M3 12h18M12 3c4.500 5 4.500 13 0 18M12 3c-4.500 5-4.500 13 0 18',
   out: 'M7 17L17 7M9 7h8v8',
   in: 'M17 7L7 17M15 17H7V9',
   download: 'M12 4v11M7 11l5 5 5-5M5 20h14',
@@ -61,7 +65,14 @@ const ICONS = {
 
 export const icon = (name) =>
   svg('svg', { viewBox: '0 0 24 24', class: 'icon', 'aria-hidden': 'true' }, svg('path', { d: ICONS[name] }));
-export const logo = (size) => h('img', { src: '/logo.svg', alt: '', width: size, height: size });
+/** Pictures grow with the text, see the start of style.css. */
+const rem = (size) => `${size / 16}rem`;
+
+export function logo(size) {
+  const node = h('img', { src: '/logo.svg', alt: '', width: size, height: size });
+  node.style.width = node.style.height = rem(size);
+  return node;
+}
 
 /** A picture derived from the address, so a swapped address looks different at a glance. */
 export function avatar(address, size = 32) {
@@ -76,7 +87,7 @@ export function avatar(address, size = 32) {
   };
 
   const hue = () => Math.floor(next() * 360);
-  const colors = [`hsl(${hue()} 60% 72%)`, `hsl(${hue()} 65% 42%)`, `hsl(${hue()} 70% 55%)`];
+  const colors = [`hsl(${hue()} 38% 68%)`, `hsl(${hue()} 42% 40%)`, `hsl(${hue()} 45% 54%)`];
   const cells = [svg('rect', { width: 8, height: 8, fill: colors[0] })];
   for (let y = 0; y < 8; y++)
     for (let x = 0; x < 4; x++) {
@@ -89,8 +100,8 @@ export function avatar(address, size = 32) {
     'svg',
     {
       viewBox: '0 0 8 8',
-      width: size,
-      height: size,
+      width: rem(size),
+      height: rem(size),
       class: 'avatar',
       'aria-hidden': 'true',
       'shape-rendering': 'crispEdges',
@@ -103,7 +114,7 @@ export function avatar(address, size = 32) {
 export const spinner = (size) =>
   svg(
     'svg',
-    { viewBox: '0 0 512 512', width: size, height: size, class: 'spinner', 'aria-hidden': 'true' },
+    { viewBox: '0 0 512 512', width: rem(size), height: rem(size), class: 'spinner', 'aria-hidden': 'true' },
     svg('rect', { width: 512, height: 512, rx: 112, fill: '#0d0d0d' }),
     svg(
       'g',
@@ -270,6 +281,45 @@ export function openDialog(title, body, ...buttons) {
 
 export const closeDialog = () => $('dialog').close();
 export const button = (label, run, kind = '') => h('button', { type: 'button', class: kind, onclick: run }, label);
+/** A line in a menu. All of them have a picture, so that their words start at the same place. */
+export const menuButton = (pic, label, run) => h('button', { type: 'button', onclick: run }, icon(pic), label);
+/** A ring that is filled as far as `share`, with something in the middle. */
+export const ring = (share, ...middle) =>
+  h(
+    'span',
+    { class: 'ring' },
+    svg(
+      'svg',
+      { viewBox: '0 0 100 100', 'aria-hidden': 'true' },
+      svg('circle', { cx: 50, cy: 50, r: 44 }),
+      svg('circle', {
+        cx: 50,
+        cy: 50,
+        r: 44,
+        class: 'filled',
+        pathLength: 100,
+        'stroke-dasharray': `${Math.min(100, Math.max(0, share * 100))} 100`,
+      }),
+    ),
+    h('span', {}, middle),
+  );
+
+/** A question with a few answers side by side. `options` holds [value, label]. */
+export const choices = (title, name, options, value, pick) =>
+  h(
+    'fieldset',
+    { class: 'choices' },
+    h('legend', {}, title),
+    options.map(([v, label]) =>
+      h(
+        'label',
+        {},
+        h('input', { type: 'radio', name, checked: String(v) === String(value), onchange: () => pick(v) }),
+        h('span', {}, label),
+      ),
+    ),
+  );
+
 export const rows = (list) =>
   h(
     'dl',

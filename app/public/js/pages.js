@@ -4,7 +4,21 @@
 /** Pages have no dot in their address, and files always do. Below /download there are only files. */
 export const isPage = (path) => path === '/' || /^(?!\/download\b)(\/[\w-]+)+\/?$/.test(path);
 
-const NAMES = ['', 'welcome', 'connect', 'demo', 'start', 'restore', 'help', 'get', 'new', 'todo', 'wallet', 'safe'];
+const NAMES = [
+  '',
+  'welcome',
+  'connect',
+  'demo',
+  'start',
+  'restore',
+  'help',
+  'get',
+  'new',
+  'todo',
+  'assets',
+  'wallet',
+  'safe',
+];
 
 /** Does the app really have this page? A person who mistypes still sees Home, but a program that looks for secrets gets a 404. */
 export const exists = (path) => NAMES.includes(path.split('/')[1]);
@@ -17,7 +31,7 @@ const tell = () => setTimeout(() => dispatchEvent(new Event('moved')));
 /** Opens a page of the app, such as '/help'. */
 export function open(path) {
   if (path === location.pathname) return;
-  history.pushState(null, '', path);
+  history.pushState({ from: location.pathname }, '', path);
   tell();
 }
 

@@ -1,3 +1,4 @@
+import { createGateway } from '../public/js/gateway.js';
 // The reminder to protect the money goes away only after proof, passwords must be hard to guess, and codes cannot pretend.
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -141,4 +142,20 @@ test('the server sends every protection header and counts one home as one visito
   assert.equal(await ask('2001:db8:1:3::1'), 200);
   assert.equal(await ask('203.0.113.7'), 200);
   assert.equal(await ask('203.0.113.8'), 200);
+});
+
+test('opening a safe again does not count against the limit, but new ones do', async () => {
+  let left = 1;
+  const answer = { json: async () => ({ result: {} }), ok: true, status: 200 };
+  const { call } = createGateway({
+    nodeUrls: ['http://node'],
+    reuse: 0,
+    watches: () => left-- > 0,
+    fetcher: async () => ({ ...answer, text: async () => '{"result":{}}' }),
+  });
+  const open = (id) => call({ method: 'walletWatchObject', params: [id] }, 'someone');
+  assert.ok(!(await open('a')).error);
+  await new Promise((r) => setTimeout(r, 5));
+  assert.ok(!(await open('a')).error);
+  assert.match((await open('b')).error, /Too many safes/);
 });

@@ -3,6 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { elsewhere, inApp, isFront, isWallet } from '../public/js/place.js';
+import { tokenName } from '../public/js/safe.js';
 
 test('only noidsafe.com is the front page', () => {
   assert.ok(isFront(new URL('https://noidsafe.com/')));
@@ -27,4 +28,11 @@ test('every push keeps all addresses, because the file lists them', () => {
   const settings = readFileSync(new URL('../../wrangler.toml', import.meta.url), 'utf8');
   for (const name of ['noidsafe.com', 'app.noidsafe.com', 'www.noidsafe.com'])
     assert.ok(settings.includes(`{ pattern = "${name}", custom_domain = true }`), name);
+});
+
+test('a token cannot pass itself off as NOID', () => {
+  for (const symbol of ['NOID', 'noid', 'N0ID', ' N.O.I.D ', 'NO1D', 'NOlD'])
+    assert.equal(tokenName({ symbol }), 'Fake NOID');
+  for (const symbol of ['N\u041eID', '\u200bNOID', '', null]) assert.equal(tokenName({ symbol }), 'Unnamed token');
+  assert.equal(tokenName({ symbol: 'FARM' }), 'FARM');
 });

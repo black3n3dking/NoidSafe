@@ -228,11 +228,14 @@ export class Network {
     return opening;
   }
 
+  /** The money at one address, with the heights of the answers, so that several addresses can be compared at the same block. */
   async coins(definition) {
     const opening = await this.register(definition);
     const found = [];
+    const heights = [];
     for (let from = 0, page = 0; from !== null && page < 20; page++) {
       const r = await this.rpc('getObjectInstances', [opening, from, 256]);
+      if (r.height != null) heights.push(safeNumber(r.height));
       for (const c of r.slots)
         if (!c.empty)
           found.push({
@@ -243,7 +246,7 @@ export class Network {
           });
       from = r.next_slot ?? null;
     }
-    return found;
+    return Object.assign(found, { heights });
   }
 
   async knownStates(definition) {

@@ -4,75 +4,65 @@ import { published, releaseFile } from './fingerprint.js';
 import { action, card, copyButton, h, icon } from './ui.js';
 
 const APPS = [
-  {
-    id: 'windows',
-    name: 'Windows',
-    text: 'With a full node inside.',
-    note: 'Windows 10 and 11. Windows may warn you, so verify first.',
-    proof: 'From our GitHub. No account needed.',
-  },
-  {
-    id: 'android',
-    name: 'Android',
-    text: 'Approve from anywhere.',
-    note: 'Android 9 and newer.',
-    proof: 'From our GitHub. No account needed.',
-  },
+  { id: 'windows', name: 'Windows', text: 'With its own node.', note: 'Windows 10 and 11' },
+  { id: 'android', name: 'Android', text: 'Small and fast.', note: 'Android 9 and newer' },
   {
     id: 'androidNode',
-    name: 'Android with its own node',
+    name: 'Android with node',
     text: 'Also works when every server is down.',
-    note: 'Android 9 and newer. The node needs 2 GB of free memory, and is off until you switch it on.',
-    proof: 'From our GitHub. No account needed.',
+    note: 'Android 9 and newer, 2 GB of free memory',
   },
 ];
 
 const release = (version) => `https://github.com/${REPOSITORY}/releases/tag/v${version}`;
 const outside = { target: '_blank', rel: 'noopener noreferrer' };
 
-function appCard({ id, name, text, note, proof }) {
+function appCard({ id, name, text, note }) {
   const file = REPOSITORY && DOWNLOADS[id];
+  const about = h(
+    'div',
+    { class: 'stack tight' },
+    h('h2', {}, name),
+    h('p', { class: 'muted' }, text),
+    h('small', { class: 'hint' }, file ? `${note}, ${Math.ceil(file.size / 1_000_000)} MB` : 'Not published yet.'),
+  );
+  if (!file) return card(null, null, about);
 
   return card(
-    name,
+    null,
     null,
     h(
       'div',
-      { class: 'stack' },
-      h('p', {}, text),
-      file
-        ? [
-            h(
-              'div',
-              { class: 'buttons' },
-              h(
-                'a',
-                { class: 'button primary', href: releaseFile(REPOSITORY, file), rel: 'noreferrer' },
-                icon('download'),
-                `Download for ${name}`,
-              ),
-            ),
-            h('p', { class: 'verified' }, h('span', { class: 'tag good' }, icon('check'), 'Official release'), proof),
-            h('p', { class: 'hint' }, `Version ${file.version}, ${Math.ceil(file.size / 1_000_000)} MB. ${note}`),
-            h(
-              'details',
-              { class: 'more' },
-              h('summary', {}, 'Verify this file'),
-              h(
-                'div',
-                { class: 'line contact' },
-                h(
-                  'span',
-                  { class: 'stack tight' },
-                  h('strong', {}, 'Fingerprint (SHA-256)'),
-                  h('small', { class: 'mono wrap' }, file.sha256),
-                ),
-                copyButton(file.sha256),
-              ),
-              h('p', { class: 'hint' }, h('a', { href: release(file.version), ...outside }, 'See it on GitHub')),
-            ),
-          ]
-        : h('p', { class: 'hint' }, 'Not published yet.'),
+      { class: 'app-row' },
+      about,
+      h(
+        'a',
+        {
+          class: 'button',
+          href: releaseFile(REPOSITORY, file),
+          rel: 'noreferrer',
+          'aria-label': `Download for ${name}`,
+        },
+        icon('download'),
+        'Download',
+      ),
+    ),
+    h(
+      'details',
+      { class: 'more' },
+      h('summary', {}, 'Verify this file'),
+      h(
+        'div',
+        { class: 'line contact' },
+        h(
+          'span',
+          { class: 'stack tight' },
+          h('strong', {}, 'Fingerprint (SHA-256)'),
+          h('small', { class: 'mono wrap' }, file.sha256),
+        ),
+        copyButton(file.sha256),
+      ),
+      h('p', { class: 'hint' }, h('a', { href: release(file.version), ...outside }, 'See it on GitHub')),
     ),
   );
 }
@@ -92,7 +82,7 @@ function checkCard() {
     h(
       'div',
       { class: 'stack' },
-      h('p', {}, 'The file stays on this device.'),
+      h('p', { class: 'muted' }, 'The file stays on this device.'),
       pick,
       action(
         'Verify file',
@@ -104,10 +94,9 @@ function checkCard() {
           if (app) say('good', 'check', `This is NoidSafe for ${app.name}, version ${DOWNLOADS[id].version}.`);
           else say('warn', 'help', 'Not our current file. Do not open it.');
         },
-        { kind: 'primary', busy: 'Checking…' },
+        { busy: 'Checking…' },
       ),
       answer,
-      h('p', { class: 'hint' }, 'The fingerprint is also in our public source.'),
     ),
   );
 }
@@ -122,11 +111,16 @@ export function getPage() {
     'div',
     { class: 'stack' },
     h('div', { class: 'title-row' }, h('h1', {}, 'Get the app'), h('a', { class: 'button', href: '/' }, 'Back')),
+    some &&
+      h(
+        'p',
+        { class: 'verified' },
+        h('span', { class: 'tag good' }, icon('check'), 'Official release'),
+        'From our GitHub',
+      ),
     yoursFirst()
       .filter(({ id }) => id !== 'androidNode' || DOWNLOADS[id])
       .map(appCard),
-    DOWNLOADS.androidNode &&
-      h('p', { class: 'hint' }, 'You can change between the two Android apps. Your wallet stays.'),
     h('p', { class: 'hint' }, 'iPhone, Mac, Linux: use the browser.'),
     some && checkCard(),
   );

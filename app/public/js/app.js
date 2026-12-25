@@ -54,6 +54,7 @@ import {
   both,
   button,
   card,
+  choices,
   closeDialog,
   copyButton,
   empty,
@@ -64,11 +65,13 @@ import {
   loading,
   logo,
   menu,
+  menuButton,
   money,
   noid,
   openDialog,
   parseMoney,
   periodText,
+  ring,
   rows,
   setPrice,
   short,
@@ -305,23 +308,21 @@ const timeText = (height) => dateAt(height).toLocaleTimeString(undefined, { hour
 /* ---------- frame ---------- */
 const NAV = [
   ['home', 'overview', 'Home'],
-  ['assets', 'coins', 'Assets'],
   ['queue', 'swap', 'Transactions'],
   ['book', 'book', 'Address book'],
   ['settings', 'settings', 'Settings'],
 ];
 
 const GROUP = {
+  assets: 'home', // a page of its own until version 2.3.7
   history: 'queue',
+  setup: 'settings',
   look: 'settings',
   security: 'settings',
   notifications: 'settings',
   data: 'settings',
   network: 'settings',
 };
-
-/** The bar on a phone has room for four. Assets opens from Home there. */
-const PHONE = NAV.filter(([id]) => id !== 'assets');
 
 /** The menu on a computer can be made narrow, with only the pictures. */
 const narrow = () => store.read('menu.narrow', false);
@@ -351,6 +352,7 @@ function walletNav(page) {
 
   const places = [
     ['', 'overview', 'Home'],
+    ['assets', 'coins', 'Assets'],
     ['wallet', 'settings', 'Settings'],
     ...(installed ? [] : [['get', 'download', 'Get the app']]),
     ['help', 'help', 'Help'],
@@ -368,7 +370,7 @@ function walletNav(page) {
       ),
       h('nav', { 'aria-label': 'Wallet' }, places.map(item)),
     ),
-    h('nav', { class: `bottom ${installed ? 'three' : 'four'}`, 'aria-label': 'Wallet' }, places.map(item)),
+    h('nav', { class: installed ? 'bottom four' : 'bottom', 'aria-label': 'Wallet' }, places.map(item)),
   ];
 }
 
@@ -393,9 +395,15 @@ function sidebar(tab) {
       h('a', { class: 'home', href: '/', 'aria-label': 'NoidSafe, home' }, logo(28), h('span', {}, 'NoidSafe')),
       foldButton(),
     ),
+    // Filled only where it is what to do next. A guardian approves, and the form for sending has its own button.
     owns(safe.terms.beneficiary) && (guest() || isBeneficiary())
-      ? h('button', { type: 'button', class: 'primary wide', onclick: startTransaction }, icon('out'), 'Send')
-      : h('a', { class: 'button primary wide', href: link('data') }, icon('share'), 'Share'),
+      ? h(
+          'button',
+          { type: 'button', class: tab === 'send' ? 'wide' : 'primary wide', onclick: startTransaction },
+          icon('out'),
+          'Send',
+        )
+      : h('a', { class: 'button wide', href: link('data') }, icon('share'), 'Share'),
     h('nav', { 'aria-label': 'Safe' }, NAV.map(item)),
     h(
       'nav',
@@ -420,16 +428,16 @@ function bottomBar(tab) {
   return h(
     'nav',
     { class: 'bottom', 'aria-label': 'Safe' },
-    PHONE.slice(0, 2).map(item),
+    NAV.slice(0, 2).map(item),
     owns(safe.terms.beneficiary) && (guest() || isBeneficiary())
       ? h('button', { type: 'button', class: 'main', onclick: startTransaction }, h('span', {}, icon('out')), 'Send')
       : h(
           'button',
-          { type: 'button', class: 'main', onclick: () => go(at(safe.id, 'data')) },
+          { type: 'button', class: 'main quiet', onclick: () => go(at(safe.id, 'data')) },
           h('span', {}, icon('share')),
           'Share',
         ),
-    PHONE.slice(2).map(item),
+    NAV.slice(2).map(item),
   );
 }
 
@@ -458,7 +466,13 @@ function topbar() {
     return h(
       'div',
       { class: 'pill' },
-      h('a', { class: 'button', href: '/welcome' }, icon('wallet'), mine.known() ? 'Unlock wallet' : 'Add wallet'),
+      h(
+        'a',
+        { class: 'button', href: '/welcome' },
+        icon('wallet'),
+        // Beside the name of a safe there is little room on a phone.
+        h('span', {}, mine.known() ? 'Unlock' : 'Add', h('span', { class: safe ? 'hide-small' : null }, ' wallet')),
+      ),
     );
 
   const wallet =
@@ -493,15 +507,15 @@ function topbar() {
           ? [
               h('a', { href: '/wallet' }, icon('settings'), 'Settings'),
               h('a', { href: '/help' }, icon('help'), 'Help'),
-              button('Exit demo', () => setMode('node')),
+              menuButton('close', 'Exit demo', () => setMode('node')),
             ]
           : [
               h('a', { href: '/wallet' }, icon('settings'), 'Wallet settings'),
               !installed && h('a', { href: '/get' }, icon('download'), 'Get the app'),
               h('a', { href: '/help' }, icon('help'), 'Help'),
-              button('Demo mode', () => setMode('demo')),
+              menuButton('eye', 'Demo mode', () => setMode('demo')),
               h('hr'),
-              button('Lock wallet', mine.logOut),
+              menuButton('lock', 'Lock wallet', mine.logOut),
             ],
       ],
       'right wallet-menu',
@@ -516,9 +530,9 @@ function topbar() {
         'Demo',
         [
           h('p', { class: 'menu-note' }, 'Demo funds. Skip time to see limits reset.'),
-          button('Skip 1 day', () => skip(DAY_BLOCKS)),
-          button('Skip 1 month', () => skip(DAY_BLOCKS * 30)),
-          button('Exit demo', () => setMode('node')),
+          menuButton('clock', 'Skip 1 day', () => skip(DAY_BLOCKS)),
+          menuButton('clock', 'Skip 1 month', () => skip(DAY_BLOCKS * 30)),
+          menuButton('close', 'Exit demo', () => setMode('node')),
         ],
         'right practice',
       ),
@@ -569,7 +583,7 @@ function safePicker() {
         avatar(safe.id, 34),
         h('span', { class: 'two' }, h('strong', {}, safe.name), h('small', { class: 'mono' }, short(safe.id))),
         guardTag(t),
-        view && !lost() && h('strong', { class: 'num hide-small' }, noid(view.total)),
+        view && !lost() && h('strong', { class: 'num hide-middle' }, noid(view.total)),
       ],
       'Choose a safe',
       [
@@ -586,7 +600,7 @@ function safePicker() {
           ),
         h('hr'),
         h('a', { href: '/new' }, icon('plus'), 'Create safe'),
-        button('Add existing safe', importDialog),
+        menuButton('download', 'Add existing safe', importDialog),
       ],
     ),
   );
@@ -854,6 +868,7 @@ async function route(moving = false) {
     if (page === 'new') return createPage();
     if (page === 'todo') return frame(todoPage());
     if (page === 'wallet') return frame(walletPage());
+    if (page === 'assets') return frame(guest() ? mine.welcome() : mine.assetsPage(knownPeople()));
     const list = await accountsPage();
     if (turn === ticket) frame(list);
   };
@@ -890,7 +905,10 @@ async function route(moving = false) {
       shown !== null &&
       page !== 'new' &&
       !wasStale &&
-      (TYPING.has(tab) || page === 'wallet' || (page === 'todo' && todoKey() === todoShown) || $('dialog').open) &&
+      (TYPING.has(tab) ||
+        ['wallet', 'assets'].includes(page) ||
+        (page === 'todo' && todoKey() === todoShown) ||
+        $('dialog').open) &&
       (viewKey(view, status) === shown || document.activeElement?.matches('input, textarea') || $('dialog').open)
     ) {
       behind = viewKey(view, status) !== shown;
@@ -921,7 +939,18 @@ async function route(moving = false) {
   }
 }
 
-const settingsPage = (tab, body) => h('div', { class: 'stack' }, settingTabs(tab), body);
+const SAFE_SETTINGS = [
+  ['setup', 'Setup', 'settings'],
+  ['security', 'Security', 'lock'],
+  ['notifications', 'Notifications', 'bell'],
+  ['look', 'Appearance', 'sun'],
+  ['data', 'Data', 'share'],
+  ['network', 'Network', 'globe'],
+];
+
+/** One page of the settings of a safe. Without `open`, the start of them. */
+const settingsPage = (open, body) =>
+  settingsFrame({ root: link('settings'), pages: SAFE_SETTINGS, to: link, open, body });
 
 function drawSafe(tab) {
   const screens = {
@@ -929,9 +958,9 @@ function drawSafe(tab) {
     queue: () => transactionsPage(true),
     history: () => transactionsPage(false),
     book: bookPage,
-    settings: setupPage,
-    data: dataPage,
-    assets: assetsPage,
+    settings: () => settingsPage(undefined, setupParts()),
+    setup: () => settingsPage('setup', setupParts()),
+    data: () => settingsPage('data', dataParts()),
     look: () => settingsPage('look', appearance()),
     security: () => settingsPage('security', walletParts().security),
     notifications: () => settingsPage('notifications', notificationSettings()),
@@ -1016,7 +1045,6 @@ const appearance = () => [
       }),
       'Show full addresses in lists',
     ),
-    h('p', { class: 'hint' }, 'Payments always show the full address.'),
   ),
 ];
 
@@ -1337,26 +1365,60 @@ function updatesPart() {
 }
 
 /** Settings outside a safe, one short page per subject. */
-function walletPage() {
-  const pages = [
-    ['accounts', 'Accounts', () => walletParts().accounts],
-    ['appearance', 'Appearance', appearance],
-    ['security', 'Security', () => walletParts().security],
-    ['notifications', 'Notifications', notificationSettings],
-    ['backup', 'Backup', () => walletParts().backup],
-    ['data', 'Data', contactsSetting],
-    ['network', 'Network', networkPart],
-    ...(updates.possible ? [['updates', 'Updates', updatesPart]] : []),
-  ];
+/** Settings: tabs on a wide screen. On a phone, a list where each row opens a page of its own with a way back, as in other apps. */
+function settingsFrame({ title, root, pages, open, body, to = (id) => `${root}/${id}` }) {
+  const [, label] = pages.find(([id]) => id === open) ?? pages[0];
 
-  const [id, , body] = pages.find(([x]) => x === parts()[1]) ?? pages[0];
+  const back = (e) => {
+    if (history.state?.from !== root) return;
+    e.preventDefault(); // so that Back of the phone does not lead here again
+    history.back();
+  };
+
   return h(
     'div',
     { class: 'stack' },
-    h('div', { class: 'title-row' }, h('h1', {}, walletless() ? 'Settings' : 'Wallet settings')),
-    tabs(pages, id, (x) => `/wallet/${x}`),
-    body(),
+    title && h('div', { class: 'title-row off-phone' }, h('h1', {}, title)),
+    open
+      ? h(
+          'div',
+          { class: 'back-row on-phone' },
+          h('a', { class: 'icon-button', href: root, 'aria-label': 'Back to Settings', onclick: back }, icon('left')),
+          h('h1', {}, label),
+        )
+      : [
+          h('h1', { class: 'on-phone' }, title || 'Settings'),
+          h(
+            'nav',
+            { class: 'card flush setting-list on-phone', 'aria-label': 'Settings' },
+            pages.map(([id, name, pic]) => h('a', { class: 'line', href: to(id) }, icon(pic), name, icon('right'))),
+          ),
+        ],
+    h('div', { class: 'off-phone' }, tabs(pages, open ?? pages[0][0], to)),
+    h('div', { class: `stack ${open ? '' : 'off-phone'}` }, body),
   );
+}
+
+function walletPage() {
+  const pages = [
+    ['accounts', 'Accounts', 'user', () => walletParts().accounts],
+    ['security', 'Security', 'lock', () => walletParts().security],
+    ['backup', 'Backup', 'key', () => walletParts().backup],
+    ['notifications', 'Notifications', 'bell', notificationSettings],
+    ['appearance', 'Appearance', 'sun', appearance],
+    ['network', 'Network', 'globe', networkPart],
+    ['data', 'Address book', 'book', contactsSetting],
+    ...(updates.possible ? [['updates', 'Updates', 'download', updatesPart]] : []),
+  ];
+
+  const page = pages.find(([id]) => id === parts()[1]);
+  return settingsFrame({
+    title: walletless() ? 'Settings' : 'Wallet settings',
+    root: '/wallet',
+    pages,
+    open: page?.[0],
+    body: (page ?? pages[0])[3](),
+  });
 }
 
 const tabs = (list, current, to = link) =>
@@ -1442,10 +1504,10 @@ function todoPage() {
     { class: 'stack' },
     h('div', { class: 'title-row' }, h('h1', {}, 'Notifications'), h('a', { class: 'button', href: '/' }, 'Back')),
     list.length
-      ? list.map(({ title, text, actions }) =>
+      ? list.map(({ title, text, actions }, i) =>
           h(
             'section',
-            { class: 'card stack' },
+            { class: `card stack ${i ? 'later' : ''}` },
             h('h2', {}, title),
             h('p', { class: 'muted' }, text),
             h('div', { class: 'buttons' }, actions()),
@@ -1470,12 +1532,15 @@ const howItWorks = () =>
     ),
   );
 
+/** Whom this wallet can pay by name. */
+const knownPeople = () => Object.entries(store.ownNames(mode)).filter(([a]) => isAddress(a) && a !== status.active);
+
 /* ---------- accounts ---------- */
 async function accountsPage() {
   const list = store.list(mode);
   const demo = mode === 'demo';
 
-  const people = Object.entries(store.ownNames(mode)).filter(([a]) => isAddress(a) && a !== status.active);
+  const people = knownPeople();
   // Safes that name this wallet. Many at once are most likely unwanted, and stay under Notifications.
   const named = demo || guest() ? [] : mine.lists.waiting();
   const shared = named.length > 3 ? [] : named;
@@ -1537,12 +1602,7 @@ async function accountsPage() {
         'div',
         { class: 'buttons' },
         button('Add existing safe', importDialog),
-        h(
-          'a',
-          { class: lines.length || guest() ? 'button' : 'button primary', href: '/new' },
-          icon('plus'),
-          'Create safe',
-        ),
+        h('a', { class: 'button', href: '/new' }, icon('plus'), 'Create safe'),
       ),
     ),
     shared.map((r) =>
@@ -1553,7 +1613,7 @@ async function accountsPage() {
           'div',
           { class: 'title-row' },
           h('p', {}, h('strong', {}, `“${r.name}”`), ' was shared with you.'),
-          button('View', () => checkImport(r), 'primary'),
+          button('View', () => checkImport(r)),
         ),
       ),
     ),
@@ -1570,7 +1630,6 @@ async function accountsPage() {
               demo && action('Create demo safe', sampleSafe, { kind: 'primary', busy: 'Setting up…' }),
             ),
           ),
-    !demo && !guest() && mine.tokensCard(),
   );
 
   const side = (!demo && !guest() && mine.activityCard()) || howItWorks();
@@ -1931,9 +1990,6 @@ function overview() {
     return coin.resetsAt ? `Resets in ${span(coin.resetsAt - status.height)}` : 'Available now';
   };
 
-  const bar = h('span');
-  bar.style.width = `${Math.min(100, (left / t.limit) * 100)}%`;
-
   return h(
     'div',
     { class: 'columns' },
@@ -1947,80 +2003,63 @@ function overview() {
       ended() && !lost() && collectCard(),
       !lost() &&
         h(
-          'section',
-          { class: 'card balance' },
+          'div',
+          { class: 'widgets' },
           h(
-            'div',
-            {},
+            'section',
+            { class: 'card' },
             h('h2', {}, 'Total balance'),
             arriving() && !view.total ? h('p', { class: 'headline' }, 'Pending') : amount(view.total),
-            view.coins.length > 1 && h('p', { class: 'hint' }, `${view.coins.length} deposits, one limit each`),
           ),
           h(
-            'div',
-            { class: 'buttons hide-small' },
-            !ended() &&
-              owns(t.beneficiary) &&
-              (guest() || isBeneficiary()) &&
-              h('button', { type: 'button', class: 'primary', onclick: startTransaction }, icon('out'), 'Send'),
-            h('a', { class: 'button', href: link('data') }, icon('share'), 'Share'),
+            'section',
+            { class: 'card' },
+            h('h2', {}, 'Spending limit'),
+            h(
+              'div',
+              { class: 'gauge' },
+              ring(left / t.limit, icon(ended() ? 'lock' : 'out')),
+              h(
+                'span',
+                {},
+                h('strong', { class: 'num' }, `${money(left, 2)} NOID`),
+                h('small', {}, `left of ${money(t.limit)}${view.coins.length > 1 ? ', in one payment' : ''}`),
+                h('small', {}, resets()),
+              ),
+            ),
+            h(
+              'details',
+              { class: 'more' },
+              h('summary', {}, 'Details'),
+              rows([
+                ['Limit', `${noid(t.limit)} ${periodText(t.period)}`],
+                ['Above the limit', t.signers.length ? 'Guardians approve' : 'Not allowed'],
+                view.coins.length > 1 && ['Deposits', `${view.coins.length}, one limit each`],
+                !ended() && view.total > left && ['Locked now', noid(view.total - left)],
+                ['Ends', ended() ? 'Ended' : monthText(t.endHeight)],
+              ]),
+            ),
           ),
-          h('span', { class: 'only-small' }, h('a', { class: 'more', href: link('assets') }, 'Assets', icon('right'))),
         ),
-      t.signers.length > 0 &&
+      view.queue.length > 0 &&
         !ended() &&
         !lost() &&
         card(
           'Pending transactions',
           view.queue.length > 1 && h('a', { href: link('queue'), class: 'more' }, 'View all', icon('right')),
-          view.queue.length
-            ? view.queue.slice(0, 3).map(pendingLine)
-            : h('p', { class: 'muted' }, 'No pending transactions'),
-        ),
-      !lost() &&
-        card(
-          'Spending limit',
-          h('span', { class: 'muted' }, `${noid(t.limit)} ${periodText(t.period)}`),
-          h(
-            'div',
-            { class: 'limit' },
-            h(
-              'div',
-              { class: 'title-row' },
-              h(
-                'p',
-                { class: 'headline num' },
-                `${money(left, 2)} of ${money(t.limit)} NOID available${view.coins.length > 1 ? ' in one payment' : ''}`,
-              ),
-              h('span', { class: 'muted' }, resets()),
-            ),
-            h('div', { class: 'bar' }, bar),
-            usd(left),
-            rows([
-              [
-                'Above the limit',
-                t.signers.length ? `Approval from ${t.signers.map((s) => nameOf(s)).join(' and ')}` : 'Not allowed',
-              ],
-              !ended() &&
-                view.total > t.limit && [
-                  'Funds last until',
-                  `${monthText(Math.min(t.endHeight, status.height + Math.floor(view.total / t.limit) * t.period))}`,
-                ],
-              ['End date', ended() ? 'Ended' : `${monthText(t.endHeight)}`],
-            ]),
-          ),
+          view.queue.slice(0, 3).map(pendingLine),
         ),
       card(
         'Recent transactions',
         view.history.length > 0 && h('a', { href: link('history'), class: 'more' }, 'View all', icon('right')),
         view.history.length
-          ? view.history.slice(0, 5).map((x) => brief(x))
+          ? view.history.slice(0, 3).map((x) => brief(x))
           : empty(confirming() ? 'loading' : 'swap', confirming() ? 'Confirming' : 'No transactions yet'),
       ),
     ),
     card(
       'Members',
-      h('a', { href: link('settings'), class: 'more' }, 'Setup', icon('right')),
+      h('a', { href: link('setup'), class: 'more' }, 'Setup', icon('right')),
       [
         [t.beneficiary, 'Recipient'],
         ...t.signers.map((s, i) => [s, t.signers.length > 1 ? `Guardian ${i + 1}` : 'Guardian']),
@@ -2378,7 +2417,6 @@ function transactionsPage(queued) {
                 ? 'No transactions match this filter'
                 : 'No transactions yet',
           ),
-    !queued && list.length > 0 && h('p', { class: 'hint' }, 'Dates are estimated from block numbers.'),
   );
 }
 
@@ -2451,20 +2489,6 @@ function transaction(t, queued, open) {
             h('span', {}, h('strong', {}, nameOf(t.to)), h('small', { class: 'mono wrap' }, t.to)),
             copyButton(t.to),
           ),
-        rows([
-          t.fee != null && ['Network fee', noid(t.fee, 6)],
-          t.height && ['Block', t.height.toLocaleString('en-US')],
-          t.txid && [
-            'Transaction',
-            h(
-              'span',
-              { class: 'mono' },
-              `${t.txid.slice(0, 10)}…${t.txid.slice(-6)} `,
-              copyButton(t.txid, 'Transaction ID'),
-            ),
-          ],
-        ]),
-        onChain('tx', t.txid),
         queued && h('p', { class: 'hint' }, 'Cannot be cancelled.'),
         queued &&
           !ended() &&
@@ -2488,6 +2512,25 @@ function transaction(t, queued, open) {
               { kind: 'primary', busy: 'Checking…' },
             ),
           ),
+        h(
+          'details',
+          { class: 'more' },
+          h('summary', {}, 'Details'),
+          rows([
+            t.fee != null && ['Network fee', noid(t.fee, 6)],
+            t.height && ['Block', t.height.toLocaleString('en-US')],
+            t.txid && [
+              'Transaction',
+              h(
+                'span',
+                { class: 'mono' },
+                `${t.txid.slice(0, 10)}…${t.txid.slice(-6)} `,
+                copyButton(t.txid, 'Transaction ID'),
+              ),
+            ],
+          ]),
+          onChain('tx', t.txid),
+        ),
       ),
       h(
         'div',
@@ -2762,7 +2805,7 @@ function sendPage() {
 
   const head = (n, title) => [
     h('div', { class: 'progress' }, h('span', { class: n === 1 ? 'half' : 'full' })),
-    h('div', { class: 'step-head' }, h('span', { class: 'step-no' }, n), h('h2', {}, title)),
+    h('div', { class: 'step-head' }, h('h2', {}, title)),
   ];
 
   function first() {
@@ -2927,13 +2970,11 @@ function bookPage() {
         'button',
         {
           type: 'button',
-          class: 'primary',
           onclick: () => (guest() ? needWallet() : edit()),
         },
         icon('plus'),
         'New entry',
       ),
-      contactTools(),
     ),
     h(
       'section',
@@ -3086,72 +3127,11 @@ const contactsSetting = () =>
     h('div', { class: 'buttons' }, contactTools()),
   );
 
-/* ---------- assets ---------- */
-function assetsPage() {
-  const now = ended() ? 0 : view.coins.reduce((n, c) => n + Math.min(c.available, c.amount), 0) || availableNow();
-  const waiting = view.queue.reduce((n, t) => n + t.coin.amount, 0);
-  const one = usdText(NOID);
-
-  return h(
-    'div',
-    { class: 'stack' },
-    h('div', { class: 'title-row' }, h('h1', {}, 'Assets')),
-    lost()
-      ? lostCard()
-      : [
-          h('section', { class: 'card balance' }, h('div', {}, h('h2', {}, 'Total value'), amount(view.total))),
-          h(
-            'section',
-            { class: 'card flush assets' },
-            h(
-              'div',
-              { class: 'asset head' },
-              ['Asset', 'Price', 'Balance', 'Value'].map((x) => h('span', {}, x)),
-            ),
-            h(
-              'div',
-              { class: 'asset' },
-              h(
-                'span',
-                { class: 'person' },
-                logo(32),
-                h('span', {}, h('strong', {}, 'NOID'), h('small', {}, 'Parano1d')),
-              ),
-              h('span', { class: 'num' }, one || 'Unknown'),
-              h('span', { class: 'num' }, money(view.total)),
-              h('span', { class: 'num' }, usdText(view.total) || 'Unknown'),
-            ),
-          ),
-          card(
-            'Availability',
-            null,
-            rows([
-              ['Available now', both(now)],
-              [ended() ? 'To be collected' : 'Locked by the spending limit', both(view.total - now)],
-              waiting > 0 && ['Waiting for approval', both(waiting)],
-            ]),
-          ),
-        ],
-  );
-}
-
 /* ---------- settings ---------- */
-const settingTabs = (current) =>
-  tabs(
-    [
-      ['settings', 'Setup'],
-      ['look', 'Appearance'],
-      ['security', 'Security'],
-      ['notifications', 'Notifications'],
-      ['data', 'Data'],
-      ['network', 'Network'],
-    ],
-    current,
-  );
 const setting = (title, ...body) =>
   h('section', { class: 'card setting' }, h('h2', {}, title), h('div', { class: 'stack' }, body));
 
-function setupPage() {
+function setupParts() {
   const t = safe.terms;
 
   const member = (a) =>
@@ -3163,95 +3143,63 @@ function setupPage() {
       copyButton(a),
     );
 
-  return h(
-    'div',
-    { class: 'stack' },
-    settingTabs('settings'),
+  return [
     setting(
       'Members',
       h('h3', {}, 'Recipient'),
       member(t.beneficiary),
-      t.signers.length > 0 && [
-        h('h3', {}, 'Guardians'),
-        h('p', { class: 'muted' }, 'Approve above the limit, in this order.'),
-        h('div', {}, t.signers.map(member)),
-      ],
+      t.signers.length > 0 && [h('h3', {}, 'Guardians'), h('div', {}, t.signers.map(member))],
       h('h3', {}, 'Remaining funds go to'),
       member(t.recovery),
     ),
     setting(
-      'Above the limit',
-      h(
-        'p',
-        {},
-        t.signers.length
-          ? h(
-              'strong',
-              {},
-              t.signers.length === 1 ? 'The guardian must approve' : `All ${t.signers.length} guardians must approve`,
-            )
-          : h('strong', {}, 'Not allowed'),
-      ),
-    ),
-    setting(
-      'Spending limit',
-      rows([
-        ['Limit', `${noid(t.limit)} ${periodText(t.period)}`],
-        t.signers.length > 0 && [
-          'Maximum per transaction',
-          t.maxRequest === NO_CAP ? 'No maximum' : noid(t.maxRequest),
-        ],
-        ['Maximum network fee', noid(t.maxFee)],
-      ]),
-    ),
-    setting(
-      'Contract',
+      'Rules',
       watchNote() || foreignNote(),
       rows([
+        ['Spending limit', `${noid(t.limit)} ${periodText(t.period)}`],
+        ['Above the limit', t.signers.length ? 'Guardians approve' : 'Not allowed'],
+        t.signers.length > 0 && t.maxRequest !== NO_CAP && ['Maximum per transaction', noid(t.maxRequest)],
         ['Ends', ended() ? 'Ended' : dayText(t.endHeight)],
-        ['Time left', ended() ? 'None' : span(t.endHeight - status.height)],
       ]),
       h('p', { class: 'hint' }, 'Nobody can change these rules.'),
       h(
         'details',
         { class: 'more' },
-        h('summary', {}, 'Technical details'),
+        h('summary', {}, 'Contract'),
+        h(
+          'div',
+          { class: 'person boxed' },
+          h('span', { class: 'mono wrap' }, view.built.address),
+          copyButton(view.built.address),
+        ),
         rows([
+          ['Maximum network fee', noid(t.maxFee)],
           ['Ends at block', t.endHeight.toLocaleString('en-US')],
           ['Contract type', 'Parano1d ABI 3'],
         ]),
+        onChain('address', view.built.address),
       ),
-      h(
-        'div',
-        { class: 'person boxed' },
-        h('span', { class: 'mono wrap' }, view.built.address),
-        copyButton(view.built.address),
-      ),
-      onChain('address', view.built.address),
     ),
-  );
+  ];
 }
 
-function dataPage() {
+function dataParts() {
   const code = codeOf();
-  return h(
-    'div',
-    { class: 'stack' },
-    settingTabs('data'),
+  return [
     setting(
       'Share safe',
       h('p', { class: 'muted' }, 'Shows rules and balance. Cannot move money.'),
       h(
         'div',
         { class: 'buttons' },
-        shareText && action('Share', () => shareText(code), { kind: 'primary', lead: 'share' }),
+        shareText && action('Share', () => shareText(code), { lead: 'share' }),
         action(
           'Copy code',
           async () => {
             await copyText(code);
             toast('Code copied.');
           },
-          { kind: shareText ? '' : 'primary', lead: 'copy' },
+          { lead: 'copy' },
         ),
       ),
       h(
@@ -3260,7 +3208,6 @@ function dataPage() {
         h('summary', {}, 'Show code'),
         h('textarea', { readonly: true, 'aria-label': 'Safe code', value: code }),
       ),
-      mode === 'node' && h('p', { class: 'hint' }, 'They paste it under Add existing safe.'),
     ),
     contactsSetting(),
     needsWallet(
@@ -3293,39 +3240,10 @@ function dataPage() {
         ),
       ),
     ),
-  );
-}
-
-/* ---------- how long the money lasts ---------- */
-function planLines(deposit, limit, period, total) {
-  if (!deposit || !limit) return [h('p', { class: 'muted' }, 'Enter an amount and a limit.')];
-
-  const lasts = Math.floor(deposit / limit) * period;
-  const enough = lasts > total - period;
-  const fit = Math.floor(deposit / Math.max(1, Math.floor(total / period)) / 10_000) * 10_000;
-
-  const bar = h('span');
-  bar.style.width = `${Math.min(100, Math.max(2, (lasts / total) * 100))}%`;
-  return [
-    h(
-      'p',
-      { class: 'headline' },
-      lasts < period ? `Less than ${span(period)}` : enough ? `The full ${span(total)}` : span(lasts),
-    ),
-    h('div', { class: `bar ${enough ? 'good' : ''}` }, bar),
-    h('p', { class: 'muted' }, `If ${noid(limit)} is spent ${periodText(period)}.`),
-    !enough
-      ? h('p', {}, `To last ${span(total)}, the limit should be `, h('strong', { class: 'num' }, noid(fit)), '.')
-      : h(
-          'p',
-          {},
-          'About ',
-          h('strong', { class: 'num' }, noid(Math.max(0, deposit - Math.floor(total / period) * limit))),
-          ' will remain at the end.',
-        ),
   ];
 }
 
+/* ---------- how long the money lasts ---------- */
 const LENGTHS = [
   ['', 'Select'],
   ['3', '3 months'],
@@ -3342,13 +3260,48 @@ const LENGTHS = [
 
 const monthBlocks = (m) => Math.round(Number(m) * 30.4375 * DAY_BLOCKS);
 
-const periodOptions = [
-  ['', 'Select'],
-  ...PERIODS.map(([name, blocks]) => [blocks, `Every ${name}`]),
-  ['own', 'Custom'],
-];
+/** The answers offered first. Everything else is behind the last one. */
+const FEW = ['12', '60', '120'];
 
 /* ---------- create ---------- */
+/** What a safe comes down to: how much, how much at a time, and until when. */
+const lockedSum = (record, deposit) =>
+  h(
+    'div',
+    { class: 'locked-sum' },
+    h('span', { class: 'round' }, icon('lock')),
+    amount(deposit),
+    h(
+      'div',
+      { class: 'tiles' },
+      h(
+        'span',
+        {},
+        h('small', {}, 'Spending limit'),
+        h('strong', { class: 'num' }, noid(record.terms.limit, 6)),
+        h('small', {}, periodText(record.terms.period)),
+      ),
+      h(
+        'span',
+        {},
+        h('small', {}, 'Locked until'),
+        h('strong', {}, monthText(record.terms.endHeight)),
+        h('small', {}, span(record.terms.endHeight - record.terms.start)),
+      ),
+    ),
+  );
+
+/** The moment it is done. */
+const lockedPage = (record, deposit) =>
+  h(
+    'section',
+    { class: 'card focus locked-page' },
+    h('h1', {}, `${record.name} is locked`),
+    lockedSum(record, deposit),
+    record.network === 'node' && h('p', { class: 'hint' }, 'Confirming, about a minute.'),
+    h('a', { class: 'button primary wide', href: `/${at(record.id)}` }, 'Open safe'),
+  );
+
 function createPage() {
   const blank = () => ({ name: '', address: '' });
 
@@ -3367,11 +3320,11 @@ function createPage() {
     cap: '',
     guards: null,
     rest: 'them',
+    other: false, // a duration from the full list
   });
 
   const people = status.addresses.filter((a) => a.name);
   const problem = h('p', { class: 'bad', role: 'alert' });
-  const side = h('aside', { class: 'card preview stack' });
   const main = h('section', { class: 'card flush' });
 
   const text = (key, props = {}) =>
@@ -3380,7 +3333,7 @@ function createPage() {
       value: d[key],
       oninput: (e) => {
         d[key] = e.target.value;
-        drawSide();
+        clear();
       },
     });
 
@@ -3394,7 +3347,7 @@ function createPage() {
         choose([['', 'Select a contact'], ...people.map((x) => [x.address, x.name, x.address])], p.address, (v) => {
           p.address = v;
           p.name = people.find((x) => x.address === v)?.name ?? '';
-          drawSide();
+          clear();
         }),
       );
     return h(
@@ -3412,7 +3365,7 @@ function createPage() {
           maxlength: 40,
           oninput: (e) => {
             p.name = e.target.value;
-            drawSide();
+            clear();
           },
           onpaste: (e) => {
             const pasted = e.clipboardData?.getData('text').trim();
@@ -3438,7 +3391,7 @@ function createPage() {
                 p.name = known;
                 e.target.parentNode.firstChild.value = p.name;
               }
-              drawSide();
+              clear();
             },
           }),
           Object.entries(knownNames),
@@ -3525,137 +3478,128 @@ function createPage() {
       }),
       h('span', {}, h('strong', {}, title_), h('small', {}, note)),
     );
-  /** The whole arrangement in one sentence. */
-  const story = () => {
-    const limit = limitNow();
-    return h(
-      'p',
-      { class: 'story' },
-      h('strong', { class: 'who' }, taker()),
-      ' can spend up to ',
-      h('strong', {}, limit ? noid(limit) : 'a set amount'),
-      limit && usdText(limit) ? h('span', { class: 'nowrap' }, ` (${usdText(limit)})`) : '',
-      d.period ? ` ${periodText(d.period)}` : '',
-      d.months && [', until ', h('strong', {}, monthText(status.height + monthBlocks(d.months)))],
-      '. ',
-      d.guards === true && 'Guardians can approve more.',
-      d.guards === false && 'Larger amounts are not allowed.',
-    );
-  };
-
   const auto = () => (share() ? money(share()).replace(/,/g, '') : '');
 
-  const limitBox = () =>
-    h('input', {
-      value: d.limit || auto(),
-      inputmode: 'decimal',
-      'aria-label': 'Limit',
-      placeholder: '10',
-      onclick: (e) => !d.limit.trim() && e.target.select(), // typing replaces the calculated limit
-      oninput: (e) => {
-        d.limit = e.target.value;
-        drawSide();
-      },
-    });
+  /* The limit follows from the three answers above it. It can still be typed over. */
+  const worth = h('span');
+  const gauge = h('span');
+  const lasts = h('small');
+  const limitBox = h('input', {
+    inputmode: 'decimal',
+    'aria-label': 'Spending limit',
+    onclick: (e) => !d.limit.trim() && e.target.select(),
+    oninput: (e) => {
+      d.limit = e.target.value;
+      showPlan();
+    },
+  });
+  const plan = h(
+    'div',
+    { class: 'plan' },
+    gauge,
+    h('label', {}, 'Spending limit', h('span', { class: 'suffix' }, limitBox, 'NOID'), lasts),
+  );
+
+  function showPlan() {
+    clear();
+    worth.textContent = usdText(parseMoney(d.deposit) ?? undefined) || '';
+    if (!d.limit.trim()) limitBox.value = auto();
+    const [deposit, limit, total] = [parseMoney(d.deposit), limitNow(), d.months && monthBlocks(d.months)];
+    plan.hidden = !(deposit && d.period && total);
+    if (plan.hidden) return;
+
+    const time = limit ? Math.floor(deposit / limit) * d.period : 0;
+    const enough = time > total - d.period;
+    gauge.replaceChildren(ring(enough ? 1 : time / total, icon('clock')));
+    lasts.textContent = !limit
+      ? ''
+      : time < d.period
+        ? `${periodText(d.period)}, more than you lock`
+        : `${periodText(d.period)}, lasts ${span(enough ? total : time)}`;
+  }
+
   const STEPS = [
     [
-      'Name and recipient',
-      'Who can spend?',
-      () => [
-        h('label', {}, 'Safe name', text('name', { maxlength: 40, placeholder: 'Name' })),
-        who(d.spender, 'Recipient', 'Choose an account or a contact, or paste an address.'),
-      ],
+      'How much to lock?',
       () => {
-        need(d.name.trim(), 'Enter a safe name.');
-        personOk(d.spender, 'the recipient');
-      },
-    ],
-    [
-      'Amount and spending limit',
-      'Change the suggested limit if you like.',
-      () => {
-        const limit = limitBox();
-
-        const refresh = () => {
-          if (!d.limit.trim()) limit.value = auto();
-        };
-
+        showPlan();
         return [
           h(
-            'div',
-            { class: 'pair' },
+            'label',
+            { class: 'lock-amount' },
             h(
-              'label',
-              {},
-              'Amount',
-              h(
-                'span',
-                { class: 'suffix' },
-                h('input', {
-                  value: d.deposit,
-                  inputmode: 'decimal',
-                  placeholder: '1000',
-                  'aria-label': 'Amount',
-                  oninput: (e) => {
-                    d.deposit = e.target.value;
-                    refresh();
-                    drawSide();
-                  },
-                }),
-                'NOID',
-              ),
-              worth,
-              h('small', { class: 'usd' }, `You have ${mine.haveText()}. No refund later.`),
-            ),
-            h(
-              'label',
-              {},
-              'Duration',
-              choose(LENGTHS, d.months, (v) => {
-                d.months = v;
-                refresh();
-                drawSide();
+              'span',
+              { class: 'suffix' },
+              h('input', {
+                value: d.deposit,
+                inputmode: 'decimal',
+                placeholder: '0',
+                'aria-label': 'Amount',
+                autocomplete: 'off',
+                oninput: (e) => {
+                  d.deposit = e.target.value;
+                  showPlan();
+                },
               }),
+              'NOID',
             ),
+            h('small', { class: 'limit-foot' }, worth, h('span', {}, `Balance ${mine.haveText()}`)),
           ),
-          h(
-            'div',
-            { class: 'pair' },
-            h('label', {}, 'Spending limit', h('span', { class: 'suffix' }, limit, 'NOID')),
-            h(
-              'label',
-              {},
-              'Reset time',
-              choose(periodOptions, d.reset, (v) => {
-                d.reset = v;
-                d.period = v === 'own' ? ownPeriod() : Number(v);
-                draw();
-              }),
-            ),
+          choices(
+            'Lock for',
+            'months',
+            [...LENGTHS.filter(([v]) => FEW.includes(v)), ['other', 'Other']],
+            d.other ? 'other' : d.months,
+            (v) => {
+              const redraw = d.other || v === 'other';
+              d.other = v === 'other';
+              if (!d.other) d.months = v;
+              if (redraw) draw();
+              else showPlan();
+            },
+          ),
+          d.other &&
+            choose(LENGTHS, d.months, (v) => {
+              d.months = v;
+              showPlan();
+            }),
+          choices(
+            'Spend every',
+            'reset',
+            [
+              ...PERIODS.map(([name, blocks]) => [
+                blocks,
+                name.replace(/^d/, 'D').replace(/^w/, 'W').replace(/^y/, 'Y'),
+              ]),
+              ['own', 'Other'],
+            ],
+            d.reset,
+            (v) => {
+              const redraw = d.reset === 'own' || v === 'own';
+              d.reset = v;
+              d.period = v === 'own' ? ownPeriod() : Number(v);
+              if (redraw) draw();
+              else showPlan();
+            },
           ),
           d.reset === 'own' &&
             h(
-              'label',
-              {},
-              'Reset every',
-              h(
-                'span',
-                { class: 'suffix' },
-                h('input', {
-                  value: d.days,
-                  inputmode: 'numeric',
-                  placeholder: '14',
-                  'aria-label': 'Reset every, in days',
-                  oninput: (e) => {
-                    d.days = e.target.value;
-                    d.period = ownPeriod();
-                    refresh();
-                    drawSide();
-                  },
-                }),
-                'days',
-              ),
+              'span',
+              { class: 'suffix' },
+              h('input', {
+                value: d.days,
+                inputmode: 'numeric',
+                placeholder: '14',
+                'aria-label': 'Spend every, in days',
+                oninput: (e) => {
+                  d.days = e.target.value;
+                  d.period = ownPeriod();
+                  showPlan();
+                },
+              }),
+              'days',
             ),
+          plan,
         ];
       },
       () => {
@@ -3663,15 +3607,12 @@ function createPage() {
         const deposit = parseMoney(d.deposit);
 
         need(deposit, 'Enter an amount.');
-        need(d.months, 'Select a duration.');
-        need(d.reset, 'Select a reset time.');
-        need(d.period, 'Enter the reset time as a whole number of days.');
-        need(d.period < monthBlocks(d.months), 'The reset time must be shorter than the duration.');
+        need(d.months, 'Choose how long to lock it.');
+        need(d.reset, 'Choose how often to spend.');
+        need(d.period, 'Enter a whole number of days.');
+        need(d.period < monthBlocks(d.months), 'Spend more often, or lock it for longer.');
         need(limit, 'Enter a spending limit, for example 10.');
-        need(
-          limit > MAX_FEE,
-          `The limit must be more than the network fee of ${noid(MAX_FEE)}. Increase the amount or the reset time.`,
-        );
+        need(limit > MAX_FEE, `The limit must be more than the network fee of ${noid(MAX_FEE)}.`);
         need(deposit > limit, 'The amount must be more than one limit.');
         need(
           deposit < status.balance,
@@ -3679,18 +3620,28 @@ function createPage() {
             ? `Only ${noid(status.balance)} is free until your last payment is confirmed. Try again in a minute.`
             : status.balance
               ? `This wallet has ${noid(status.balance)}. Enter a smaller amount.`
-              : 'This wallet has no money yet. Add some under Home, Receive. Your entries stay here.',
+              : 'This wallet is empty. Add NOID under Home, Receive.',
         );
       },
     ],
     [
-      'Guardians',
+      'Who can spend it?',
+      () => [
+        h('label', {}, 'Safe name', text('name', { maxlength: 40, placeholder: 'Name' })),
+        who(d.spender, 'Recipient'),
+      ],
+      () => {
+        need(d.name.trim(), 'Enter a safe name.');
+        personOk(d.spender, 'the recipient');
+      },
+    ],
+    [
       'Who approves larger amounts?',
       () => [
-        pick('guards', d.guards === true, 'Add guardians', 'Every guardian must approve.', () => {
+        pick('guards', d.guards === true, 'Guardians', 'Every guardian must approve.', () => {
           d.guards = true;
         }),
-        pick('guards', d.guards === false, 'No guardians', 'Amounts above the limit are not allowed.', () => {
+        pick('guards', d.guards === false, 'Nobody', 'Nothing above the limit.', () => {
           d.guards = false;
         }),
         d.guards && [
@@ -3724,23 +3675,27 @@ function createPage() {
                 'Add guardian',
               ),
             ),
-          h('p', { class: 'hint' }, 'No answer means no approval.'),
         ],
-        h('hr'),
-        h('h3', {}, 'Remaining funds go to'),
-        pick('rest', d.rest === 'them', taker(), 'At the end date.', () => {
-          d.rest = 'them';
-        }),
-        pick('rest', d.rest !== 'them', 'Someone else', 'Enter another address.', () => {
-          d.rest = 'other';
-        }),
-        d.rest !== 'them' && who(d.recovery, 'Remaining funds recipient'),
-        d.guards &&
+        d.guards !== null &&
           h(
             'details',
-            { class: 'more-options' },
+            { class: 'more-options', open: d.rest !== 'them' || !!d.cap.trim() },
             h('summary', {}, 'Advanced'),
-            h('label', {}, 'Maximum per transaction', text('cap', { inputmode: 'decimal', placeholder: 'No maximum' })),
+            d.guards &&
+              h(
+                'label',
+                {},
+                'Maximum per transaction',
+                text('cap', { inputmode: 'decimal', placeholder: 'No maximum' }),
+              ),
+            h('h3', {}, 'Remaining funds go to'),
+            pick('rest', d.rest === 'them', taker(), 'At the end date', () => {
+              d.rest = 'them';
+            }),
+            pick('rest', d.rest !== 'them', 'Someone else', 'Another address', () => {
+              d.rest = 'other';
+            }),
+            d.rest !== 'them' && who(d.recovery, 'Remaining funds recipient'),
           ),
       ],
       () => {
@@ -3758,30 +3713,38 @@ function createPage() {
     ],
     [
       'Review',
-      'No changes after this.',
       () => {
         const r = collect();
         const t = r.terms;
-        const full = (a) => h('span', { class: 'both' }, nameOf(a, r), h('small', { class: 'mono wrap' }, a));
+        const member = (a, role) =>
+          h(
+            'div',
+            { class: 'line' },
+            h(
+              'span',
+              { class: 'person' },
+              avatar(a, 36),
+              h('span', {}, h('strong', {}, nameOf(a, r)), h('small', { class: 'mono wrap' }, a)),
+            ),
+            h('span', { class: 'tag' }, role),
+          );
 
         return [
-          story(),
-          rows([
-            ['Name', r.name],
-            ['Recipient', full(t.beneficiary)],
-            ['Amount', both(parseMoney(d.deposit), 6)],
-            ['Spending limit', `${noid(t.limit, 6)} ${periodText(t.period)}`],
-            ...(t.signers.length ? t.signers.map((s, i) => [`Guardian ${i + 1}`, full(s)]) : [['Guardians', 'None']]),
-            t.signers.length > 0 && t.maxRequest !== NO_CAP && ['Maximum per transaction', noid(t.maxRequest, 6)],
-            ['Remaining funds go to', full(t.recovery)],
-            ['Ends', dayText(t.endHeight)],
-          ]),
+          lockedSum(r, parseMoney(d.deposit)),
+          h(
+            'div',
+            {},
+            member(t.beneficiary, 'Recipient'),
+            t.signers.map((s) => member(s, 'Guardian')),
+            t.recovery !== t.beneficiary && member(t.recovery, 'Remaining funds'),
+          ),
+          t.signers.length > 0 && t.maxRequest !== NO_CAP && rows([['Maximum per transaction', noid(t.maxRequest, 6)]]),
           h(
             'p',
-            { class: 'notice warn' },
+            { class: 'notice' },
             icon('lock'),
             status.addresses.some((a) => a.address === t.beneficiary)
-              ? 'Locked in these rules until the end date.'
+              ? 'Cannot be changed until the end date.'
               : 'You cannot take this money back.',
           ),
         ];
@@ -3790,28 +3753,14 @@ function createPage() {
     ],
   ];
 
-  const worth = h('small', { class: 'usd num' });
-
-  function drawSide() {
+  function clear() {
     problem.textContent = '';
-    worth.textContent = usdText(parseMoney(d.deposit) ?? undefined);
-    side.replaceChildren(
-      h('div', { class: 'preview-head' }, logo(36), h('h2', {}, title())),
-      ...(d.step < 4 ? [story()] : []), // the review says it already
-      ...(parseMoney(d.deposit) && d.period && d.months
-        ? [
-            h('hr'),
-            h('h3', {}, 'Estimated duration'),
-            ...planLines(parseMoney(d.deposit), limitNow(), d.period, monthBlocks(d.months)),
-          ]
-        : []),
-    );
   }
 
   function draw() {
-    problem.textContent = '';
+    clear();
 
-    const [heading, intro, body, check] = STEPS[d.step - 1];
+    const [heading, body, check] = STEPS[d.step - 1];
     const fill = h('span');
 
     fill.style.width = `${d.step * 25}%`;
@@ -3821,12 +3770,7 @@ function createPage() {
 
     main.replaceChildren(
       h('div', { class: 'progress' }, fill),
-      h(
-        'div',
-        { class: 'step-head' },
-        h('span', { class: 'step-no' }, d.step),
-        h('div', {}, h('h2', {}, heading), h('p', { class: 'muted' }, intro)),
-      ),
+      h('div', { class: 'step-head' }, h('h2', {}, heading)),
       h('div', { class: 'step-body stack' }, body(), problem),
       h(
         'div',
@@ -3838,7 +3782,7 @@ function createPage() {
               draw();
             }),
         action(
-          last ? 'Create safe' : 'Next',
+          last ? 'Lock' : 'Next',
           async () => {
             check();
             if (d.step === 3) await ready(); // the password is asked for before the last look, not after
@@ -3866,25 +3810,23 @@ function createPage() {
             store.save(record); // saved first, so the rules are never lost if the answer is
             saveNew(record, deposit, sender, await net.fund(buildSafe(record.terms).definition, deposit));
             delete drafts.create;
-            toast(mode === 'demo' ? 'Safe created.' : 'Your safe is open. The network is confirming its money.');
-            go(at(record.id));
+            frame(lockedPage(record, deposit));
           },
-          { kind: 'primary', problem, busy: last ? 'Creating…' : 'Checking…' },
+          { kind: 'primary', problem, busy: last ? 'Locking…' : 'Checking…' },
         ),
       ),
     );
-    drawSide();
   }
 
   draw();
-  frame(h('div', { class: 'stack' }, h('h1', {}, 'Create safe'), h('div', { class: 'columns' }, main, side)));
+  frame(h('div', { class: 'stack focus' }, h('h1', {}, 'Create safe'), main));
 }
 
 /* ---------- US dollars ---------- */
 function priceNote() {
   const p = store.read('price', null);
   return p
-    ? `1 NOID ≈ $${p.usd.toPrecision(3)}, seen ${moment(p.at)}. SafeTrade price from CoinGecko, only a guide.`
+    ? `1 NOID ≈ $${p.usd.toPrecision(3)}, CoinGecko, ${moment(p.at)}`
     : 'No price could be reached yet. NoidSafe keeps trying.';
 }
 

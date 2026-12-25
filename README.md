@@ -11,7 +11,7 @@
 
 A safe for NOID on the [Parano1d](https://parano1d.org) blockchain. Its rules cannot be changed.
 
-<p align="center"><img src="brand/screens.png" width="760" alt="A safe, sending from it, and its members"></p>
+<p align="center"><img src="brand/screens.png" width="760" alt="Choosing how much to lock, the locked safe, and its balance and limit"></p>
 
 ```mermaid
 flowchart LR
@@ -42,7 +42,7 @@ flowchart LR
 | Web | [app.noidsafe.com](https://app.noidsafe.com) |
 | Windows 10 and 11 | [Latest release](https://github.com/black3n3dking/NoidSafe/releases/latest) |
 | Android 9 and newer | [Latest release](https://github.com/black3n3dking/NoidSafe/releases/latest): `NoidSafe_<version>.apk` |
-| Android with its own node | The same, from 2.3.7: `NoidSafe_<version>_node.apk` |
+| Android with node | The same, from 2.3.7: `NoidSafe_<version>_node.apk` |
 
 Check a download on [app.noidsafe.com/get](https://app.noidsafe.com/get), or compare its SHA-256 with [`downloads.js`](app/public/js/downloads.js).
 

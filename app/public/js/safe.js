@@ -181,3 +181,9 @@ export function allowance(terms, state, height) {
   const fresh = height >= resetsAt;
   return { available: fresh ? terms.limit : Number(state[0]), resetsAt: fresh ? null : resetsAt };
 }
+
+/** What a token may be called on the screen. Anybody can create one and name it NOID, also with letters that only look like it. */
+export function tokenName({ symbol }) {
+  if (!symbol || /[^ -~]/.test(symbol)) return 'Unnamed token';
+  return /^n[o0][i1l]d$/i.test(symbol.replace(/[^a-z0-9]/gi, '')) ? 'Fake NOID' : symbol;
+}

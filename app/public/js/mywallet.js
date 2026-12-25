@@ -26,6 +26,7 @@ import { readShareCode, validateRecord } from './store.js';
 import { isAddress } from './address.js';
 import { choose, suggest } from './picker.js';
 import { qr } from './qr.js';
+import { tokenName } from './safe.js';
 import {
   $,
   action,
@@ -370,7 +371,7 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
   const HEADLINE = 'Look after them, even when you’re gone';
   /** The moment a safe is for. Then, in one plain line, what NoidSafe is. */
   const MOMENT = 'Years from now, Sam buys groceries from the safe you made today.';
-  const PLAIN = 'A wallet and safe for NOID, a cryptocurrency. Its price can fall.';
+  const PLAIN = 'A wallet and safe for NOID, a cryptocurrency.';
 
   /** The same moment as a picture: what Sam sees at the till. */
   const till = () =>
@@ -458,7 +459,6 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
         'Get started',
         [
           h('a', { class: 'button primary wide', href: `${app}start` }, 'Create a new wallet'),
-          h('p', { class: 'hint' }, 'Nothing to install.'),
           h('a', { class: 'button wide', href: `${app}restore` }, 'Import wallet'),
           h('a', { class: 'button plain', href: `${app}demo` }, 'Try the demo'),
         ],
@@ -536,7 +536,6 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
       return page('Get started', [
         reason,
         h('a', { class: 'button primary wide', href: '/start' }, 'Create a new wallet'),
-        h('p', { class: 'hint' }, 'Nothing to install.'),
         h('a', { class: 'button wide', href: '/restore' }, 'Import wallet'),
         back,
       ]);
@@ -1577,64 +1576,70 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
     ];
   }
 
-  /* Tokens other people created on Parano1d. They live in the wallet; the network cannot put limits on them. */
-  function tokensCard() {
+  /* NOID, and tokens other people created on Parano1d. Tokens live only in the wallet, because a safe can hold nothing but NOID. */
+  function assetsPage(people) {
     const s = app.status();
+    const demo = app.demo();
     const at = `tokens.${s.active}`;
-    const box = h('div', { class: 'stack' });
+    const total = s.total ?? s.balance;
+    const table = h('section', { class: 'card flush assets' });
+    const note = h('p', { class: 'hint', role: 'status' });
 
-    const draw = (list) =>
-      box.replaceChildren(
-        ...(list?.length
-          ? [
-              card(
-                'Tokens',
-                h('span', { class: 'hint' }, 'No spending limits'),
-                list.map((t) =>
-                  h(
-                    'div',
-                    { class: 'line contact' },
-                    h(
-                      'span',
-                      { class: 'person' },
-                      avatar(t.asset, 36),
-                      h(
-                        'span',
-                        {},
-                        h('strong', {}, t.symbol ?? 'Unnamed token'),
-                        h('small', {}, t.name ?? short(t.asset)),
-                      ),
-                    ),
-                    h(
-                      'span',
-                      { class: 'both' },
-                      h('strong', { class: 'num' }, units(t.units)),
-                      t.price && usd(Math.round(Number(t.units) * t.price)),
-                    ),
-                    button('Send', () => sendToken(t), 'small'),
-                  ),
-                ),
-              ),
-            ]
-          : []),
+    const line = (picture, name, about, price, balance, value, go) =>
+      h(
+        'div',
+        { class: 'asset' },
+        h('span', { class: 'person' }, picture, h('span', {}, h('strong', {}, name), h('small', {}, about))),
+        h('span', { class: 'num' }, price),
+        h('span', { class: 'both num' }, h('strong', {}, balance), value),
+        h('button', { type: 'button', class: 'small', 'aria-label': `Send ${name}`, onclick: go }, 'Send'),
       );
 
-    draw(store.read(at, null));
-    app
-      .net()
-      .rpc('walletTokens')
-      .then((list) => {
-        store.write(at, list);
-        draw(list);
-      })
-      .catch(() => {}); // servers without their own node cannot list tokens
-    return box;
+    const draw = (list) =>
+      table.replaceChildren(
+        h(
+          'div',
+          { class: 'asset head' },
+          ['Asset', 'Price', 'Balance', ''].map((x) => h('span', {}, x)),
+        ),
+        line(logo(36), 'NOID', 'Parano1d', usd(1_000_000), money(total), usd(total), () => send(people)),
+        ...(list ?? []).map((t) => {
+          const worth = (n) => t.price && usd(Math.round(n * t.price));
+          const name = tokenName(t);
+          return line(
+            avatar(t.asset, 36),
+            name,
+            short(t.asset),
+            worth(1_000_000),
+            units(t.units),
+            worth(Number(t.units)),
+            () => sendToken(t),
+          );
+        }),
+      );
+
+    draw(demo ? [] : store.read(at, null));
+    if (!demo)
+      app
+        .net()
+        .rpc('walletTokens')
+        .then((list) => {
+          store.write(at, list);
+          draw(list);
+          if (!list.length) note.textContent = 'Parano1d tokens you receive appear here.';
+        })
+        .catch(() => {
+          // Public nodes keep no list of tokens.
+          note.textContent = store.read(at, []).length ? 'Tokens as last seen.' : 'Tokens cannot be shown right now.';
+        });
+
+    return h('div', { class: 'stack' }, h('div', { class: 'title-row' }, h('h1', {}, 'Assets')), table, note);
   }
 
   function sendToken(t) {
     const net = app.net();
     const problem = problemLine();
-    const label = t.symbol ?? 'tokens';
+    const label = t.symbol ? tokenName(t) : 'tokens';
     const to = h('input', { placeholder: 'o1…', spellcheck: 'false', autocomplete: 'off', autocapitalize: 'none' });
     const value = h('input', { inputmode: 'decimal', placeholder: '0', autocomplete: 'off' });
 
@@ -1772,7 +1777,11 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
                 await app.route();
               }),
             a.token
-              ? h('strong', { class: 'num' }, `-${units(a.token.units)} ${a.token.symbol ?? 'tokens'}`)
+              ? h(
+                  'strong',
+                  { class: 'num' },
+                  `-${units(a.token.units)} ${a.token.symbol ? tokenName(a.token) : 'tokens'}`,
+                )
               : h('strong', { class: 'num' }, `${a.kind === 'sent' ? '-' : '+'}${noid(a.amount)}`),
           ),
         ),
@@ -1867,7 +1876,6 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
       ),
       setting(
         'Recovery phrase',
-        h('p', { class: 'muted' }, 'Restores your wallet on any device.'),
         open &&
           h(
             'p',
@@ -1899,9 +1907,9 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
       ),
       setting(
         'Backup of your safes list',
-        (syncing() || (!open && askLists)) &&
-          h('p', { class: 'muted' }, 'Encrypted. Restored with your recovery phrase.'),
-        open && h('p', { class: lists.state() === 'saved' || file().inFile ? 'hint' : 'bad' }, listText()),
+        (syncing() || (!open && askLists)) && h('p', { class: 'muted' }, 'Encrypted. Opens with your recovery phrase.'),
+        open &&
+          h('p', { class: ['saved', 'waiting'].includes(lists.state()) || file().inFile ? 'hint' : 'bad' }, listText()),
         askLists &&
           h(
             'label',
@@ -1923,8 +1931,7 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
             }),
             'Sync online',
           ),
-        askLists && h('p', { class: 'hint' }, 'Off deletes the online copy. Set it on each device.'),
-        h('p', { class: 'hint' }, 'Or keep a file yourself.'),
+        askLists && h('p', { class: 'hint' }, 'Off deletes the online copy.'),
         h(
           'div',
           { class: 'buttons' },
@@ -1934,7 +1941,6 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
       ),
       setting(
         'Auto-lock',
-        h('p', { class: 'muted' }, 'When you are not active.'),
         h(
           'label',
           {},
@@ -1945,25 +1951,9 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
             if (timer) touch();
           }),
         ),
-        h(
-          'div',
-          { class: 'buttons' },
-          button('Lock now', async () => {
-            await lock();
-            toast('Wallet locked.');
-          }),
-        ),
-      ),
-      setting(
-        'Password',
-        h('p', { class: 'muted' }, 'Unlocks your wallet on this device.'),
-        h('div', { class: 'buttons' }, button('Change password', changePassword)),
-      ),
-      setting(
-        'Switch wallet',
-        h('p', { class: 'muted' }, 'Locks this one first.'),
         h('div', { class: 'buttons' }, button('Lock wallet', logOut)),
       ),
+      setting('Password', h('div', { class: 'buttons' }, button('Change password', changePassword))),
       setting(
         'Remove wallet',
         h('p', { class: 'muted' }, 'You need your recovery phrase to restore it.'),
@@ -1994,7 +1984,7 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
     send,
     haveText,
     walletCard,
-    tokensCard,
+    assetsPage,
     activityCard,
     settingsParts,
     tasks,

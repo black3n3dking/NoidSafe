@@ -1,5 +1,25 @@
 # Changelog
 
+## 2.3.8 (26 December 2026)
+
+### Added
+
+- The wallet has an Assets page with NOID and your Parano1d tokens. A token that calls itself NOID is marked as fake.
+- On phones, Settings is a list, and each row opens its own page.
+
+### Fixed
+
+- A block that arrived while a safe was being read could show the same money twice for a moment.
+- Opening many safes one after another no longer stops with “Too many safes were opened at once”.
+- Long names and large amounts no longer run over buttons or get cut off.
+
+### Changed
+
+- Creating a safe starts with the amount, asks one thing at a time, and ends with a clear “locked” page.
+- Home of a safe shows the balance and what is left of the limit at a glance. Details open with a tap.
+- The layout keeps its proportions from a small phone to a television.
+- Calmer colours, one main button per page, and fewer words.
+
 ## 2.3.7 (25 December 2026)
 
 ### Added
