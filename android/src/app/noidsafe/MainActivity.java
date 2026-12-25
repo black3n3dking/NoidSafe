@@ -56,12 +56,14 @@ public class MainActivity extends Activity {
   private WebView web;
   private PermissionRequest camera; // the page waits for the person's answer
   private int picking; // the question that waits for a file
+  private static Node node; // stays when Android makes a new window for the app
   private Uri handed; // a payment file that another app opened with NoidSafe
   private final Runnable reveal = () -> getWindow().clearFlags(WindowManager.LayoutParams.FLAG_SECURE);
 
   @Override
   protected void onCreate(Bundle state) {
     super.onCreate(state);
+    if (node == null) node = new Node(getApplicationContext());
     boolean debug = (getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE) != 0;
     WebView.setWebContentsDebuggingEnabled(debug);
     web = new WebView(this);
@@ -160,6 +162,18 @@ public class MainActivity extends Activity {
     if (yes) camera.grant(new String[] {PermissionRequest.RESOURCE_VIDEO_CAPTURE});
     else camera.deny();
     camera = null;
+  }
+
+  @Override
+  protected void onStart() {
+    super.onStart();
+    node.seen(true);
+  }
+
+  @Override
+  protected void onStop() {
+    super.onStop();
+    node.seen(false);
   }
 
   @Override
@@ -290,6 +304,29 @@ public class MainActivity extends Activity {
       });
     }
 
+    /** Asks the node inside this app. */
+    @JavascriptInterface
+    public void askNode(int id, String body) {
+      network.execute(() -> {
+        try {
+          answer(id, 200, node.ask(body));
+        } catch (IOException | RuntimeException e) {
+          answer(id, 0, "");
+        }
+      });
+    }
+
+    @JavascriptInterface
+    public void nodeStatus(int id) {
+      network.execute(() -> answer(id, 200, node.status()));
+    }
+
+    /** Switches the node inside the app on or off. */
+    @JavascriptInterface
+    public void runNode(boolean on) {
+      node.on(on);
+    }
+
     /** The newest version on GitHub. */
     @JavascriptInterface
     public void latest(int id) {
@@ -332,7 +369,7 @@ public class MainActivity extends Activity {
     runOnUiThread(() -> web.evaluateJavascript(call, null));
   }
 
-  private static String read(InputStream in) throws IOException {
+  static String read(InputStream in) throws IOException {
     ByteArrayOutputStream all = new ByteArrayOutputStream();
     byte[] part = new byte[16384];
     for (int n; (n = in.read(part)) > 0; ) {

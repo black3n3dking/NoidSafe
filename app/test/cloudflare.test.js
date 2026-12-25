@@ -109,6 +109,23 @@ test('pages: the app with its security headers, and nothing else', async () => {
   assert.equal(old.headers.get('location'), 'https://safe.example.org/start');
 });
 
+test('noidsafe.com is one page, and the rest is at app.noidsafe.com', async () => {
+  const { ask } = cloud();
+  const at = async (path) => {
+    const answer = await ask(path, undefined, 'https://noidsafe.com');
+    assert.equal(answer.headers.get('x-content-type-options'), 'nosniff', path);
+    return [answer.status, answer.headers.get('location')];
+  };
+
+  assert.deepEqual(await at('/'), [200, null]);
+  assert.deepEqual(await at('/connect'), [302, '/']);
+  assert.deepEqual(await at('/start'), [302, 'https://app.noidsafe.com/start']);
+  assert.deepEqual(await at('/help'), [302, 'https://app.noidsafe.com/help']);
+  assert.deepEqual(await at('/wp-login'), [404, null]); // nothing to follow for a program that guesses
+  assert.equal((await ask('/start', undefined, 'https://app.noidsafe.com')).status, 200);
+  assert.equal((await ask('/rpc', undefined, 'https://noidsafe.com')).status, 405); // released apps still ask here
+});
+
 test('one address: www and http both lead to the plain https one', async () => {
   const { ask } = cloud();
   const target = async (site, path) => {

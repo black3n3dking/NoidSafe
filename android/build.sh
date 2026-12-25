@@ -44,7 +44,7 @@ final class BuildInfo {
 }
 EOF
 
-# Only the test build may talk to a server without https.
+# Only the test build may talk to a server without https. The node inside the app never leaves the phone, so it needs none.
 CLEAR=false
 DEBUG=()
 if [ "$KIND" = debug ]; then
@@ -52,20 +52,37 @@ if [ "$KIND" = debug ]; then
   DEBUG=(--debug-mode)
 fi
 cat > "$OUT"/res/xml/network.xml <<EOF
-<network-security-config><base-config cleartextTrafficPermitted="$CLEAR"/></network-security-config>
+<network-security-config>
+  <base-config cleartextTrafficPermitted="$CLEAR"/>
+  <domain-config cleartextTrafficPermitted="true"><domain>127.0.0.1</domain></domain-config>
+</network-security-config>
 EOF
 
 # Pictures and texts, then the code, then everything in one file.
 "$TOOLS"/aapt2 compile --dir res -o "$OUT"/res.zip
 "$TOOLS"/aapt2 compile --dir "$OUT"/res -o "$OUT"/network.zip
-"$TOOLS"/aapt2 link -o "$OUT"/base.apk -I "$JAR" --manifest AndroidManifest.xml "${DEBUG[@]}" "$OUT"/res.zip "$OUT"/network.zip
+"$TOOLS"/aapt2 link -o "$OUT"/base.apk --java "$OUT"/gen -I "$JAR" --manifest AndroidManifest.xml "${DEBUG[@]}" "$OUT"/res.zip "$OUT"/network.zip
 
 javac -Xlint:-options -source 11 -target 11 -classpath "$JAR" -d "$OUT"/classes \
   src/app/noidsafe/*.java "$OUT"/gen/app/noidsafe/*.java
 java -cp "$TOOLS"/lib/d8.jar com.android.tools.r8.D8 --release --min-api 28 --lib "$JAR" \
   --output "$OUT" "$OUT"/classes/app/noidsafe/*.class
 
-(cd "$OUT" && jar uf base.apk classes.dex assets)
+# The node, made by node/build.sh. Phones get the one for their processors, and the test build the emulator's unless ABI says otherwise.
+ABIS=(arm64-v8a)
+if [ "$KIND" = debug ]; then ABIS=("${ABI:-x86_64}"); fi
+rm -rf "$OUT"/lib
+for abi in "${ABIS[@]}"; do
+  if [ -f "build/node/$abi/libparano1d.so" ]; then
+    mkdir -p "$OUT/lib/$abi"
+    cp "build/node/$abi/libparano1d.so" "$OUT/lib/$abi/"
+  elif [ "$KIND" != debug ]; then
+    echo "Build the node first: node/build.sh"
+    exit 1
+  fi
+done
+
+(cd "$OUT" && jar uf base.apk classes.dex assets $([ -d lib ] && echo lib))
 "$TOOLS"/zipalign -f 4 "$OUT"/base.apk "$OUT"/NoidSafe.apk
 
 sign() { java -jar "$TOOLS"/lib/apksigner.jar sign "$@" "$OUT"/NoidSafe.apk; }

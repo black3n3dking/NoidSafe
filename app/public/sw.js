@@ -27,6 +27,7 @@ const FILES = [
     'help',
     'history',
     'jsqr',
+    'moving',
     'keys',
     'lists',
     'mywallet',

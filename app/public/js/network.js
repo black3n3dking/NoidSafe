@@ -114,6 +114,22 @@ export function withBackup(server, nodes, { wait = 3000, rest = 60_000, now = Da
   return Object.assign(ask, { resting: () => now() < until });
 }
 
+/** The node inside the app answers only when nothing else does, and then leads for `rest` before the others are tried again. */
+export function lastResort(others, node, { rest = 60_000, now = Date.now } = {}) {
+  let until = 0;
+
+  return async (method, params = []) => {
+    if (now() < until && (await node.ready())) return node.ask(method, params);
+    try {
+      return await others(method, params);
+    } catch (e) {
+      if (!e.offline || !(await node.ready())) throw e;
+      until = now() + rest;
+      return node.ask(method, params);
+    }
+  };
+}
+
 /** A server that can prove is quicker for most phones. One that cannot says so once, and is never sent a job. */
 export function remoteProver({ base = '', fetcher = (...a) => fetch(...a) } = {}) {
   let able = null;

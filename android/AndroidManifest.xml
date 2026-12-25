@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="app.noidsafe" android:versionCode="235" android:versionName="2.3.5">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="app.noidsafe" android:versionCode="236" android:versionName="2.3.6">
   <uses-sdk android:minSdkVersion="28" android:targetSdkVersion="36"/>
   <uses-permission android:name="android.permission.INTERNET"/>
   <uses-permission android:name="android.permission.HIDE_OVERLAY_WINDOWS"/>
@@ -8,7 +8,7 @@
   <uses-feature android:name="android.hardware.camera" android:required="false"/>
   <!-- So that the app can offer its own updates. Android still asks the person every time. -->
   <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
-  <application android:label="NoidSafe" android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher_round" android:theme="@style/App" android:allowBackup="false" android:enableOnBackInvokedCallback="true" android:dataExtractionRules="@xml/no_backup" android:networkSecurityConfig="@xml/network">
+  <application android:label="NoidSafe" android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher_round" android:theme="@style/App" android:allowBackup="false" android:extractNativeLibs="true" android:enableOnBackInvokedCallback="true" android:dataExtractionRules="@xml/no_backup" android:networkSecurityConfig="@xml/network">
     <activity android:name=".MainActivity" android:exported="true" android:launchMode="singleTask" android:windowSoftInputMode="adjustResize" android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|uiMode|density">
       <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
       <!-- Payment files that somebody handed over. -->

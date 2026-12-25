@@ -37,6 +37,8 @@ const found = (pattern, allowed = () => false) =>
 test('addresses of one computer stay out of the documents, the website and the settings', { skip }, () => {
   // These run a server or a node that only their own computer may reach, and so have to name it.
   const reasons = [
+    'android/build.sh', // the node inside the app
+    'android/src/app/noidsafe/Node.java',
     'app/server.js',
     'app/gateway.js', // the Windows app calls itself tauri.localhost
     'app/public/js/app.js', // the settings accept a server on the same computer
@@ -52,7 +54,11 @@ test('addresses of one computer stay out of the documents, the website and the s
 
 test('no private network, folder of a person, address or key is published', { skip }, () => {
   const self = (file) => file === 'app/test/public.test.js';
-  assert.deepEqual(found(/\b(10\.\d+\.\d+\.\d+|192\.168\.\d+\.\d+|172\.(1[6-9]|2\d|3[01])\.\d+\.\d+)\b/), [], 'private networks');
+  assert.deepEqual(
+    found(/\b(10\.\d+\.\d+\.\d+|192\.168\.\d+\.\d+|172\.(1[6-9]|2\d|3[01])\.\d+\.\d+)\b/),
+    [],
+    'private networks',
+  );
   assert.deepEqual(found(/[A-Z]:[\\/]+Users[\\/]|\/home\/\w|\/Users\/\w/, self), [], 'folders of a person');
   assert.deepEqual(found(/-----BEGIN [A-Z ]*PRIVATE KEY/, self), [], 'private keys');
   assert.deepEqual(found(/\b(TODO|FIXME)\b/, self), [], 'unfinished work');

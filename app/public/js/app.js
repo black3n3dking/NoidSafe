@@ -25,6 +25,7 @@ import {
   testNode,
   testServer,
   onHanded,
+  insideNode,
   updater,
 } from './platform.js';
 import { appUpdates } from './updates.js';
@@ -32,7 +33,7 @@ import { VERSION } from './version.js';
 import { getPage } from './get.js';
 import { footer, helpPage } from './help.js';
 import { byShortId, followLinks, open as openPage, parts, replace, shortId } from './pages.js';
-import { frontPage, inApp, isFront } from './place.js';
+import { elsewhere, inApp, isFront } from './place.js';
 import { explorerLink } from './explorer.js';
 import { buildTransactions, spreadsheet } from './history.js';
 import { Store, readSafe, settled, readShareCode, shareCode, validateRecord } from './store.js';
@@ -124,7 +125,7 @@ const mine = myWallet({
     route: () => route(),
     ensureOpen: () => ready(),
     nameOf: (a) => nameOf(a),
-    nameNote: (a) => nameNote(a),
+    nameNote: (a) => [!store.read(`funding.${mode}.${a}`, null) && nameNote(a), safeNote(a)], // a safe made here needs no doubt
     dayText: (x) => dayText(x),
     isSafe: (a) =>
       store
@@ -229,15 +230,22 @@ const nameNote = (address) =>
         { class: 'notice warn' },
         icon('help'),
         nameOf(address) === short(address)
-          ? 'Not in your address book. Check the address with them.'
-          : h(
-              'span',
-              {},
-              'The name ',
-              h('strong', {}, nameOf(address)),
-              ' comes from a safe code. Check the address with them.',
-            ),
+          ? 'New address. Check it with them.'
+          : h('span', {}, 'Name from a safe code. Check the address with them.'),
       );
+/** More money for a safe is a deposit of its own, and every deposit has the full limit. */
+const safeNote = (address) => {
+  const r = store.list(mode).find((x) => x.id === address);
+  if (!r) return null;
+  const { limit, period, beneficiary } = r.terms;
+  return h(
+    'p',
+    { class: 'notice warn' },
+    icon('lock'),
+    `A safe. ${nameOf(beneficiary, r)} can spend ${noid(limit)} more ${periodText(period)}. No refund.`,
+  );
+};
+
 /** The whole address where there is room, and its ends on a phone. The copy button always gives all of it. */
 const longOrShort = (address) =>
   !store.read('addresses.full', true)
@@ -413,11 +421,12 @@ function bottomBar(tab) {
     { class: 'bottom', 'aria-label': 'Safe' },
     PHONE.slice(0, 2).map(item),
     owns(safe.terms.beneficiary) && (guest() || isBeneficiary())
-      ? h('button', { type: 'button', class: 'primary', 'aria-label': 'Send', onclick: startTransaction }, icon('out'))
+      ? h('button', { type: 'button', class: 'main', onclick: startTransaction }, h('span', {}, icon('out')), 'Send')
       : h(
           'button',
-          { type: 'button', class: 'primary', 'aria-label': 'Share', onclick: () => go(at(safe.id, 'data')) },
-          icon('share'),
+          { type: 'button', class: 'main', onclick: () => go(at(safe.id, 'data')) },
+          h('span', {}, icon('share')),
+          'Share',
         ),
     PHONE.slice(2).map(item),
   );
@@ -427,7 +436,7 @@ function startTransaction() {
   if (ended())
     return openDialog(
       'This safe has ended',
-      h('p', {}, `No new transactions are possible. ${nameOf(safe.terms.recovery)} can collect what is left.`),
+      h('p', {}, `${nameOf(safe.terms.recovery)} can collect what is left.`),
       button('Close', closeDialog),
     );
   if (guest() && owns(safe.terms.beneficiary)) return needWallet(`safe/${safe.id}/send`);
@@ -435,7 +444,7 @@ function startTransaction() {
     return needPerson(
       safe.terms.beneficiary,
       'Send',
-      `Only ${nameOf(safe.terms.beneficiary)} can spend from this safe. ${safe.terms.signers.length ? 'Guardians approve anything larger.' : ''}`,
+      `Only ${nameOf(safe.terms.beneficiary)} can spend from this safe.`,
     );
   go(at(safe.id, 'send'));
 }
@@ -448,7 +457,7 @@ function topbar() {
     return h(
       'div',
       { class: 'pill' },
-      h('a', { class: 'button', href: '/connect' }, icon('wallet'), mine.known() ? 'Unlock wallet' : 'Add wallet'),
+      h('a', { class: 'button', href: '/welcome' }, icon('wallet'), mine.known() ? 'Unlock wallet' : 'Add wallet'),
     );
 
   const wallet =
@@ -533,7 +542,7 @@ const guardTag = ({ signers: { length: n } }) =>
         : 'Nobody can approve more than the limit',
     },
     icon(n ? 'user' : 'lock'),
-    n || 'Fixed',
+    n || 'No guardians',
   );
 
 /** Narrows the list of safes below it. */
@@ -594,9 +603,6 @@ function frame(...content) {
   hideFromScreenshots(secretShown());
 }
 
-/** The page that tells people about NoidSafe. A browser that kept a wallet here before the wallet had its own address still finds it. */
-const front = () => isFront(location) && !mine.exists() && !store.wallets().length && !store.list('node').length;
-
 function drawFront(content) {
   $('shell').className = 'front';
   $('shell').replaceChildren(
@@ -607,41 +613,22 @@ function drawFront(content) {
       h(
         'nav',
         { 'aria-label': 'Main' },
-        h('a', { href: '/get' }, 'Get the app'),
-        h('a', { href: '/help' }, 'Help'),
+        h('a', { href: inApp(location, '/get') }, 'Get the app'),
+        h('a', { href: inApp(location, '/help') }, 'Help'),
         h('a', { class: 'button primary', href: inApp(location) }, 'Open wallet'),
       ),
     ),
     h('main', { id: 'main', tabindex: '-1' }, content),
-    footer({ settings: false }),
+    footer({ settings: false, help: inApp(location, '/help') }),
   );
 }
 
+/** The one page of noidsafe.com. Everything else is on the wallet's own address. */
 function routeFront() {
-  const page = frontPage(location.pathname);
-  if (!page) return location.replace(inApp(location, location.pathname));
-  drawFront({ story: () => mine.entrance(inApp(location)), get: getPage, help: helpPage }[page]());
+  const place = elsewhere(location);
+  if (place) return location.replace(place);
+  drawFront(mine.story(inApp(location)));
 }
-
-/** Says where the wallet lives now, to somebody whose wallet is still kept under the old address. */
-const movedNotice = () =>
-  isFront(location) &&
-  h(
-    'section',
-    { class: 'notice warn' },
-    icon('help'),
-    h(
-      'span',
-      { class: 'stack tight' },
-      h('strong', {}, 'The wallet now has its own address: app.noidsafe.com'),
-      h(
-        'span',
-        {},
-        'Yours still works here. To move, open the new address, choose “Import wallet” and enter your recovery phrase. If online sync is off, take your backup file with you.',
-      ),
-      h('a', { href: inApp(location) }, 'Open app.noidsafe.com'),
-    ),
-  );
 
 /** The owner of the wallet on this device locked it and left. */
 const away = () => mode === 'node' && mine.loggedOut();
@@ -655,6 +642,7 @@ const NOBODY = { height: 0, active: null, addresses: [], balance: 0, total: 0 };
 
 /** Where the person was when they needed a wallet, so that they can go on from there. */
 let wanted = '';
+const REASONS = { new: 'Creating a safe needs a wallet.' };
 
 /** Nothing typed or filtered may wait here for the next person who uses this window. */
 function forgetTyped() {
@@ -668,11 +656,11 @@ function needWallet(path = parts().join('/')) {
   wanted = path;
   closeDialog();
   if (path === 'new')
-    replace('/connect'); // so that Back does not lead here again
-  else go('connect');
+    replace('/welcome'); // so that Back does not lead here again
+  else go('welcome');
 }
 
-const ALONE = ['connect', 'start', 'restore'];
+const ALONE = ['welcome', 'start', 'restore'];
 
 function draw(content) {
   closeList();
@@ -709,6 +697,7 @@ function draw(content) {
             icon('clock'),
             `Offline. Showing what was saved ${moment(stale)}.`,
           ),
+        stale && ownWay(),
         h('main', { id: 'main', tabindex: '-1' }, content),
         footer(),
       ),
@@ -747,6 +736,7 @@ const viewKey = (v, x) =>
     x.total,
     x.addresses.length,
     mode === 'node' && mine.book.read().pending.length,
+    mode === 'node' && !guest() && mine.lists.waiting().map((r) => r.id),
   ]);
 const remember = () => {
   if (mode === 'node') {
@@ -811,19 +801,27 @@ const look = (record, height) =>
     ),
   );
 
+/** The screen shows less than is known, because a dialog was open when the answer came. */
+let behind = false;
+
 /** `moving` is true when somebody only went to another page. */
 async function route(moving = false) {
   const turn = ++ticket;
   reuse = moving ? REUSE : 0;
-  if (front()) return routeFront();
+  if (isFront(location)) return routeFront();
   const [page, , tab = 'home'] = parts();
   const id = inSafePage();
 
+  if (page === 'connect') return replace('/welcome'); // its name until version 2.3.5
+  if (page === 'demo') {
+    history.replaceState(null, '', '/'); // so that Back does not lead here again
+    return mode === 'demo' ? route() : setMode('demo');
+  }
   if (!ALONE.includes(page)) wanted = '';
-  if (['connect', 'start'].includes(page) && !guest()) return go('');
-  if (page === 'start' && away()) return replace('/connect');
+  if (['welcome', 'start'].includes(page) && !guest()) return go('');
+  if (page === 'start' && away()) return replace('/welcome');
   if (page === 'new' && guest()) return needWallet('new');
-  if (!page && guest() && !store.read('guest', false)) return replace('/connect'); // the first page
+  if (!page && guest() && !store.read('guest', false)) return replace('/welcome'); // the first page
   if (guest() && status?.active) {
     status = safe = view = stale = null; // just locked: the balance leaves the screen at once
     frame(loading());
@@ -837,9 +835,9 @@ async function route(moving = false) {
     safe = view = null;
     return frame(getPage());
   }
-  if (page === 'connect' && guest()) {
+  if (page === 'welcome' && guest()) {
     safe = view = null;
-    return frame(mine.entrance());
+    return frame(mine.entrance(REASONS[wanted]));
   }
   if (page === 'start' && guest()) {
     safe = view = null;
@@ -893,8 +891,11 @@ async function route(moving = false) {
       !wasStale &&
       (TYPING.has(tab) || page === 'wallet' || (page === 'todo' && todoKey() === todoShown) || $('dialog').open) &&
       (viewKey(view, status) === shown || document.activeElement?.matches('input, textarea') || $('dialog').open)
-    )
+    ) {
+      behind = viewKey(view, status) !== shown;
       return;
+    }
+    behind = false;
     await show();
   } catch (e) {
     if (turn !== ticket) return;
@@ -940,6 +941,19 @@ function drawSafe(tab) {
   frame((screens[tab] ?? overview)());
 }
 
+/** With internet, but without any server or node that answers, the phone can do it alone. */
+const ownWay = () =>
+  insideNode &&
+  navigator.onLine &&
+  !insideNode.on() &&
+  h(
+    'p',
+    { class: 'hint' },
+    'No server answers. ',
+    h('a', { href: '/wallet/network' }, 'Run your own node'),
+    ' instead.',
+  );
+
 function offline(e) {
   status = safe = view = null;
   const text = h('p', { class: 'muted' }, explain(e));
@@ -957,6 +971,7 @@ function offline(e) {
           action('Try again', route, { kind: 'primary' }),
           button('Try the demo', () => setMode('demo')),
         ),
+        ownWay(),
       ),
     ),
   );
@@ -1000,7 +1015,7 @@ const appearance = () => [
       }),
       'Show full addresses in lists',
     ),
-    h('p', { class: 'hint' }, 'Payments are always reviewed with the full address.'),
+    h('p', { class: 'hint' }, 'Payments always show the full address.'),
   ),
 ];
 
@@ -1053,36 +1068,16 @@ function connectionSetting() {
 
   const ways = desktop
     ? [
-        [
-          'ours',
-          'Automatic (recommended)',
-          'Your built-in node, with the NoidSafe server and public nodes when it is not ready. The server also helps with the history of your safes.',
-          () => use({}),
-        ],
-        [
-          'only',
-          'Only my built-in node',
-          'Most private. Nothing else is asked, and your list of safes is not synced online.',
-          () => use({ only: true }),
-        ],
+        ['ours', 'Automatic (recommended)', 'Your node first, then our server and public nodes.', () => use({})],
+        ['only', 'Only my built-in node', 'Most private. No online sync.', () => use({ only: true })],
       ]
     : [
-        [
-          'ours',
-          'NoidSafe server (recommended)',
-          'Fast, and your list of safes is synced. Public nodes take over when it cannot be reached.',
-          () => use({}),
-        ],
-        [
-          'only',
-          'Public Parano1d nodes',
-          'Without the NoidSafe server. Your list of safes is not synced online, so keep a backup file.',
-          () => use({ only: true }),
-        ],
+        ['ours', 'NoidSafe server (recommended)', 'Fast. Safes list synced.', () => use({})],
+        ['only', 'Public Parano1d nodes', 'Without our server. No online sync.', () => use({ only: true })],
         [
           'node',
           'My own Parano1d node',
-          'Your node’s RPC address, for people who run one. Your list of safes is not synced online.',
+          'Your node’s RPC address. No online sync.',
           null,
           () =>
             field(
@@ -1097,7 +1092,7 @@ function connectionSetting() {
   ways.push([
     'server',
     'My own NoidSafe server',
-    'For people who run the NoidSafe server themselves.',
+    'If you host NoidSafe yourself.',
     null,
     () =>
       field('Server address', ownServer ? server.get() : '', 'For example https://safe.example.com', testServer, (v) =>
@@ -1111,7 +1106,7 @@ function connectionSetting() {
 
   return setting(
     'Connection',
-    h('p', { class: 'muted' }, 'Where NoidSafe reads the blockchain. None of these can see your key.'),
+    h('p', { class: 'muted' }, 'None of these can see your key.'),
     ways.map(([id, name, note, choose]) =>
       h(
         'label',
@@ -1139,8 +1134,8 @@ function networkSettings() {
   if (!installed)
     return setting(
       'Connection',
-      h('p', {}, 'This website reads the blockchain through the NoidSafe server. It never sees your key.'),
-      h('p', { class: 'muted' }, 'To use public nodes, or a node or server of your own, get the app.'),
+      h('p', {}, 'NoidSafe server. It never sees your key.'),
+      h('p', { class: 'muted' }, 'More choices in the app.'),
       h('div', { class: 'buttons' }, h('a', { class: 'button', href: '/get' }, icon('download'), 'Get the app')),
     );
 
@@ -1166,14 +1161,51 @@ function networkSettings() {
       setting(
         'Built-in node',
         node,
-        h(
-          'p',
-          { class: 'hint' },
-          'Talks to the Parano1d network directly, without our servers. Uses about 2 GB of memory and 1 GB of disk space.',
-        ),
+        h('p', { class: 'hint' }, 'Works without our servers. About 2 GB memory, 1 GB disk.'),
         toggle,
       ),
+    insideNode && insideNodeSetting(),
   ];
+}
+
+const SIZE = (bytes) => (bytes > 1e9 ? `${(bytes / 1e9).toFixed(1)} GB` : `${Math.round(bytes / 1e6)} MB`);
+
+const STAGES = {
+  starting: 'Starting…',
+  headers: 'Catching up: checking the blocks (step 1 of 3)',
+  state: 'Catching up: loading the balances (step 2 of 3)',
+  tip: 'Catching up: the newest blocks (step 3 of 3)',
+  synced: 'Up to date',
+};
+
+/** The node inside the Android app. */
+function insideNodeSetting() {
+  const line = h('p', { class: 'hint', role: 'status' });
+
+  const draw = async () => {
+    const n = await insideNode.status();
+    const peers = n.peers ? `, ${n.peers} connections` : '';
+    if (!insideNode.on()) line.textContent = '';
+    else line.textContent = n.problem || `${STAGES[n.stage] ?? STAGES.starting}${peers}. Uses ${SIZE(n.bytes)}.`;
+  };
+
+  const follow = async () => {
+    await draw().catch(() => {});
+    setTimeout(() => line.isConnected && follow(), 2000);
+  };
+  follow();
+
+  return setting(
+    'Your own node',
+    h('p', { class: 'muted' }, 'Takes over when all servers are down. About 2 GB memory, 1 GB storage.'),
+    h(
+      'label',
+      { class: 'choice' },
+      h('input', { type: 'checkbox', checked: insideNode.on(), onchange: (e) => insideNode.run(e.target.checked) }),
+      'Run my own node',
+    ),
+    line,
+  );
 }
 
 /** Shows a part of the settings as it is. Whatever is pressed in it first leads to the page that adds a wallet. */
@@ -1225,12 +1257,7 @@ function notificationSettings() {
     walletless(),
     setting(
       installed ? 'Notifications' : 'Browser notifications',
-      alerts.possible &&
-        h(
-          'p',
-          { class: 'muted' },
-          'Work while NoidSafe is open, also in a background tab. They show the name of the safe.',
-        ),
+      alerts.possible && h('p', { class: 'muted' }, 'Only while NoidSafe is open.'),
       alerts.possible
         ? choice('Show notifications', alerts.on(), async (e) => {
             const box = e.target;
@@ -1264,9 +1291,7 @@ const updates = appUpdates({
   },
 });
 
-const HOW = desktop
-  ? 'NoidSafe closes for a moment, installs it and opens again. Your wallet stays on this computer.'
-  : 'Android asks you to confirm, and the first time also to allow updates from NoidSafe. Your wallet stays on this phone.';
+const HOW = desktop ? 'NoidSafe restarts. Your wallet stays.' : 'Android asks you to confirm. Your wallet stays.';
 
 const updateButton = () => action('Update now', () => updates.install(), { kind: 'primary', busy: 'Downloading…' });
 
@@ -1356,7 +1381,7 @@ function attention() {
   if (named.length > 3)
     list.push({
       title: `${named.length} new safes found`,
-      text: 'Your address was added to these safes. Dismiss them if you do not know who sent them.',
+      text: 'Unknown sender? Dismiss.',
       actions: () =>
         button('Dismiss all', () => {
           named.forEach(mine.lists.decline);
@@ -1366,7 +1391,7 @@ function attention() {
   for (const r of named)
     list.push({
       title: 'New safe found',
-      text: `Your address was added to “${r.name}”. Dismiss it if you do not know who sent it.`,
+      text: `“${r.name}”. Unknown sender? Dismiss.`,
       actions: () => [
         button('View', () => checkImport(r), 'primary'),
         button('Dismiss', () => {
@@ -1431,9 +1456,9 @@ const howItWorks = () =>
       'ul',
       { class: 'points' },
       [
-        ['clock', 'Groceries? Within the limit, nobody has to be asked'],
-        ['check', 'A bigger bill? If you chose guardians, they can approve it'],
-        ['lock', 'Years later? The same rules, until the end date. Nobody can change them'],
+        ['clock', 'Within the limit: spend freely'],
+        ['check', 'Above it: guardians approve'],
+        ['lock', 'Nobody can change the rules'],
       ].map(([i, t]) => h('li', {}, icon(i), t)),
     ),
   );
@@ -1444,6 +1469,9 @@ async function accountsPage() {
   const demo = mode === 'demo';
 
   const people = Object.entries(store.ownNames(mode)).filter(([a]) => isAddress(a) && a !== status.active);
+  // Safes that name this wallet. Many at once are most likely unwanted, and stay under Notifications.
+  const named = demo || guest() ? [] : mine.lists.waiting();
+  const shared = named.length > 3 ? [] : named;
   // Safes appear at once and fill in as they are read.
   const lines = list.map((r) => {
     const last = demo ? null : store.read(`last.${r.id}`, null);
@@ -1492,7 +1520,6 @@ async function accountsPage() {
   const main = h(
     'div',
     { class: 'stack' },
-    movedNotice(),
     attentionLine(),
     guest() ? mine.welcome() : mine.walletCard(people),
     h(
@@ -1511,22 +1538,31 @@ async function accountsPage() {
         ),
       ),
     ),
+    shared.map((r) =>
+      h(
+        'section',
+        { class: 'card' },
+        h(
+          'div',
+          { class: 'title-row' },
+          h('p', {}, h('strong', {}, `“${r.name}”`), ' was shared with you.'),
+          button('View', () => checkImport(r), 'primary'),
+        ),
+      ),
+    ),
     lines.length
       ? h('section', { class: 'card flush' }, lines)
-      : card(
-          null,
-          null,
-          empty(
-            'wallet',
-            'No safes yet',
-            h(
-              'p',
-              { class: 'muted' },
-              'For the one you would call first, or for yourself in ten years. Create a safe, or add one that was shared with you.',
+      : !shared.length &&
+          card(
+            null,
+            null,
+            empty(
+              'wallet',
+              'No safes yet',
+              h('p', { class: 'muted' }, 'For someone you love, or for yourself later.'),
+              demo && action('Create demo safe', sampleSafe, { kind: 'primary', busy: 'Setting up…' }),
             ),
-            demo && action('Create demo safe', sampleSafe, { kind: 'primary', busy: 'Setting up…' }),
           ),
-        ),
     !demo && !guest() && mine.tokensCard(),
   );
 
@@ -1670,9 +1706,7 @@ function checkImport(r) {
             'p',
             { class: 'notice warn' },
             icon('help'),
-            guest()
-              ? 'Watch only. Never pay into a safe that you did not create.'
-              : 'Your wallet is not in this safe, so you can only watch it. Never pay into a safe that you did not create.',
+            guest() ? 'Watch only. Do not pay into it.' : 'Watch only. Do not pay into it.',
           ),
       rows([
         ['Limit', `${noid(t.limit)} ${periodText(t.period)}`],
@@ -1732,9 +1766,9 @@ const confirmingNote = () =>
       h('strong', {}, arriving() ? 'Deposit pending. ' : `${sentText()} `),
       arriving()
         ? status.height > safe.terms.start + 8
-          ? 'The network is busy. Your money is not lost.'
-          : 'Usually ready within a minute.'
-        : 'This usually takes about a minute.',
+          ? 'Network busy. Your money is safe.'
+          : 'About a minute.'
+        : 'About a minute.',
     ),
   );
 
@@ -1770,7 +1804,7 @@ function lookFor(record, bar, note) {
         store.addState(store.get('node', record.id) ?? record, state);
         toast(`${record.name} was found.`);
       }
-      s.text = state ? 'Found.' : 'No money found. If the safe is new, try again in a minute.';
+      s.text = state ? 'Found.' : 'Nothing found. New safe? Try again in a minute.';
     } catch (e) {
       s.text = explain(e);
     }
@@ -1787,11 +1821,7 @@ function lostCard() {
       'section',
       { class: 'card hand-over stack' },
       h('h2', {}, 'Safe out of sync'),
-      h(
-        'p',
-        {},
-        'The money is still protected. Ask someone in this safe for its code, or open it in NoidSafe for Windows.',
-      ),
+      h('p', {}, 'Your money is safe. Ask a member for the safe code, or open it in the Windows app.'),
     );
 
   const bar = h('i', { style: 'width:0' });
@@ -1811,7 +1841,7 @@ function lostCard() {
     'section',
     { class: 'card hand-over stack' },
     h('h2', {}, 'Syncing safe'),
-    h('p', {}, 'Your money is safe. This safe was used on another device, so we are looking it up.'),
+    h('p', {}, 'Your money is safe. Looking it up…'),
     h('div', { class: 'meter' }, bar),
     note,
     again,
@@ -1844,7 +1874,7 @@ function failedCard() {
     'section',
     { class: 'card hand-over stack' },
     h('h2', {}, 'Safe creation failed'),
-    h('p', {}, 'The payment did not go through. Your money is still in your wallet.'),
+    h('p', {}, 'Not paid. Your money is still in your wallet.'),
     h(
       'div',
       { class: 'buttons' },
@@ -1869,17 +1899,17 @@ const watching = () =>
 const foreignNote = () =>
   mode === 'node' &&
   !madeHere() &&
-  h('p', { class: 'notice warn' }, icon('help'), 'Not created on this device. Pay into it only if you created it.');
+  h('p', { class: 'notice warn' }, icon('help'), 'Not created here. Pay in only if it is yours.');
 
-const watchNote = () =>
-  watching() &&
-  h('p', { class: 'notice warn' }, icon('help'), 'Watch only. Never pay into a safe that you did not create.');
+const watchNote = () => watching() && h('p', { class: 'notice warn' }, icon('help'), 'Watch only. Do not pay into it.');
 
 /** What can be sent at this moment without anybody's approval. */
 const availableNow = () => {
-  const [coin] = view.coins;
+  const [coin] = view.coins; // the one that can pay most now
   return coin ? Math.min(coin.available, coin.amount) : arriving() ? safe.terms.limit : 0;
 };
+/** The most that one payment can take from this deposit. Some stays for network fees. */
+const mostFrom = (coin) => Math.max(0, Math.min(coin.available, coin.amount - MAX_FEE));
 
 function overview() {
   if (view.place === 'failed') return failedCard();
@@ -1917,7 +1947,7 @@ function overview() {
             {},
             h('h2', {}, 'Total balance'),
             arriving() && !view.total ? h('p', { class: 'headline' }, 'Pending') : amount(view.total),
-            view.coins.length > 1 && h('p', { class: 'hint' }, `${view.coins.length} deposits`),
+            view.coins.length > 1 && h('p', { class: 'hint' }, `${view.coins.length} deposits, one limit each`),
           ),
           h(
             'div',
@@ -1950,7 +1980,11 @@ function overview() {
             h(
               'div',
               { class: 'title-row' },
-              h('p', { class: 'headline num' }, `${money(left, 2)} of ${money(t.limit)} NOID available`),
+              h(
+                'p',
+                { class: 'headline num' },
+                `${money(left, 2)} of ${money(t.limit)} NOID available${view.coins.length > 1 ? ' in one payment' : ''}`,
+              ),
               h('span', { class: 'muted' }, resets()),
             ),
             h('div', { class: 'bar' }, bar),
@@ -1972,7 +2006,9 @@ function overview() {
       card(
         'Recent transactions',
         view.history.length > 0 && h('a', { href: link('history'), class: 'more' }, 'View all', icon('right')),
-        view.history.length ? view.history.slice(0, 5).map((x) => brief(x)) : empty('swap', 'No transactions yet'),
+        view.history.length
+          ? view.history.slice(0, 5).map((x) => brief(x))
+          : empty(confirming() ? 'loading' : 'swap', confirming() ? 'Confirming' : 'No transactions yet'),
       ),
     ),
     card(
@@ -2015,7 +2051,7 @@ function handOver(record) {
 
   return {
     title: `Share this safe with ${name}`,
-    text: `As soon as ${name}${signers.length ? ' and the guardians open' : ' opens'} their own NoidSafe, “${record.name}” appears there. You can also send the code yourself.`,
+    text: 'It appears in their NoidSafe. You can also send the code.',
     actions: () => [
       action('Copy code', copy, { kind: 'primary', lead: 'copy' }),
       shareText && action('Share', () => shareText(codeOf(record)), { lead: 'share' }),
@@ -2050,8 +2086,8 @@ function pendingLine(t) {
     ),
     h(
       'span',
-      { class: 'dots', role: 'img', 'aria-label': `${t.stage} of ${n} confirmed` },
-      Array.from({ length: n }, (_, i) => h('i', { class: i < t.stage ? 'on' : null })),
+      { class: 'dots', role: 'img', 'aria-label': `${given(t)} of ${n} approved` },
+      Array.from({ length: n }, (_, i) => h('i', { class: i < given(t) ? 'on' : null })),
     ),
     !done &&
       owns(t.coin.signer) &&
@@ -2084,7 +2120,9 @@ const opened = new Set(); // transactions that stay open when the page is update
 /** The demo's transactions are on no blockchain. */
 const onChain = (...page) => mode !== 'demo' && explorerLink(...page);
 
-const steps = (t) => `${t.stage}/${safe.terms.signers.length}`;
+/** An approval that was just given here counts at once. */
+const given = (t) => t.stage + (t.coin && moving(t) ? 1 : 0);
+const steps = (t) => `${given(t)}/${safe.terms.signers.length}`;
 
 function brief(t, queued = false) {
   const [pic, label] = KIND[t.kind];
@@ -2358,7 +2396,11 @@ function transaction(t, queued, open) {
     ...(queued
       ? safe.terms.signers
           .slice(t.stage)
-          .map((s, i) => ({ what: i === 0 ? 'Waiting for approval' : 'Approves next', by: s, wait: true }))
+          .map((s, i) =>
+            i === 0 && sentNow
+              ? { what: 'Approved, confirming', by: s }
+              : { what: i === (sentNow ? 1 : 0) ? 'Waiting for approval' : 'Approves next', by: s, wait: true },
+          )
       : []),
   ];
 
@@ -2416,8 +2458,7 @@ function transaction(t, queued, open) {
           ],
         ]),
         onChain('tx', t.txid),
-        queued &&
-          h('p', { class: 'hint' }, 'Cannot be cancelled. Without approval, the money is released when the safe ends.'),
+        queued && h('p', { class: 'hint' }, 'Cannot be cancelled.'),
         queued &&
           !ended() &&
           !sentNow &&
@@ -2444,7 +2485,7 @@ function transaction(t, queued, open) {
       h(
         'div',
         { class: 'audit' },
-        h('h3', {}, 'Audit log', t.kind === 'request' && h('span', { class: 'tag' }, icon('check'), steps(t))),
+        h('h3', {}, 'Steps', t.kind === 'request' && h('span', { class: 'tag' }, icon('check'), steps(t))),
         log.length
           ? h(
               'ol',
@@ -2482,7 +2523,7 @@ async function confirmRequest(t) {
       ['Then', next ? `${nameOf(next)} approves` : 'It is paid at once'],
       ['Network fee', noid(seen.fee, 6)],
     ],
-    `Call ${nameOf(safe.terms.beneficiary)} first. If their wallet was stolen, you are the one who can stop it. This cannot be undone.`,
+    `Call ${nameOf(safe.terms.beneficiary)} first. Not sure? Do nothing. No undo.`,
     next ? 'Approved.' : 'Approved and paid.',
     'Approve',
   );
@@ -2573,6 +2614,8 @@ function sendPage() {
   const recipient = h('div', { class: 'stack tight' });
   const value = () => parseMoney(d.amount);
   const large = () => t.signers.length > 0 && value() > t.limit;
+  /** One payment takes its money from one deposit: the fullest for a large amount, otherwise the one that can pay most now. */
+  const source = () => (large() ? [...view.coins].sort((a, b) => b.amount - a.amount)[0] : view.coins[0]);
 
   // Names this person chose come first. The others say where they come from.
   const people = [...new Set([...Object.keys(store.ownNames(mode, safe)), ...Object.keys(safe.names)])]
@@ -2582,6 +2625,7 @@ function sendPage() {
   function drawSide() {
     const v = value();
     const over = large();
+    coin = source();
     const wait = v && !over && v > coin.available;
 
     const step = (pic, title, text, on = true) =>
@@ -2612,14 +2656,14 @@ function sendPage() {
             `Only ${noid(coin.available)} is left. It resets ${coin.resetsAt ? `in ${span(coin.resetsAt - status.height)}` : 'soon'}.`,
           )
         : rows([
-            ['Available limit', noid(coin.available)],
-            ['Total balance', noid(coin.amount)],
+            ['Available limit', noid(Math.min(coin.available, coin.amount))],
+            ['Total balance', noid(view.total)],
           ]),
     );
     recipient.replaceChildren(
       ...(over
         ? [
-            h('strong', {}, 'Recipient'),
+            h('strong', {}, 'To'),
             h(
               'div',
               { class: 'person boxed' },
@@ -2628,15 +2672,18 @@ function sendPage() {
                 'span',
                 {},
                 h('strong', {}, `${nameOf(status.active)} (you)`),
-                h('small', {}, 'Amounts above the limit can only be paid to you.'),
+                h('small', {}, 'Above the limit: only to you'),
               ),
             ),
+            d.to &&
+              d.to !== status.active &&
+              h('p', { class: 'notice warn' }, icon('help'), `Goes to you, not to ${nameOf(d.to)}.`),
           ]
         : [
             h(
               'label',
               {},
-              'Recipient',
+              'To',
               suggest(
                 h('input', {
                   value: d.to,
@@ -2645,6 +2692,7 @@ function sendPage() {
                   autocomplete: 'off',
                   oninput: (e) => {
                     d.to = e.target.value.trim();
+                    problem.textContent = '';
                   },
                 }),
                 people,
@@ -2666,15 +2714,15 @@ function sendPage() {
   };
 
   async function next() {
-    coin = view.coins[0]; // the newest position, in case it changed while typing
+    coin = source(); // the newest position, in case it changed while typing
 
     const v = value();
     const over = large();
     const to = over ? view.built.gates[0].address : d.to;
 
-    if (!v) throw new Error('Enter an amount, for example 6 or 6.5.');
     if (!to) throw new Error('Choose who receives the money.');
     if (!isAddress(to)) throw new Error('Check the recipient. A Parano1d address starts with o1.');
+    if (!v) throw new Error('Enter an amount, for example 6 or 6.5.');
     if (v > t.maxRequest)
       throw new Error(
         t.signers.length
@@ -2682,7 +2730,11 @@ function sendPage() {
           : `This safe never allows more than ${noid(t.limit)} ${periodText(t.period)}.`,
       );
     if (v > coin.amount - MAX_FEE)
-      throw new Error(`The safe has ${noid(coin.amount)}. ${noid(MAX_FEE)} is kept for network fees.`);
+      throw new Error(
+        view.coins.length > 1
+          ? `Up to ${noid(Math.max(0, coin.amount - MAX_FEE))} per payment. Send the rest separately.`
+          : `The safe has ${noid(coin.amount)}. ${noid(MAX_FEE)} is kept for network fees.`,
+      );
     if (!over && v > coin.available)
       throw new Error(
         `Only ${noid(coin.available)} is available within the limit. ${t.signers.length ? `Wait for the reset, or ask your guardians for more than ${noid(t.limit)}.` : 'Wait for the reset.'}`,
@@ -2690,6 +2742,7 @@ function sendPage() {
     const act = { payout: { address: to, amount: v } };
 
     const seen = await net.preview(coin, act).catch((e) => {
+      if (e.offline) throw new Error('Sending from a safe needs internet. Try again when you are back online.');
       throw e.kind === 'underflow' ? new Error('The network fee counts too. Try a slightly smaller amount.') : e;
     });
 
@@ -2738,11 +2791,16 @@ function sendPage() {
         ),
         h(
           'div',
-          { class: 'buttons' },
+          { class: 'title-row' },
+          h(
+            'span',
+            { class: 'hint' },
+            `Up to ${noid(mostFrom(view.coins[0]))}${t.signers.length ? ' without approval' : ''}`,
+          ),
           button(
             'Max',
             () => {
-              d.amount = money(Math.max(0, Math.min(coin.available, coin.amount - MAX_FEE) - 20_000)).replace(/,/g, '');
+              d.amount = money(Math.max(0, mostFrom(view.coins[0]) - 20_000)).replace(/,/g, '');
               first();
               redraw();
             },
@@ -2781,13 +2839,8 @@ function sendPage() {
           ['Remaining balance', noid(seen.retained)],
           ['Limit resets', dayText(seen.resetsAt)],
         ]),
-        over &&
-          h(
-            'p',
-            { class: 'notice warn' },
-            icon('clock'),
-            'Stays locked until every guardian approves. Cannot be cancelled.',
-          ),
+        over && h('p', { class: 'notice warn' }, icon('clock'), 'Needs every guardian. Cannot be cancelled.'),
+        !over && h('p', { class: 'hint' }, 'No undo.'),
         problem,
       ),
       h(
@@ -3022,13 +3075,13 @@ const contactTools = (
 const contactsSetting = () =>
   setting(
     'Address book',
-    h('p', { class: 'muted' }, 'Export your address book for a spreadsheet, or import one. The file is not encrypted.'),
+    h('p', { class: 'muted' }, 'Spreadsheet file, not encrypted.'),
     h('div', { class: 'buttons' }, contactTools()),
   );
 
 /* ---------- assets ---------- */
 function assetsPage() {
-  const now = ended() ? 0 : availableNow();
+  const now = ended() ? 0 : view.coins.reduce((n, c) => n + Math.min(c.available, c.amount), 0) || availableNow();
   const waiting = view.queue.reduce((n, t) => n + t.coin.amount, 0);
   const one = usdText(NOID);
 
@@ -3148,10 +3201,19 @@ function setupPage() {
       'Contract',
       watchNote() || foreignNote(),
       rows([
-        ['Ends at block', t.endHeight.toLocaleString('en-US')],
-        ['Time left', ended() ? 'Ended' : span(t.endHeight - status.height)],
-        ['Contract type', 'Parano1d ABI 3'],
+        ['Ends', ended() ? 'Ended' : dayText(t.endHeight)],
+        ['Time left', ended() ? 'None' : span(t.endHeight - status.height)],
       ]),
+      h('p', { class: 'hint' }, 'Nobody can change these rules.'),
+      h(
+        'details',
+        { class: 'more' },
+        h('summary', {}, 'Technical details'),
+        rows([
+          ['Ends at block', t.endHeight.toLocaleString('en-US')],
+          ['Contract type', 'Parano1d ABI 3'],
+        ]),
+      ),
       h(
         'div',
         { class: 'person boxed' },
@@ -3159,7 +3221,6 @@ function setupPage() {
         copyButton(view.built.address),
       ),
       onChain('address', view.built.address),
-      h('p', { class: 'hint' }, 'Nobody can change these rules.'),
     ),
   );
 }
@@ -3172,7 +3233,7 @@ function dataPage() {
     settingTabs('data'),
     setting(
       'Share safe',
-      h('p', { class: 'muted' }, 'For everyone in this safe. It shows the rules and balance, and cannot move money.'),
+      h('p', { class: 'muted' }, 'Shows rules and balance. Cannot move money.'),
       h(
         'div',
         { class: 'buttons' },
@@ -3192,23 +3253,23 @@ function dataPage() {
         h('summary', {}, 'Show code'),
         h('textarea', { readonly: true, 'aria-label': 'Safe code', value: code }),
       ),
-      mode === 'node' && h('p', { class: 'hint' }, 'They choose Add existing safe and paste the code.'),
+      mode === 'node' && h('p', { class: 'hint' }, 'They paste it under Add existing safe.'),
     ),
     contactsSetting(),
     needsWallet(
       away(),
       setting(
-        'Remove from this device',
-        h('p', { class: 'muted' }, 'Only takes it off your list. The money stays in the safe.'),
+        'Remove safe',
+        h('p', { class: 'muted' }, 'The money stays in the safe.'),
         h(
           'div',
           { class: 'buttons' },
           button(
-            'Remove safe',
+            'Remove from my list',
             () =>
               openDialog(
                 `Remove ${safe.name}?`,
-                h('p', {}, 'Copy its code first. Without it you cannot find this safe again.'),
+                h('p', {}, 'Copy its code first. You need it to add the safe again.'),
                 button('Cancel', closeDialog),
                 button(
                   'Remove',
@@ -3492,7 +3553,7 @@ function createPage() {
   const STEPS = [
     [
       'Name and recipient',
-      'The recipient can spend up to the limit.',
+      'Who can spend?',
       () => [
         h('label', {}, 'Safe name', text('name', { maxlength: 40, placeholder: 'Name' })),
         who(d.spender, 'Recipient', 'Choose an account or a contact, or paste an address.'),
@@ -3504,7 +3565,7 @@ function createPage() {
     ],
     [
       'Amount and spending limit',
-      'The limit is calculated from the amount and duration.',
+      'Change the suggested limit if you like.',
       () => {
         const limit = limitBox();
 
@@ -3537,7 +3598,7 @@ function createPage() {
                 'NOID',
               ),
               worth,
-              h('small', { class: 'usd' }, `You have ${noid(status.balance)}`),
+              h('small', { class: 'usd' }, `You have ${mine.haveText()}. No refund later.`),
             ),
             h(
               'label',
@@ -3617,7 +3678,7 @@ function createPage() {
     ],
     [
       'Guardians',
-      'Guardians approve amounts above the limit.',
+      'Who approves larger amounts?',
       () => [
         pick('guards', d.guards === true, 'Add guardians', 'Every guardian must approve.', () => {
           d.guards = true;
@@ -3656,7 +3717,7 @@ function createPage() {
                 'Add guardian',
               ),
             ),
-          h('p', { class: 'hint' }, 'If one never answers, larger amounts stay locked until the end.'),
+          h('p', { class: 'hint' }, 'No answer means no approval.'),
         ],
         h('hr'),
         h('h3', {}, 'Remaining funds go to'),
@@ -3690,7 +3751,7 @@ function createPage() {
     ],
     [
       'Review',
-      'A safe cannot be changed after it is created.',
+      'No changes after this.',
       () => {
         const r = collect();
         const t = r.terms;
@@ -3708,7 +3769,14 @@ function createPage() {
             ['Remaining funds go to', full(t.recovery)],
             ['Ends', dayText(t.endHeight)],
           ]),
-          h('p', { class: 'notice warn' }, icon('lock'), 'You cannot take this money back.'),
+          h(
+            'p',
+            { class: 'notice warn' },
+            icon('lock'),
+            status.addresses.some((a) => a.address === t.beneficiary)
+              ? 'Locked in these rules until the end date.'
+              : 'You cannot take this money back.',
+          ),
         ];
       },
       () => {},
@@ -3848,7 +3916,7 @@ async function walletStatus() {
 }
 
 async function follow() {
-  if (front()) return;
+  if (isFront(location)) return;
   // Follow the real network, but never redraw while someone is typing, reading a menu or reviewing.
   const [page, , tab = 'home'] = parts();
   const id = inSafePage();
@@ -3857,7 +3925,7 @@ async function follow() {
     mode !== 'node' ||
     document.hidden ||
     !status ||
-    ['new', 'wallet', 'connect', 'restore', 'start', 'help', 'get'].includes(page) ||
+    ['new', 'wallet', 'welcome', 'restore', 'start', 'help', 'get'].includes(page) ||
     $('dialog').open ||
     $('unlock').open ||
     document.querySelector('details.menu[open]') ||
@@ -3873,7 +3941,7 @@ async function follow() {
 
     if (turn !== ticket || $('dialog').open || secretShown()) return;
     const waited = tab === 'send' && view && !view.coins.length && position?.coins.length > 0; // the Send page was waiting for this
-    const changed = stale || viewKey(position, s) !== viewKey(view, status);
+    const changed = stale || behind || viewKey(position, s) !== viewKey(view, status);
     status = s;
     safe = record;
     view = position;
@@ -3881,6 +3949,7 @@ async function follow() {
     remember();
     if (waited) return drawSafe(tab);
     if (!TYPING.has(tab) && (changed || (id && tab === 'home'))) {
+      behind = false;
       if (id) drawSafe(tab);
       else if (page === 'todo') {
         if (todoKey() !== todoShown) frame(todoPage());

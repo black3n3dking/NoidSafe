@@ -6,7 +6,7 @@ on:
 permissions: {}
 concurrency: release
 env:
-  SERVER: https://noidsafe.com
+  SERVER: https://app.noidsafe.com
 jobs:
   test:
     permissions:

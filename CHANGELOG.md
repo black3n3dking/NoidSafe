@@ -1,5 +1,33 @@
 # Changelog
 
+## 2.3.6 (25 December 2026)
+
+### Added
+
+- The Android app has a Parano1d node inside. It is off until you choose “Run my own node” in Settings, Network. Then it runs while the app is open, and answers when neither our server nor the public nodes do.
+- Two devices without internet can pay each other by scanning only. The payer scans the Receive code and signs, and the receiver scans the payment. No file is needed.
+- Scan on Home recognises addresses, requests and payments by itself.
+- A safe that somebody shared with you shows up on Home, above your own.
+- A payment request can be shared or copied as text.
+- Help explains what a safe and a guardian are, and how to get NOID.
+
+### Fixed
+
+- A safe with more than one deposit shows what one payment can really take, and larger amounts use the fullest deposit.
+- Paying into a safe says that the new deposit has its own limit, which the recipient can spend as well.
+- Right after a payment, Send shows how much is ready in about a minute, instead of 0 NOID.
+- The password field fills the Unlock window.
+- An approval counts at once, and the page no longer waits for a reload.
+
+### Changed
+
+- noidsafe.com is a single page about NoidSafe. The wallet, the demo, Help and “Get the app” are all on app.noidsafe.com, and links to the old pages lead there.
+- The first page of the wallet shows only the ways in: create, import, unlock, or continue as a guest.
+- The Windows and Android apps use app.noidsafe.com as their server.
+- Texts are much shorter everywhere, and hints no longer sit in coloured boxes.
+- Send works offline without asking first. Nothing is signed before you press Sign.
+- Guides for hosting and releasing are in a folder of their own.
+
 ## 2.3.5 (25 December 2026)
 
 ### Added

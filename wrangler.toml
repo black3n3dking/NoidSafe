@@ -1,11 +1,5 @@
-# The whole website on Cloudflare Workers. Connect this repository in Cloudflare, and every push to main updates it.
-# Before the first time:
-#   1. The Workers Paid plan, because checking a signed card takes more computing time than the free one allows.
-#   2. An R2 bucket called noidsafe-lists. Leave public access off: it holds the sealed lists.
-#   3. Your own domain in the same Cloudflare account, and its name under `routes`.
-#   4. A spending alert, also for R2. The limits below are for each visitor, not for everybody together.
-#   5. In Cloudflare the Worker is called noidsafe as well, its root directory is that of the repository, and only main is built.
-#   6. "Always Use HTTPS" for the domain.
+# The whole website on Cloudflare Workers.
+# How to set it up: docs/HOSTING.md.
 # This file holds no keys, and none belong in it.
 name = "noidsafe"
 main = "hosting/cloudflare/index.js"
@@ -15,13 +9,13 @@ preview_urls = false
 # Every push sets the Worker's domains to exactly this list, so one that is only added in the dashboard disappears again.
 # The Worker sends www on to the plain address, because a browser keeps wallets apart for each address.
 routes = [
-  { pattern = "noidsafe.com", custom_domain = true }, # the front page, and the server of the Windows and Android apps
-  { pattern = "app.noidsafe.com", custom_domain = true }, # the wallet
+  { pattern = "noidsafe.com", custom_domain = true }, # the front page, and the server of apps up to version 2.2.9
+  { pattern = "app.noidsafe.com", custom_domain = true }, # the wallet, and the server of the Windows and Android apps
   { pattern = "www.noidsafe.com", custom_domain = true },
 ]
 
 [vars]
-# Parano1d nodes, tried in order. Put your own first if you run one.
+# Parano1d nodes, tried in order.
 NOID_RPC = "https://rpc1.no1dwallet.tech,https://rpc2.no1dwallet.tech"
 
 [assets]

@@ -1,8 +1,18 @@
 # NoidSafe security
 
-Found a problem? Write to info@noidsafe.com and please give us time to fix it before telling others. Never send recovery words.
+Found a problem? Write to info@noidsafe.com and allow time for a fix before telling others. Never send recovery words.
 
 **No outside expert has audited NoidSafe yet.** Everything below comes from the project's own tests. Until an independent audit is done, only put in what you can afford to lose.
+
+## In short
+
+| | |
+| --- | --- |
+| Your key | Stays on your device, encrypted |
+| Rules of a safe | On the blockchain. Nobody can change them, also not us |
+| Our server | Cannot move money or open your list of safes |
+| Stolen wallet | Costs that wallet, and up to the limit of its safes each period |
+| Largest amounts | Use the Windows app |
 
 ## If one account is hacked
 
@@ -44,19 +54,20 @@ Safe's contracts were not what failed in the Bybit theft of February 2025. Attac
 
 The key is encrypted with your password (AES-256-GCM, PBKDF2-SHA256 with 600,000 rounds, the OWASP recommendation) and never leaves the device. Common passwords, simple patterns and single words are refused, but no list catches every weak one, so use three or four random words. Locking also ends whatever the wallet was working on, and clears the key from memory. The wallet locks after ten quiet minutes, or the time you choose from one minute to an hour, also when the device slept meanwhile. Windows and Android keep the recovery phrase out of screenshots.
 
-**An address of its own.** The wallet is on app.noidsafe.com. Browsers keep it apart from the front page on noidsafe.com, so a fault there cannot reach a wallet. A wallet made on noidsafe.com before this change stays there until its owner moves it.
+**An address of its own.** The wallet is on app.noidsafe.com. Browsers keep it apart from noidsafe.com, which is a single page about NoidSafe, so a fault there cannot reach a wallet.
 
 **Several wallets on one device.** Each has its own password, and only one is in use. The keys of the others stay encrypted. Their safes and contacts are stored on the device like those of the wallet in use, and are shown once that wallet is chosen. Whoever can use the device can see the first and last characters of each wallet's address, can choose a locked wallet and then see its safes, and can remove a wallet. So a recovery phrase that is written down matters as much as before.
 
-**The Android app** carries all its code. Its web view loads pages only from inside the app, accepts only https, and opens every other link in the phone's browser. Other apps cannot draw over it, and the phone's backup leaves it out. For questions to nodes there is one small bridge to the phone's own network code. It only passes on text, does not follow redirects, stops after 8 MB, and cannot reach a key.
+**The Android app** carries all its code. Its web view loads pages only from inside the app, accepts only https, and opens every other link in the phone's browser. Other apps cannot draw over it, and the phone's backup leaves it out. For questions to nodes there is one small bridge to the phone's own network code. It only passes on text, does not follow redirects, stops after 8 MB, and cannot reach a key. The node inside the app is off until you switch it on. It is a program of its own that answers only on the phone itself. Other apps on the phone could ask it about the public blockchain, or stop it. It has no key to give away, and the app checks its answers like those of any other node.
 
 ## Payments without internet
 
+- **Never by itself.** Without a connection, the review says that you are offline. Nothing is signed before you press Sign.
 - **They are a promise until a block has them.** The receiver's device checks the signature and the amount, but only the network knows whether the money is still there. A dishonest payer can spend it elsewhere first. The app says so on the screen, and never adds such a payment to the balance.
 - A signed payment fits only the current stretch of 144 blocks, so it is worthless after 72 minutes at most.
 - A request can contain false network data. Then the payment is invalid and no money moves. The payer's device compares the block number with its clock and with what it saw last, and shows the fee before signing.
 - The payer's own device does not use the same coins again until the payment is settled or over.
-- The payment file holds no key. Whoever gets it can only send that one payment, to the person it names.
+- The payment, as a moving code or a file, holds no key. Whoever gets it can only send that one payment, to the person it names.
 - The camera is used only while a code is being scanned. The pictures never leave the device.
 
 ## What protects your privacy
@@ -64,7 +75,7 @@ The key is encrypted with your password (AES-256-GCM, PBKDF2-SHA256 with 600,000
 - **Your list of safes, accounts and contacts** is encrypted on your device (AES-256-GCM) with a key made from your recovery phrase, before it is stored online. The server keeps it under the hash of a second secret, also made from the words, so nobody who copies the storage can look up whose it is. Switching this off in Wallet settings deletes the online copy. Do that on each of your devices, because another one that still keeps the list online puts it back.
 - **Telling others about a safe.** Your app seals the safe's code for each person it names (X25519, AES-256-GCM). Their public key is on a card, signed by their own wallet in a form that no payment has. Your app checks it, so neither the server nor a stranger can put a different key in its place. A new safe is only added after the person has agreed, and a note cannot change a safe that is already there. Anybody who knows an address can ask whether it has a card, and so whether it uses NoidSafe.
 - **What a server can still see:** the internet address of a visitor, the wallet addresses the app asks the blockchain about, the rules of the safes in your list (for whom, how much, until when, which guardians), and how often. With browser notifications switched on, the app asks about each safe once a minute, also from a background tab. While you use it, it could also connect your list with your addresses, though it cannot open the list. When a page is loaded again, the server also sees which page it is, and for a safe the last eight characters of its address. Our code writes no log of any of this. The website runs on Cloudflare, which handles all its traffic and could see the same. It passes the questions about the blockchain on, without your internet address, to two public nodes that others run (`rpc1` and `rpc2.no1dwallet.tech`). We cannot promise what Cloudflare or they record. It also asks CoinGecko for the price, which says nothing about you, and `tradedata.parano1d.org` for the name of a token you hold, without saying who asks.
-- **The apps can do without our server,** and then others see your internet address instead. The Windows app asks the two public nodes, CoinGecko and the token-name site directly whenever its own node or our server is not ready or is slow. Even when its own node is ready, it also asks our server for the history of your safes, because a computer that was switched off has gaps. With “Only my built-in node” it asks nobody else. The Android app asks our server first. It asks those same places directly when our server is slow, busy or gone, or when you choose “Public Parano1d nodes”. With a node of your own, that node takes the place of the public ones.
+- **The apps can do without our server,** and then others see your internet address instead. The Windows app asks the two public nodes, CoinGecko and the token-name site directly whenever its own node or our server is not ready or is slow. Even when its own node is ready, it also asks our server for the history of your safes, because a computer that was switched off has gaps. With “Only my built-in node” it asks nobody else. The Android app asks our server first. It asks those same places directly when our server is slow, busy or gone, or when you choose “Public Parano1d nodes”. With a node of your own, that node takes the place of the public ones. The node inside the app, once you switch it on, connects to other Parano1d nodes, so they see your internet address. Your balance is looked up on the phone, so they do not learn your addresses that way.
 - **The apps look for updates on GitHub** twice a day, so GitHub sees your internet address and that you use NoidSafe. Settings, Updates switches this off, and it is off while an app uses only nodes. Nothing is installed before you press the button. An update must carry our signature: on Windows it is made with a separate update key and names the version, so an old version cannot be passed off as a new one. On Android it must be the signature of the installed app, which the phone itself checks again.
 - **Links to the block explorer** open `noidexplorer.org`, an independent website. It sees your internet address and which transaction or address you looked at, but only when you follow the link.
 - **On your own device** the list is not encrypted, because the app shows it before you type your password, and also after you lock the wallet by hand. Lock the device itself.
@@ -87,6 +98,7 @@ The key is encrypted with your password (AES-256-GCM, PBKDF2-SHA256 with 600,000
 | `app/test/cloudflare.test.js`: the Cloudflare Worker, foreign websites, limits, private methods                                                                | All refused                                                                                                                                 |
 | `app/test/backup.test.js`: our server busy, silent or gone in the Android app | Nodes take over, and an honest refusal is never asked twice |
 | `app/test/wallets.test.js`: several wallets on one device, with the window closed after every single step of a change | No wallet lost, nothing mixed |
+| `app/test/moving.test.js`: a payment as moving codes, with missed, broken and foreign ones in between | Arrives whole, or not at all |
 | Known holes in all third-party packages (OSV database)                                                                                                         | None. Four are no longer maintained: `bincode`, which comes with Parano1d's code, and three `zbus`/`zvariant` packages that only Linux uses |
 
 Run them with `cd app && npm test`.
@@ -99,7 +111,7 @@ Run them with `cd app && npm test`.
 - **The website can only be as honest as its server,** and whoever controls our GitHub or Cloudflare account controls the website. `hosting/verify-site.mjs` compares the live site with this source. Use the Windows app for larger amounts, or the Android app, which carries its own code too.
 - **Strangers can send you false notes.** Anybody who knows your address can fill your inbox, which delays real invitations. The app throws false notes away, senders try again, and a safe code always works.
 - **The online list depends on a server.** If ours is gone, the list is still on your devices, and any of them fills a new server again. Whoever wants a copy of their own can save a backup file.
-- **The Windows installer is not signed** with a publisher certificate yet, so Windows shows a warning. The Android app is signed with our own key, so a phone only accepts updates made with the same one. The signing keys of both apps are kept offline, and may also be stored as secrets on GitHub, where only the release workflow on `main` can use them. So whoever takes over our GitHub account could send out a false update. Check the download on the website under “Get the app”, and for larger amounts compare its SHA-256 with `app/public/js/downloads.js` in the public source as well, or check its signed proof of origin (see Release in the README). A website that was tampered with could show a false one.
+- **The Windows installer is not signed** with a publisher certificate yet, so Windows shows a warning. The Android app is signed with our own key, so a phone only accepts updates made with the same one. The signing keys of both apps are kept offline, and may also be stored as secrets on GitHub, where only the release workflow on `main` can use them. So whoever takes over our GitHub account could send out a false update. Check the download on the website under “Get the app”, and for larger amounts compare its SHA-256 with `app/public/js/downloads.js` in the public source as well, or check its signed proof of origin (see [Releasing](docs/RELEASING.md)). A website that was tampered with could show a false one.
 - Parano1d itself is young. A fault in the network would affect every safe on it.
 
 ## Before large sums

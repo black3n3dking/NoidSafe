@@ -2,7 +2,7 @@
 import { SERVER } from './config.js';
 import { heightCheck } from './clock.js';
 import { createGateway } from './gateway.js';
-import { either, nodeTransport, remoteProver, withBackup } from './network.js';
+import { either, lastResort, nodeTransport, remoteProver, withBackup } from './network.js';
 import { workerSigner } from './signer.js';
 
 const native = globalThis.__TAURI__?.core;
@@ -227,9 +227,9 @@ export const ownNode = phone && {
   set: (v) => (v ? localStorage.setItem('noidsafe.node', v) : localStorage.removeItem('noidsafe.node')),
 };
 
-function phoneNodes() {
-  const own = ownNode.get();
-  const { call } = createGateway({ nodeUrls: own ? [own] : PUBLIC, shared: false, fetcher: phoneFetch });
+/** Asks these nodes with the phone's own network code. */
+function phoneNodes(nodeUrls, fetcher = phoneFetch) {
+  const { call } = createGateway({ nodeUrls, shared: false, fetcher });
   return nodeTransport({
     fetcher: async (_, { body }) => {
       const answers = await Promise.all(JSON.parse(body).map((c) => call(c)));
@@ -246,7 +246,33 @@ export async function testNode(url) {
 }
 export const testServer = (base) => nodeTransport({ base })('getContractProtocol', []);
 
-const phoneGateway = phone && (remote ? withBackup(remote, phoneNodes()) : phoneNodes());
+/** The node inside the Android app. Off until somebody switches it on, and then it runs while the app is open. */
+export const insideNode = phone && {
+  on: () => localStorage.getItem('noidsafe.inside') === 'yes',
+  status: async () => (await askPhone((id) => phone.nodeStatus(id))).json(),
+  run: (on) => {
+    if (on) localStorage.setItem('noidsafe.inside', 'yes');
+    else localStorage.removeItem('noidsafe.inside');
+    phone.runNode(on);
+  },
+};
+if (insideNode) phone.runNode(insideNode.on());
+
+function withInside(others) {
+  let seen = { at: 0, ready: false };
+  return lastResort(others, {
+    ask: phoneNodes(['https://node.inside'], (_, { body }) => askPhone((id) => phone.askNode(id, body))),
+    ready: async () => {
+      if (insideNode.on() && Date.now() - seen.at > 2000)
+        seen = { at: Date.now(), ready: (await insideNode.status().catch(() => ({}))).stage === 'synced' };
+      return insideNode.on() && seen.ready;
+    },
+  });
+}
+
+const nodes = phone && phoneNodes(ownNode.get() ? [ownNode.get()] : PUBLIC);
+const away = phone && (remote ? withBackup(remote, nodes) : nodes);
+const phoneGateway = phone && Object.assign(withInside(away), { resting: away.resting });
 
 export const gateway = !desktop
   ? phoneGateway || remote

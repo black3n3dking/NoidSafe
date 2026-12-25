@@ -1,0 +1,32 @@
+# How it works
+
+The rules are in [`app/public/js/safe.js`](../app/public/js/safe.js): one contract for the safe and one small contract per guardian, chained.
+
+- Up to the limit, money goes anywhere without approval. Network fees count toward the limit.
+- Above the limit, money can only go to the first guardian's contract, then the next, then to the person the safe is for.
+- The next reset height is stored in the slot number of the change, four blocks per slot. A signed payment therefore stays valid for about ten minutes, and a safe can run for 50 years.
+- After the end date, the person chosen for it collects what is left.
+
+The app works out every contract address and result itself and compares them with the network's answers before anything is signed. The recipient, amount and fee are read back from the finished transaction and compared with what you asked for. The current block is checked against the clock, or against your own node.
+
+**Reaching the blockchain** ([`platform.js`](../app/public/js/platform.js)).
+
+| | First | When that does not answer | In Settings, Network |
+| --- | --- | --- | --- |
+| Website | The server it came from | “Offline”, with what was last seen | No choice |
+| Windows | The NoidSafe server until the built-in node has caught up, then the node | The other of the two, and public nodes. The NoidSafe server also fills gaps in the history of a safe | Only the built-in node, or a NoidSafe server of your own |
+| Android | The NoidSafe server | Public nodes, or your own node, and last the node inside the app if it is switched on. Signing then happens on the phone alone | Public nodes, a node of your own, or a NoidSafe server of your own |
+
+**The node inside the Android app** ([`Node.java`](../android/src/app/noidsafe/Node.java)) is Parano1d's own node, built for phones. It is off by default and is switched on in Settings, Network. It then runs while the app is open, and stops a minute after the app has left the screen. It answers once it has caught up, and only when neither the server nor a node outside does. It mines nothing, accepts no connections from outside and never gets a key of yours.
+
+Whichever of them answers can only show something wrong or nothing. It never gets a key, and the checks above are the same.
+
+**Several wallets on one device** ([`store.js`](../app/public/js/store.js)). One wallet is in use. The others are kept as they are, each with its own safes and contacts, and its key encrypted with its own password. A change of wallets is written down before it starts, so a closed window cannot lose one.
+
+**The list of safes** ([`lists.js`](../app/public/js/lists.js)) is encrypted on the device with a key made from the recovery phrase, and stored in a place that only those words can name. To tell the others in a safe about it, the app seals its code with their public key, which they have signed with their own wallet. The server ([`app/lists.js`](../app/lists.js)) only passes sealed boxes on.
+
+A safe's address changes with every payment. If every record is lost, the Windows app finds it again from its rules and the blockchain. To make that possible, NoidSafe rounds each payment's use of the limit to 0.01 NOID through the network fee, and keeps the change near the slot of the next reset ([`find.js`](../app/public/js/find.js)).
+
+**Payments without internet** ([`offline.js`](../app/public/js/offline.js)). When a payment cannot reach the network, the review says so, and Sign signs it on the device, with what it last saw of the network or with what the request of the receiver says. The signed payment, about 90 KB, is shown as a series of QR codes ([`moving.js`](../app/public/js/moving.js)). The receiver's camera collects them in any order, and missed ones do not matter. It can also be handed over as a file. Whoever is online first sends it. It fits only the current stretch of 144 blocks, so at most 72 minutes. No node is involved: a node also needs the internet to do anything.
+
+**Two addresses** ([`place.js`](../app/public/js/place.js)). noidsafe.com is a single page that explains NoidSafe. Every other page, and every wallet, is on app.noidsafe.com. On any other address, such as a server of your own, both are in one place.

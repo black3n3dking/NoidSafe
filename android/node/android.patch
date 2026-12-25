@@ -1,0 +1,97 @@
+--- a/noid_node/Cargo.toml
++++ b/noid_node/Cargo.toml
+@@ -89,7 +89,7 @@
+ # indefinitely, causing 3-4 GB RSS on full nodes. jemalloc returns memory to
+ # the OS aggressively via background threads (dirty_decay_ms=1000).
+ 
+-[target.'cfg(unix)'.dependencies]
++[target.'cfg(all(unix, not(target_os = "android")))'.dependencies]
+ tikv-jemallocator = { version = "0.6", features = ["background_threads"] }
+ 
+ [dev-dependencies]
+--- a/noid_node/src/main.rs
++++ b/noid_node/src/main.rs
+@@ -26,7 +26,8 @@
+ // within dirty_decay_ms (default 10 000 ms) via a background reclaim thread.
+ // This keeps the node's RSS proportional to actual working set size.
+ // ---------------------------------------------------------------------------
+-#[cfg(unix)]
++// Android has its own allocator, which also returns memory.
++#[cfg(all(unix, not(target_os = "android")))]
+ #[global_allocator]
+ static ALLOC: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;
+ 
+--- a/noid_p2p/src/network.rs
++++ b/noid_p2p/src/network.rs
+@@ -3734,14 +3734,22 @@
+     let protocol_id = topics.protocol_id.clone();
+     let network_profile = NetworkProfile::for_proof_bank(history_proof_bank_id);
+     let public_relay_enabled = !public_addresses.is_empty();
+-    let mut swarm = SwarmBuilder::with_existing_identity(identity)
++    let swarm = SwarmBuilder::with_existing_identity(identity)
+         .with_tokio()
+         .with_tcp(
+             tcp::Config::default().nodelay(true),
+             noise::Config::new,
+             yamux::Config::default,
+-        )?
+-        .with_dns()?
++        )?;
++    // Android has no /etc/resolv.conf. The embedded seeds are still found with the phone's own lookup.
++    #[cfg(target_os = "android")]
++    let swarm = swarm.with_dns_config(
++        libp2p::dns::ResolverConfig::cloudflare(),
++        libp2p::dns::ResolverOpts::default(),
++    );
++    #[cfg(not(target_os = "android"))]
++    let swarm = swarm.with_dns()?;
++    let mut swarm = swarm
+         // Relay client transport: enables dialling and listening through relay
+         // nodes.  The relay::client::Behaviour is wired here by the builder
+         // and passed into NodeBehaviour::new() via the closure below.
+--- a/noid_node/src/wallet/keystore.rs
++++ b/noid_node/src/wallet/keystore.rs
+@@ -183,7 +183,15 @@
+         file.sync_all()?;
+         drop(file);
+ 
+-        match std::fs::hard_link(&tmp, &self.path) {
++        // Android allows no hard links. The folder belongs to one app, and only one node runs in it.
++        #[cfg(target_os = "android")]
++        let published = match self.path.symlink_metadata() {
++            Ok(_) => Err(std::io::ErrorKind::AlreadyExists.into()),
++            Err(_) => std::fs::rename(&tmp, &self.path),
++        };
++        #[cfg(not(target_os = "android"))]
++        let published = std::fs::hard_link(&tmp, &self.path);
++        match published {
+             Ok(()) => {}
+             Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                 return Err(KeystoreError::AlreadyExists(self.path.clone()));
+--- a/noid_chain/src/storage/snapshot_staging.rs
++++ b/noid_chain/src/storage/snapshot_staging.rs
+@@ -997,10 +997,20 @@
+ 
+         // `hard_link` publishes a fully synced inode atomically and, unlike
+         // `rename`, cannot replace an existing final name.
+-        fs::hard_link(&temporary, &final_path)
+-            .map_err(|error| SnapshotStagingError::io("publish staged segment", error))?;
+-        fs::remove_file(&temporary)
+-            .map_err(|error| SnapshotStagingError::io("remove temporary segment link", error))?;
++        // Android allows no hard links. The folder belongs to one app, and only one node runs in it.
++        #[cfg(target_os = "android")]
++        match final_path.symlink_metadata() {
++            Ok(_) => Err(std::io::ErrorKind::AlreadyExists.into()),
++            Err(_) => fs::rename(&temporary, &final_path),
++        }
++        .map_err(|error| SnapshotStagingError::io("publish staged segment", error))?;
++        #[cfg(not(target_os = "android"))]
++        {
++            fs::hard_link(&temporary, &final_path)
++                .map_err(|error| SnapshotStagingError::io("publish staged segment", error))?;
++            fs::remove_file(&temporary)
++                .map_err(|error| SnapshotStagingError::io("remove temporary segment link", error))?;
++        }
+         sync_directory(directory)?;
+         Ok(())
+     })();

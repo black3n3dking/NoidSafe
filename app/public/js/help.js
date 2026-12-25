@@ -11,7 +11,7 @@ const SOURCE = 'https://github.com/black3n3dking/NoidSafe';
 const DOCS = 'https://docs.parano1d.org/getting-started/wallet';
 
 /** Below every page. The Windows app opens no websites, so it shows only what works there. */
-export function footer({ settings = true } = {}) {
+export function footer({ settings = true, help = '/help' } = {}) {
   const web = (label, path, ...lead) =>
     h('a', { href: SOURCE + path, target: '_blank', rel: 'noopener' }, ...lead, label);
 
@@ -37,7 +37,7 @@ export function footer({ settings = true } = {}) {
     !desktop && web('License', '/blob/main/LICENSE'),
     !desktop && h('a', { href: EXPLORER, target: '_blank', rel: 'noopener noreferrer' }, 'Block explorer'),
     settings && h('a', { href: '/wallet/appearance' }, 'Preferences'),
-    h('a', { href: '/help' }, 'Help'),
+    h('a', { href: help }, 'Help'),
     mail,
     desktop ? h('span', {}, `v${VERSION}`) : web(`v${VERSION}`, '', icon('github')),
   );
@@ -47,76 +47,53 @@ const TOPICS = [
   [
     'Safes',
     [
-      ['When can I use a new safe?', 'Usually within a minute, once the network has confirmed it.'],
-      [
-        'How does the recipient add the safe?',
-        'The safe shows up in their NoidSafe by itself. They open the notification, choose View, then Add safe. If it does not show up, send them the safe’s code.',
-      ],
-      ['Why can I not take the full limit in one payment?', 'The network fee counts toward the limit too.'],
-      [
-        'How do I send more than the limit?',
-        'Send the larger amount, and each guardian approves it in turn. Without guardians it is not possible.',
-      ],
-      ['What happens at the end date?', 'The person named in the safe can collect the remaining funds.'],
+      ['What is a safe?', 'Money with a spending limit. Nobody can change the rules.'],
+      ['What is a guardian?', 'Approves larger payments. Can never take money.'],
+      ['How do I send more than the limit?', 'Send it. Every guardian must approve.'],
+      ['How does the recipient add the safe?', 'It appears by itself: View, then Add safe. Or send them the code.'],
+      ['Can I add money later?', 'Yes. Each deposit has its own limit, so more can be spent.'],
+      ['When is a new safe ready?', 'After about a minute.'],
+      ['Why not the full limit in one payment?', 'The network fee counts too.'],
+      ['What happens at the end date?', 'The chosen person collects what is left.'],
+      ['Can I change or cancel a safe?', 'No. Try the demo first.'],
     ],
   ],
   [
     'Security',
     [
-      ['Can I change or cancel a safe?', 'No. Try demo mode or a small amount first.'],
+      ['I lost my device', 'Import wallet with your recovery phrase. Sync off? Add your backup file.'],
+      ['I forgot my password', 'Import with your recovery phrase and set a new one.'],
       [
-        'What if I lose my device?',
-        'Choose “Import wallet” on another device and enter your recovery phrase. If online sync was off, add your backup file too.',
+        'I lost my recovery phrase',
+        'Back up again now: Settings, Backup. Without password and device, the wallet is gone.',
       ],
       [
-        'Recovery phrase, backup file, safe code or address?',
-        'Recovery phrase: full access to your wallet, never share it. Backup file: your list of safes. Safe code: shares one safe. Address: receives funds.',
-      ],
-      ['Why do I have to confirm my recovery phrase again?', 'To make sure you still have it.'],
-      [
-        'What if my wallet is stolen?',
-        'What is in the wallet, and up to the limit from your safes, again each time it resets. Move your wallet’s money to a new wallet at once, and tell your guardians to approve nothing. A safe cannot be moved.',
+        'My wallet was stolen',
+        'Move your money to a new wallet at once. Tell your guardians to approve nothing. The thief can still spend up to each safe’s limit.',
       ],
       [
-        'Can NoidSafe see my safes?',
-        'We cannot open your list. But our server, and the public nodes behind it, see which addresses and safes your app asks about. The Windows app can use only its own node instead.',
+        'Phrase, file, code, address?',
+        'Phrase: full access, never share. File: your safes list. Code: shares one safe. Address: to get paid.',
       ],
-      [
-        'What if I forget my password?',
-        'Restore the wallet with your recovery phrase and set a new password. We cannot reset it.',
-      ],
-      [
-        'What if I lose my recovery phrase?',
-        'With your device and password, back up again now: Wallet settings, then Backup. Without them, nobody can bring the wallet back.',
-      ],
-      ['What if a guardian does not respond?', 'The limit keeps working. Larger amounts stay locked until the end.'],
-      [
-        'What if NoidSafe shuts down?',
-        'Your safes are on the Parano1d blockchain, not with us. The Windows app works without our servers.',
-      ],
+      ['What can NoidSafe see?', 'Which addresses and safes your app asks about. Never your key or your list.'],
+      ['A guardian does not answer', 'The limit still works. Larger amounts stay locked.'],
+      ['What if NoidSafe shuts down?', 'Your safes are on the blockchain. The apps work without us.'],
+      ['Has NoidSafe been audited?', 'Not yet. Only put in what you can afford to lose.'],
     ],
   ],
   [
-    'Other',
+    'Payments',
     [
+      ['How do I get NOID?', 'Share your address (Receive), mine it, or buy it on an exchange. We never sell NOID.'],
       [
-        'Can I pay without internet?',
-        'Yes. The person you pay chooses Receive, then Request amount. Scan the code with Send, sign, and hand them the payment file, for example with Quick Share. It is sent when one of you is online, which must be within about an hour.',
+        'Can I pay offline?',
+        'Yes. Scan their Receive code, sign, and let them scan yours. One of you must go online within about an hour.',
       ],
-      [
-        'Is a payment without internet safe to accept?',
-        'Only once the network has confirmed it. Until then the same money can still be spent elsewhere. If you do not know the person, wait for the confirmation.',
-      ],
-      [
-        'Why is my transaction pending?',
-        'It usually takes a minute or two. You can close NoidSafe meanwhile. If it fails, the money stays where it was.',
-      ],
-      [
-        'Can I check a transaction on the blockchain?',
-        'Yes. Open the transaction and choose “View on explorer”. It opens noidexplorer.org, an independent website.',
-      ],
-      ['Does NOID keep its value?', 'Nobody can promise that. The price of NOID can rise or fall.'],
-      ['Has NoidSafe been audited?', 'Not yet. Only put in what you can afford to lose.'],
+      ['Is an offline payment safe to accept?', 'Only once confirmed. Until then it can be spent elsewhere.'],
+      ['Why is my payment pending?', 'It takes a minute or two.'],
+      ['Can I run my own node?', 'Windows: built in. Android: Settings, Network. It needs about 2 GB of free memory.'],
+      ['Where can I check a payment?', 'Open it, then View on explorer.'],
+      ['Does NOID keep its value?', 'Nobody can promise that.'],
     ],
   ],
 ];

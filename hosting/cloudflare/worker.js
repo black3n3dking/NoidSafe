@@ -5,6 +5,7 @@ import { loadCore } from '../../app/public/js/signer.js';
 import { DOWNLOADS, REPOSITORY } from '../../app/public/js/downloads.js';
 import { requested } from '../../app/public/js/fingerprint.js';
 import { exists, isPage } from '../../app/public/js/pages.js';
+import { elsewhere, isFront } from '../../app/public/js/place.js';
 import { MAX_ASK, answer, asked, changes } from '../../app/lists.js';
 import { APPS, HEADERS, MAX_CALLS, MAX_RPC, createGateway, visitor } from '../../app/gateway.js';
 import { download } from './downloads.js';
@@ -89,6 +90,9 @@ export function worker(module, { repository = REPOSITORY, apps = DOWNLOADS } = {
     const file = requested(url.pathname, apps);
     if (file) return app(file, env, who);
     const inApp = isPage(url.pathname);
+    const place = isFront(url) && exists(url.pathname) && inApp && elsewhere(url);
+    if (place)
+      return new Response(null, { status: 302, headers: { ...HEADERS, location: place, 'cache-control': 'no-cache' } });
     const found = await env.ASSETS.fetch(inApp ? new Request(new URL('/index.html', url), request) : request);
     if (found.status !== 200 && found.status !== 304) refuse(404, 'Not found.');
     const answer = new Response(

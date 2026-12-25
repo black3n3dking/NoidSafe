@@ -1,9 +1,23 @@
-// A small QR code maker for addresses (byte mode, low error correction, versions 1 to 9).
-const TOTAL = [0, 26, 44, 70, 100, 134, 172, 196, 242, 292];
-const ECC = [0, 7, 10, 15, 20, 26, 18, 20, 24, 30];
-const BLOCKS = [0, 1, 1, 1, 1, 1, 2, 2, 2, 2];
+// A small QR code maker (byte mode, low error correction, versions 1 to 25).
+const ECC = [0, 7, 10, 15, 20, 26, 18, 20, 24, 30, 18, 20, 24, 26, 30, 22, 24, 28, 30, 28, 28, 28, 28, 30, 30, 26];
+const BLOCKS = [0, 1, 1, 1, 1, 1, 2, 2, 2, 2, 4, 4, 4, 4, 4, 6, 6, 6, 6, 7, 8, 8, 9, 9, 10, 12];
 
-const ALIGN = [[], [], [6, 18], [6, 22], [6, 26], [6, 30], [6, 34], [6, 22, 38], [6, 24, 42], [6, 26, 46]];
+/** Where the small squares sit in version `v`. */
+function align(v) {
+  if (v === 1) return [];
+  const n = Math.floor(v / 7) + 2;
+  const step = Math.ceil((v * 4 + 4) / (n * 2 - 2)) * 2;
+  return Array.from({ length: n }, (_, i) => (i ? v * 4 + 10 - (n - 1 - i) * step : 6));
+}
+
+/** How many bytes version `v` holds, with error correction. */
+const TOTAL = ECC.map((_, v) => {
+  if (!v) return 0;
+  const n = align(v).length;
+  return (((16 * v + 128) * v + 64 - (n ? (25 * n - 10) * n - 55 : 0) - (v >= 7 ? 36 : 0)) / 8) | 0;
+});
+
+const lengthBits = (v) => (v < 10 ? 8 : 16);
 
 const EXP = [];
 const LOG = [];
@@ -46,10 +60,11 @@ const MASKS = [
   (x, y) => (((x + y) % 2) + ((x * y) % 3)) % 2,
 ];
 
-/** Rows of true/false, dark is true. */
-export function qr(text) {
-  const bytes = [...new TextEncoder().encode(text)];
-  const v = TOTAL.findIndex((t, i) => i && t - ECC[i] * BLOCKS[i] >= bytes.length + 2);
+/** Rows of true/false, dark is true. Takes text or bytes. Bytes look random, so the best of the eight masks is not searched for. */
+export function qr(content) {
+  const text = typeof content === 'string';
+  const bytes = text ? [...new TextEncoder().encode(content)] : content;
+  const v = TOTAL.findIndex((t, i) => i && (t - ECC[i] * BLOCKS[i]) * 8 >= bytes.length * 8 + 4 + lengthBits(i));
 
   if (v < 1) throw new Error('Too long for a QR code.');
 
@@ -60,7 +75,7 @@ export function qr(text) {
     for (let i = len - 1; i >= 0; i--) bits.push((n >> i) & 1);
   };
 
-  push(bytes.length, 8);
+  push(bytes.length, lengthBits(v));
   for (const b of bytes) push(b, 8);
   for (let i = 0; i < 4 && bits.length < room * 8; i++) bits.push(0);
   while (bits.length % 8) bits.push(0);
@@ -68,13 +83,18 @@ export function qr(text) {
   for (let i = 0; i < bits.length; i += 8) data.push(parseInt(bits.slice(i, i + 8).join(''), 2));
   for (let p = 0; data.length < room; p ^= 1) data.push(p ? 17 : 236);
 
+  // The last blocks are one byte longer if it does not come out even.
   const n = BLOCKS[v];
   const size = Math.floor(room / n);
-  const parts = Array.from({ length: n }, (_, i) => data.slice(i * size, (i + 1) * size));
+  const even = n - (room % n);
+  const parts = Array.from({ length: n }, (_, i) => {
+    const from = i * size + Math.max(0, i - even);
+    return data.slice(from, from + size + (i >= even ? 1 : 0));
+  });
   const ecc = parts.map((p) => remainder(p, ECC[v]));
 
   const stream = [];
-  for (let i = 0; i < size; i++) for (const p of parts) stream.push(p[i]);
+  for (let i = 0; i <= size; i++) for (const p of parts) if (i < p.length) stream.push(p[i]);
   for (let i = 0; i < ECC[v]; i++) for (const e of ecc) stream.push(e[i]);
 
   const w = 17 + 4 * v;
@@ -94,8 +114,8 @@ export function qr(text) {
         const d = Math.max(Math.abs(x), Math.abs(y));
         set(cx + x, cy + y, d !== 2 && d !== 4);
       }
-  for (const cx of ALIGN[v])
-    for (const cy of ALIGN[v])
+  for (const cx of align(v))
+    for (const cy of align(v))
       if (grid[cy][cx] === null)
         for (let y = -2; y <= 2; y++)
           for (let x = -2; x <= 2; x++) set(cx + x, cy + y, Math.max(Math.abs(x), Math.abs(y)) !== 1);
@@ -181,9 +201,12 @@ export function qr(text) {
     return p + 10 * Math.floor(Math.abs((g.flat().filter(Boolean).length / w / w) * 100 - 50) / 5);
   };
 
-  return MASKS.map((m, i) => {
+  const masked = (i) => {
+    const m = MASKS[i];
     const g = grid.map((r, y) => r.map((c, x) => (free[y][x] ? c !== (m(x, y) === 0) : c)));
     format(g, i);
-    return [score(g), g];
-  }).sort((a, b) => a[0] - b[0])[0][1];
+    return g;
+  };
+  if (!text) return masked(0);
+  return MASKS.map((_, i) => [score(masked(i)), masked(i)]).sort((a, b) => a[0] - b[0])[0][1];
 }

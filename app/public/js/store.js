@@ -323,7 +323,7 @@ export async function readSafe(network, store, record, height) {
   const coins = pockets
     .flat()
     .map((c) => ({ ...c, ...allowance(record.terms, c.definition.state, height + 1) }))
-    .sort((a, b) => b.available - a.available || b.amount - a.amount);
+    .sort((a, b) => Math.min(b.available, b.amount) - Math.min(a.available, a.amount) || b.amount - a.amount); // first the one that can pay most now
   const waiting = requests.flatMap((list, stage) =>
     list.map((c) => ({ ...c, stage, signer: built.gates[stage].signer })),
   );

@@ -18,8 +18,10 @@ import { explorerLink } from './explorer.js';
 import { believable } from './clock.js';
 import { FILE, paymentFile, readPaymentFile, readRequest, requestText } from './offline.js';
 import { copyText, handOver, hideFromScreenshots, installed, pickFile, saveFile, shareText } from './platform.js';
+import { movingCode } from './moving.js';
 import { canScan, scan } from './scan.js';
 import { parts } from './pages.js';
+import { STORY, isWallet } from './place.js';
 import { readShareCode, validateRecord } from './store.js';
 import { isAddress } from './address.js';
 import { choose, suggest } from './picker.js';
@@ -59,6 +61,8 @@ const LOCKS = [
   ['30', '30 minutes'],
   ['60', '1 hour'],
 ];
+const NEXT_CODE = 80; // milliseconds each picture of a moving code is shown
+
 const password = (props) => h('input', { type: 'password', autocomplete: 'off', ...props });
 /** A password field with an eye that shows what was typed. */
 const withEye = (input) => {
@@ -271,18 +275,8 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
       'Lock your wallet?',
       [
         h('p', {}, 'Your key stays on this device, encrypted.'),
-        h(
-          'p',
-          { class: 'muted' },
-          'Anyone who uses this device can still see your safes, address book and history. To take them off, remove the wallet in Wallet settings, under Security.',
-        ),
-        !words().ok &&
-          h(
-            'p',
-            { class: 'notice warn' },
-            icon('bell'),
-            'Back up your recovery phrase first. You need it if you forget your password.',
-          ),
+        h('p', { class: 'muted' }, 'Your safes and history stay visible on this device.'),
+        !words().ok && h('p', { class: 'notice warn' }, icon('bell'), 'Back up your recovery phrase first.'),
       ],
       button('Cancel', closeDialog),
       action('Lock wallet', leave, { kind: 'primary', busy: 'Locking…' }),
@@ -310,7 +304,7 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
           h(
             'p',
             { class: 'bad' },
-            `Your safes are not backed up. ${loggedOut() ? 'Unlock it and download' : 'Download'} your backup file first, or you may lose track of your safes.`,
+            `Safes not backed up. ${loggedOut() ? 'Unlock, then download' : 'Download'} your backup file first.`,
           ),
         syncing() &&
           h('p', { class: 'hint' }, 'Your encrypted online copy stays. To delete it, turn off Sync online first.'),
@@ -375,10 +369,8 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
 
   const HEADLINE = 'Look after them, even when you’re gone';
   /** The moment a safe is for. Then, in one plain line, what NoidSafe is. */
-  const MOMENT =
-    'It’s a Saturday, years from now. Sam is at the till with the groceries, and pays from the safe you made today.';
-  const PLAIN =
-    'NoidSafe is a wallet and a safe for NOID, a cryptocurrency. Put some aside for somebody, and choose how much they can spend at a time. Its price can fall.';
+  const MOMENT = 'Years from now, Sam buys groceries from the safe you made today.';
+  const PLAIN = 'A wallet and safe for NOID, a cryptocurrency. Its price can fall.';
 
   /** The same moment as a picture: what Sam sees at the till. */
   const till = () =>
@@ -403,7 +395,7 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
         { class: 'steps-list' },
         [
           ['Today', 'You put 3,650 NOID aside for Sam.'],
-          ['Every 30 days', 'Sam can spend up to 30 NOID. Groceries, a school trip, a birthday.'],
+          ['Every 30 days', 'Sam can spend up to 30 NOID.'],
           ['When life needs more', 'Maya and Leo, the guardians you trust, can approve it.'],
           ['Even when you’re gone', 'It carries on, just as you left it.'],
           ['After ten years', 'The person you named can collect what is left.'],
@@ -412,32 +404,67 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
       h('p', { class: 'promise' }, icon('lock'), 'Once a safe is made, nobody can change its rules, including us.'),
     );
 
-  const page = (title, content, brand = true) =>
+  const wayIn = (title, content, get) =>
+    h(
+      'div',
+      { class: 'stack way-in' },
+      card(null, null, h('div', { class: 'stack connect' }, h('h1', {}, title), content)),
+      !installed &&
+        h(
+          'a',
+          { class: 'get-app', href: get },
+          icon('download'),
+          h('span', {}, h('strong', {}, 'Get the app'), h('small', {}, 'For Windows and Android')),
+          icon('right'),
+        ),
+    );
+
+  const brand = () => h('p', { class: 'brand' }, logo(36), 'NoidSafe');
+
+  /** What NoidSafe is, with the way in beside it. */
+  const told = (way, own = true) =>
     h(
       'div',
       { class: 'entrance' },
       h(
         'div',
         { class: 'opening stack' },
-        brand && h('p', { class: 'brand' }, logo(36), 'NoidSafe'),
+        own && brand(),
         h('h2', {}, HEADLINE),
         h('p', { class: 'moment' }, MOMENT),
         h('p', { class: 'muted' }, PLAIN),
       ),
-      h(
-        'div',
-        { class: 'stack way-in' },
-        card(null, null, h('div', { class: 'stack connect' }, h('h1', {}, title), content)),
-        !installed &&
-          h(
-            'a',
-            { class: 'get-app', href: '/get' },
-            icon('download'),
-            h('span', {}, h('strong', {}, 'Get the app'), h('small', {}, 'For Windows and Android')),
-            icon('right'),
-          ),
-      ),
+      way,
       example(),
+    );
+
+  /** The first page of the wallet. On app.noidsafe.com it is only the way in, because noidsafe.com tells the rest. */
+  const page = (title, content) => {
+    const way = wayIn(title, content, '/get');
+    if (!isWallet(location)) return told(way);
+    return h(
+      'div',
+      { class: 'entrance alone' },
+      brand(),
+      way,
+      h('a', { class: 'muted', href: STORY }, 'What is NoidSafe?'),
+    );
+  };
+
+  /** The page of noidsafe.com. Every button leads to the wallet at `app`. */
+  const story = (app) =>
+    told(
+      wayIn(
+        'Get started',
+        [
+          h('a', { class: 'button primary wide', href: `${app}start` }, 'Create a new wallet'),
+          h('p', { class: 'hint' }, 'Nothing to install.'),
+          h('a', { class: 'button wide', href: `${app}restore` }, 'Import wallet'),
+          h('a', { class: 'button plain', href: `${app}demo` }, 'Try the demo'),
+        ],
+        `${app}get`,
+      ),
+      false,
     );
 
   /* ---------- more than one wallet ----------
@@ -498,31 +525,23 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
   };
 
   /** The way in: for somebody new, for somebody whose wallet is locked, and for whoever wants to do something that needs a wallet. */
-  const entrance = (elsewhere = '') => {
-    // On the front page, where the wallet has another address.
-    if (elsewhere)
-      return page(
-        'Get started',
-        [
-          h('a', { class: 'button primary wide', href: `${elsewhere}start` }, 'Create a new wallet'),
-          h('p', { class: 'hint' }, 'It is built into NoidSafe. Nothing else to install.'),
-          h('a', { class: 'button wide', href: `${elsewhere}restore` }, 'Import wallet'),
-        ],
-        false,
-      );
+  const entrance = (why) => {
     const known = wallets();
+    const reason = why && h('p', { class: 'notice' }, icon('wallet'), why);
     const back = store.read('guest', false)
       ? h('a', { class: 'button plain', href: '/' }, 'Back')
       : button('Continue as guest', asGuest, 'plain');
 
     if (!known.length)
       return page('Get started', [
+        reason,
         h('a', { class: 'button primary wide', href: '/start' }, 'Create a new wallet'),
-        h('p', { class: 'hint' }, 'It is built into NoidSafe. Nothing else to install.'),
+        h('p', { class: 'hint' }, 'Nothing to install.'),
         h('a', { class: 'button wide', href: '/restore' }, 'Import wallet'),
         back,
       ]);
     return page('Welcome back', [
+      reason,
       h('div', { class: 'wallet-rows' }, known.map(walletRow)),
       h('p', { class: 'or' }, 'or'),
       action('Create a new wallet', another('start'), { kind: 'wide' }),
@@ -539,13 +558,13 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
     return h(
       'section',
       { class: 'card welcome-card stack' },
-      h('h1', {}, known ? 'Your wallet is locked' : HEADLINE),
-      h('p', { class: 'muted' }, known ? 'Unlock it to send, approve or create a safe.' : MOMENT),
+      h('h1', {}, known ? 'Your wallet is locked' : 'Add a wallet'),
+      h('p', { class: 'muted' }, `${known ? 'Unlock it' : 'You need one'} to send, approve or create a safe.`),
       h(
         'div',
         { class: 'buttons' },
         known
-          ? h('a', { class: 'button primary', href: '/connect' }, 'Unlock wallet')
+          ? h('a', { class: 'button primary', href: '/welcome' }, 'Unlock wallet')
           : h('a', { class: 'button primary', href: '/start' }, 'Create a new wallet'),
         !known && h('a', { class: 'button', href: '/restore' }, 'Import wallet'),
         button('Try the demo', () => app.practice(), 'plain'),
@@ -613,7 +632,7 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
         'Download backup file',
         [
           stepper(1, ['Download', 'Verify']),
-          h('p', {}, 'Your safes, accounts and address book, encrypted. Open it with your recovery phrase.'),
+          h('p', {}, 'Encrypted. Opens with your recovery phrase.'),
           h(
             'div',
             { class: 'buttons' },
@@ -942,7 +961,7 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
         },
       });
     const go = action(
-      'Import wallet',
+      old ? 'Save password' : 'Import wallet',
       async () => {
         const weak = weakPassword(pass.value);
         if (weak) throw new Error(weak);
@@ -975,7 +994,7 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
         toast(n ? `Welcome back. ${n} ${n === 1 ? 'safe is' : 'safes are'} here too.` : 'Your wallet is ready.');
         app.done();
       },
-      { kind: 'primary wide', problem, busy: 'Importing…' },
+      { kind: 'primary wide', problem, busy: old ? 'Saving…' : 'Importing…' },
     );
 
     onEnter(pass, () => go);
@@ -1034,17 +1053,8 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
             'div',
             { class: 'stack' },
             h('h1', {}, 'Your recovery phrase'),
-            h(
-              'p',
-              { class: 'muted' },
-              'Write down these 24 words in order and keep them somewhere safe. Do not take a photo.',
-            ),
-            h(
-              'p',
-              { class: 'notice warn' },
-              icon('lock'),
-              h('span', {}, 'Never share it. Anyone who has it can take your funds. We will never ask for it.'),
-            ),
+            h('p', { class: 'muted' }, 'Write these down, in order. No photos.'),
+            h('p', { class: 'notice warn' }, icon('lock'), h('span', {}, 'Never share it. We never ask for it.')),
             list,
             button('Continue', quiz, 'primary wide'),
             button('Remind me later', leave, 'plain'),
@@ -1203,23 +1213,25 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
         const asked = parseMoney(value.value);
         if (!asked) throw new Error('Enter an amount, for example 6 or 6.5.');
         const { address, net, until } = await app.net().rpc('walletAsk');
+        const said = requestText({ address, amount: asked, net });
+        const pass = async () => {
+          if (shareText) return shareText(said);
+          await copyText(said);
+          toast('Request copied.');
+        };
         openDialog(
           'Payment request',
           h(
             'div',
             { class: 'stack center' },
             h('p', { class: 'headline num' }, noid(asked)),
-            picture(requestText({ address, amount: asked, net }), 'QR code of your request'),
-            h(
-              'p',
-              { class: 'hint' },
-              net
-                ? `Can also be paid without internet, until ${clock(until)}. They then hand you a payment file.`
-                : 'You have been offline for too long. The person who pays needs internet.',
-            ),
+            picture(said, 'QR code of your request'),
+            h('p', { class: 'hint' }, net ? `Works offline until ${clock(until)}.` : 'The payer needs internet.'),
+            canScan() && h('button', { type: 'button', onclick: () => scanAny() }, icon('scan'), 'Scan payment'),
+            button('Open payment file', openPayment, 'plain'),
           ),
-          button('Open payment file', openPayment),
-          button('Done', closeDialog, 'primary'),
+          button('Done', closeDialog),
+          action(shareText ? 'Share' : 'Copy', pass, { kind: 'primary', lead: shareText ? 'share' : 'copy' }),
         );
       },
       { kind: 'primary', problem, busy: 'Creating…' },
@@ -1245,18 +1257,10 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
     try {
       const p = await app.net().rpc('walletAccept', [readPaymentFile(bytes)]);
       const [title, text, kind] = {
-        done: ['Payment arrived', 'The network has confirmed it. The money is yours.', ''],
-        sent: ['Payment on its way', 'It is yours once the network has confirmed it, in about a minute.', ''],
-        waiting: [
-          'Not confirmed yet',
-          `The signature is genuine, but this is not your money yet. Connect to the internet before ${clock(p.until)}. Until it is confirmed, the same money can still be spent elsewhere.`,
-          'warn',
-        ],
-        refused: [
-          'Payment refused',
-          'The network did not accept this payment. The money may already be spent. Do not hand over anything for it.',
-          'warn',
-        ],
+        done: ['Payment arrived', 'The money is yours.', ''],
+        sent: ['Payment on its way', 'Confirmed in about a minute.', ''],
+        waiting: ['Not confirmed yet', `Not your money yet. Go online before ${clock(p.until)}.`, 'warn'],
+        refused: ['Payment refused', 'Not paid. Do not hand anything over.', 'warn'],
       }[p.status];
       openDialog(
         title,
@@ -1274,35 +1278,70 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
     await app.route();
   }
 
-  /** The payer's side: the signed payment, ready to be handed to the other person. */
-  function giveDialog({ txid, to, amount }) {
-    const give = async () => handOver(FILE, paymentFile(hexOf(await app.net().rpc('walletSigned', [txid]))));
+  /** The payer's side: the signed payment as a moving code. The other person scans it, so neither device needs a connection. */
+  async function giveDialog({ txid, to, amount }) {
+    const file = paymentFile(hexOf(await app.net().rpc('walletSigned', [txid])));
+    const code = movingCode(file);
+    const canvas = h('canvas', { role: 'img', 'aria-label': 'Moving QR code of the payment' });
+    const pen = canvas.getContext('2d');
+
+    const draw = (n) => {
+      const cells = qr(code(n));
+      canvas.width = canvas.height = cells.length + 8;
+      pen.fillStyle = '#fff';
+      pen.fillRect(0, 0, canvas.width, canvas.height);
+      pen.fillStyle = '#000';
+      cells.forEach((r, y) => r.forEach((on, x) => on && pen.fillRect(x + 4, y + 4, 1, 1)));
+    };
+
     openDialog(
-      'Hand over the payment',
-      [
+      'Let them scan this',
+      h(
+        'div',
+        { class: 'stack center' },
+        h('div', { class: 'qr moving' }, canvas),
         h('p', { class: 'headline num' }, noid(amount, 6)),
         h('p', { class: 'muted' }, `To ${app.nameOf(to)}`),
-        h(
-          'p',
-          { class: 'notice' },
-          icon('clock'),
-          h('span', {}, 'Signed, but not sent yet. It is sent as soon as you or they are online.'),
-        ),
-        h('p', { class: 'hint' }, 'Give them the file now, for example with Quick Share. It works without internet.'),
-      ],
-      button('Done', closeDialog),
-      action('Share file', give, { kind: 'primary', lead: 'share' }),
+      ),
+      action('Share file', () => handOver(FILE, file), { lead: 'share' }),
+      button('Done', closeDialog, 'primary'),
     );
+
+    const awake = navigator.wakeLock?.request('screen').catch(() => null); // the screen stays on
+    const step = (n) => {
+      if (!canvas.isConnected) return awake?.then((lock) => lock?.release());
+      draw(n);
+      setTimeout(step, NEXT_CODE, n + 1);
+    };
+    step(0);
   }
 
-  function receive() {
+  /** Looks at any code: an address or a request goes to Send, and a payment is taken. Nothing is paid without Sign or Send. */
+  const scanAny = (people) =>
+    scan((text) => {
+      const found = readRequest(text);
+      if (!found) return false;
+      send(people, found);
+    }, takePayment);
+
+  async function receive() {
     const { address } = app.status().addresses.find((a) => a.address === app.status().active);
+    // Without internet the code also brings what the payer's device needs to know about the network.
+    const alone = !app.demo() && !navigator.onLine;
+    const net =
+      alone &&
+      (
+        await app
+          .net()
+          .rpc('walletAsk')
+          .catch(() => null)
+      )?.net;
     openDialog(
       'Receive NOID',
       h(
         'div',
         { class: 'stack center' },
-        picture(address, 'QR code of your address'),
+        picture(net ? requestText({ address, net }) : address, 'QR code of your address'),
         h('p', { class: 'mono wrap' }, address),
         h(
           'div',
@@ -1316,28 +1355,37 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
             { kind: 'primary', lead: 'copy' },
           ),
           shareText && action('Share', () => shareText(address), { lead: 'share' }),
+          alone && canScan() && button('Scan payment', () => scanAny()),
           !app.demo() && button('Request amount', request),
         ),
-        h('p', { class: 'hint' }, 'Only send NOID or Parano1d tokens to this address.'),
+        h('p', { class: 'hint' }, 'Only NOID or Parano1d tokens.'),
       ),
     );
   }
 
-  function send(people) {
+  /** Money of this account that waits for the network after a payment. */
+  const onItsWay = () => Math.max(0, (app.status().total ?? 0) - app.status().balance);
+  const haveText = () => {
+    const { balance } = app.status();
+    if (!onItsWay()) return noid(balance);
+    return balance
+      ? `${noid(balance)}, and ${noid(onItsWay())} in about a minute`
+      : `${noid(onItsWay())}, ready in about a minute`;
+  };
+
+  function send(people, scanned = null) {
     const net = app.net();
     const problem = problemLine();
     const d = { to: '', amount: '' };
     let asked = null; // the request that was scanned
 
-    const to = suggest(
-      h('input', {
-        placeholder: 'o1… or choose from your address book',
-        spellcheck: 'false',
-        autocomplete: 'off',
-        autocapitalize: 'none',
-      }),
-      people,
-    );
+    const field = h('input', {
+      placeholder: 'o1… or choose from your address book',
+      spellcheck: 'false',
+      autocomplete: 'off',
+      autocapitalize: 'none',
+    });
+    const to = suggest(field, people);
 
     const value = h('input', { inputmode: 'decimal', placeholder: '0', autocomplete: 'off' });
     const worth = h('small', { class: 'usd num' });
@@ -1350,22 +1398,35 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
     let max = false;
     value.addEventListener('input', () => {
       max = false;
+      problem.textContent = '';
       showWorth();
     });
 
+    const fill = (found) => {
+      asked = found;
+      field.value = found.address;
+      if (!found.amount) return;
+      max = false;
+      value.value = money(found.amount).replace(/,/g, '');
+      showWorth();
+    };
+    field.addEventListener('input', () => {
+      problem.textContent = '';
+      const found = readRequest(field.value.trim()); // a request that somebody sent as text
+      if (found && found.address !== field.value.trim()) fill(found);
+    });
+
     const look = () =>
-      scan((text) => {
-        const found = readRequest(text);
-        if (!found) return false;
-        asked = found;
-        to.value = found.address;
-        if (found.amount) {
-          max = false;
-          value.value = money(found.amount).replace(/,/g, '');
-          showWorth();
-        }
-        first();
-      }, first);
+      scan(
+        (text) => {
+          const found = readRequest(text);
+          if (!found) return false;
+          fill(found);
+          first();
+        },
+        takePayment,
+        first,
+      );
 
     const first = () =>
       openDialog(
@@ -1383,7 +1444,7 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
           h(
             'div',
             { class: 'title-row' },
-            h('span', { class: 'hint' }, `You have ${noid(app.status().balance)}`),
+            h('span', { class: 'hint' }, `You have ${haveText()}`),
             button(
               'Max',
               () => {
@@ -1403,19 +1464,27 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
     async function next() {
       d.to = to.value.trim();
       d.amount = max ? 'max' : parseMoney(value.value);
-      if (!d.amount) throw new Error('Enter an amount, for example 6 or 6.5.');
       if (!isAddress(d.to)) throw new Error('Check the recipient. A Parano1d address starts with o1.');
       if (d.to === app.status().active) throw new Error('That is your own address.');
-      let offline = false;
-      const seen = await net.previewPay(d.to, d.amount).catch(async (e) => {
+      if (!d.amount) throw new Error('Enter an amount, for example 6 or 6.5.');
+      if (onItsWay() && (d.amount === 'max' ? !app.status().balance : d.amount > app.status().balance))
+        throw new Error('Your last payment is still being confirmed. Try again in about a minute.');
+      const seen = await net.previewPay(d.to, d.amount).catch((e) => {
         if (!e.offline || app.demo()) throw e;
-        offline = true;
-        const known = asked?.address === d.to ? asked.net : null;
-        if (known && !believable(known.height))
-          throw new Error('This request does not fit today’s date. Check the date on this device.');
-        const p = await net.rpc('walletPreviewOffline', [d.to, d.amount, known]);
-        return { ...p, to: d.to, fee: p.fee_micronoid, amount: p.amount_micronoid };
       });
+      return seen ? review(seen) : goOffline();
+    }
+
+    /** Without internet the payment is signed here and handed over as a file. Nothing is signed before the person presses Sign. */
+    async function goOffline() {
+      const known = asked?.address === d.to ? asked.net : null;
+      if (known && !believable(known.height))
+        throw new Error('This request does not fit today’s date. Check the date on this device.');
+      const p = await net.rpc('walletPreviewOffline', [d.to, d.amount, known]);
+      await review({ ...p, to: d.to, fee: p.fee_micronoid, amount: p.amount_micronoid }, true);
+    }
+
+    async function review(seen, offline = false) {
       await app.ensureOpen();
       problem.textContent = '';
       openDialog(
@@ -1431,18 +1500,8 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
           ),
           app.nameNote(d.to),
           rows([['Network fee', noid(seen.fee, 6)], offline && ['Valid until', clock(seen.until)]]),
-          offline &&
-            h(
-              'p',
-              { class: 'notice' },
-              icon('clock'),
-              h(
-                'span',
-                {},
-                'You are offline. Sign here, then hand the payment to the other person as a file. Signing can take a minute.',
-              ),
-            ),
-          h('p', { class: 'hint' }, 'Payments cannot be undone.'),
+          offline && h('p', { class: 'notice' }, icon('clock'), h('span', {}, 'Offline. Sign, then let them scan it.')),
+          h('p', { class: 'hint' }, 'No undo.'),
           problem,
         ],
         button('Back', first),
@@ -1465,6 +1524,7 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
       );
     }
 
+    if (scanned) fill(scanned);
     first();
     to.focus();
   }
@@ -1472,6 +1532,7 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
   function walletCard(people) {
     const s = app.status();
     const b = app.demo() ? emptyBook() : book.read();
+    const some = s.total ?? s.balance;
     const waiting = b.pending.filter(
       (p) => !p.doubt && !p.offline && p.from === s.active && (!p.call || p.token),
     ).length;
@@ -1492,17 +1553,25 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
           waiting > 0 && h('p', { class: 'hint' }, `${waiting} payment${waiting > 1 ? 's' : ''} being confirmed`),
           signedOnes > 0 && h('p', { class: 'hint' }, `${noid(signedOnes)} signed, not sent yet`),
           promised > 0 && h('p', { class: 'hint' }, `${noid(promised)} promised to you, not confirmed`),
+          !some &&
+            !waiting &&
+            !promised &&
+            !app.demo() &&
+            h('p', { class: 'hint' }, 'Empty. ', h('a', { href: '/help' }, 'How do I get NOID?')),
         ),
         h(
           'div',
           { class: 'buttons' },
           h(
             'button',
-            { type: 'button', class: s.balance ? 'primary' : '', onclick: () => send(people) },
+            { type: 'button', class: some ? 'primary' : '', onclick: () => send(people) },
             icon('out'),
             'Send',
           ),
-          h('button', { type: 'button', class: s.balance ? '' : 'primary', onclick: receive }, icon('in'), 'Receive'),
+          h('button', { type: 'button', class: some ? '' : 'primary', onclick: receive }, icon('in'), 'Receive'),
+          canScan() &&
+            !app.demo() &&
+            h('button', { type: 'button', onclick: () => scanAny(people) }, icon('scan'), 'Scan'),
         ),
       ),
     ];
@@ -1587,7 +1656,7 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
               'small',
             ),
           ),
-          h('p', { class: 'hint' }, 'Never send tokens to a safe. They would be lost.'),
+          h('p', { class: 'hint' }, 'Never send tokens to a safe.'),
           problem,
         ],
         button('Cancel', closeDialog),
@@ -1620,7 +1689,7 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
             ['Token', h('span', { class: 'mono' }, short(t.asset))],
             ['Network fee', noid(seen.fee_micronoid, 6)],
           ]),
-          h('p', { class: 'hint' }, 'Tokens can share a name, so check the code. This cannot be undone.'),
+          h('p', { class: 'hint' }, 'Names can be copied. Check the code. No undo.'),
           problem,
         ],
         button('Back', first),
@@ -1660,12 +1729,12 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
     const text = {
       confirming: 'Confirming…',
       sent: 'Confirming…',
-      signed: 'Signed. Sent when you or they are online.',
-      waiting: 'Not confirmed. Connect to the internet.',
-      refused: 'Refused by the network. Do not rely on it.',
-      failed: 'Expired. This money did not arrive.',
-      expired: 'Not sent. Your money did not move.',
-      unsure: 'Not known if it arrived. Ask the person.',
+      signed: 'Signed. Waiting for internet.',
+      waiting: 'Not confirmed. Go online.',
+      refused: 'Refused. Not paid.',
+      failed: 'Expired. Not paid.',
+      expired: 'Not sent.',
+      unsure: 'Unclear. Ask them.',
       done: null,
     };
 
@@ -1684,7 +1753,11 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
             h(
               'span',
               { class: 'two' },
-              h('strong', {}, a.kind === 'sent' ? `To ${app.nameOf(a.to)}` : 'Received'),
+              h(
+                'strong',
+                {},
+                a.kind === 'sent' ? `To ${app.isSafe(a.to) ? 'safe ' : ''}${app.nameOf(a.to)}` : 'Received',
+              ),
               h(
                 'small',
                 { class: ['expired', 'unsure', 'refused', 'failed'].includes(a.status) ? 'bad' : null },
@@ -1692,7 +1765,7 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
               ),
             ),
             a.status === 'done' && explorerLink('tx', a.txid, ''),
-            a.status === 'signed' && iconButton('share', 'Share payment file', () => giveDialog(a)),
+            a.status === 'signed' && iconButton('share', 'Show payment code', () => giveDialog(a)),
             a.status === 'failed' &&
               iconButton('close', 'Remove from the list', async () => {
                 await app.net().rpc('walletForget', [a.txid]);
@@ -1814,12 +1887,7 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
               openDialog(
                 'Private key',
                 [
-                  h(
-                    'p',
-                    { class: 'notice warn' },
-                    icon('help'),
-                    'Never share it. Anyone who has it can take your funds.',
-                  ),
+                  h('p', { class: 'notice warn' }, icon('help'), 'Never share it.'),
                   h('p', { class: 'mono wrap boxed secret' }, code),
                 ],
                 button('Done', closeDialog, 'primary'),
@@ -1830,9 +1898,9 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
         ),
       ),
       setting(
-        'Safes backup',
+        'Backup of your safes list',
         (syncing() || (!open && askLists)) &&
-          h('p', { class: 'muted' }, 'Encrypted and synced online. Restored with your recovery phrase.'),
+          h('p', { class: 'muted' }, 'Encrypted. Restored with your recovery phrase.'),
         open && h('p', { class: lists.state() === 'saved' || file().inFile ? 'hint' : 'bad' }, listText()),
         askLists &&
           h(
@@ -1855,9 +1923,8 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
             }),
             'Sync online',
           ),
-        askLists &&
-          h('p', { class: 'hint' }, 'Switching this off deletes the online copy. Do it on each of your devices.'),
-        h('p', { class: 'hint' }, 'You can also keep a backup file yourself.'),
+        askLists && h('p', { class: 'hint' }, 'Off deletes the online copy. Set it on each device.'),
+        h('p', { class: 'hint' }, 'Or keep a file yourself.'),
         h(
           'div',
           { class: 'buttons' },
@@ -1867,7 +1934,7 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
       ),
       setting(
         'Auto-lock',
-        h('p', { class: 'muted' }, 'Locks your wallet when you are not active.'),
+        h('p', { class: 'muted' }, 'When you are not active.'),
         h(
           'label',
           {},
@@ -1894,13 +1961,13 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
       ),
       setting(
         'Switch wallet',
-        h('p', { class: 'muted' }, 'Locks this wallet. Then unlock another one, or create or import one.'),
+        h('p', { class: 'muted' }, 'Locks this one first.'),
         h('div', { class: 'buttons' }, button('Lock wallet', logOut)),
       ),
       setting(
         'Remove wallet',
         h('p', { class: 'muted' }, 'You need your recovery phrase to restore it.'),
-        h('div', { class: 'buttons' }, button('Remove from this device', removeWallet, 'danger')),
+        h('div', { class: 'buttons' }, button('Remove wallet from this device', removeWallet, 'danger')),
       ),
     ];
 
@@ -1918,12 +1985,14 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
     unlock,
     ensureOpen,
     entrance,
+    story,
     welcome,
     start,
     restore,
     receive,
     takePayment,
     send,
+    haveText,
     walletCard,
     tokensCard,
     activityCard,
