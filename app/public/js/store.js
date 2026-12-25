@@ -47,6 +47,23 @@ export function validateRecord(raw) {
   };
 }
 
+/** What belongs to this device, whichever wallet is in use. Everything else goes with the wallet. */
+const DEVICE = new Set([
+  'wallets',
+  'mode',
+  'demo',
+  'book.demo',
+  'theme',
+  'dollars',
+  'addresses.full',
+  'menu.narrow',
+  'price',
+  'server',
+  'node',
+  'alone',
+  'guest',
+]);
+
 export class Store {
   /** `onChange` hears about every change to the safes and contacts, for lists.js. */
   constructor(storage, onChange = () => {}) {
@@ -69,6 +86,65 @@ export class Store {
 
   drop(key) {
     this.storage.removeItem(`noidsafe.${key}`);
+  }
+
+  /** Other wallets on this device, each still locked with its own password. */
+  wallets() {
+    return this.read('wallets', {}).kept ?? [];
+  }
+
+  /** Everything stored for the wallet in use. The demo's safes are not part of it. */
+  ofWallet() {
+    const demo = this.list('demo').map((r) => r.id);
+    const items = {};
+    for (let i = 0; i < this.storage.length; i++) {
+      const name = this.storage.key(i);
+      if (!name.startsWith('noidsafe.')) continue;
+      const key = name.slice('noidsafe.'.length);
+      if (!DEVICE.has(key) && !demo.some((id) => key.endsWith(id))) items[key] = this.storage.getItem(name);
+    }
+    return items;
+  }
+
+  /** Put the wallet in use aside, and take out the one called `id` instead, if any. Nothing is removed before everything is stored
+   *  a second time, and `settle` finishes what a closed window interrupted. */
+  swapWallet(id = null) {
+    const kept = this.wallets();
+    const next = kept.find((w) => w.id === id) ?? null;
+    if (id && !next) throw new Error('This wallet is no longer on this device.');
+
+    const items = this.ofWallet();
+    const accounts = this.read('wallet', {}).accounts ?? [];
+    const own = accounts.find((a) => a.index === 0) ?? accounts[0];
+    const rest = kept.filter((w) => w !== next && w.id !== own?.address);
+    if (items.vault && own) {
+      items.safes = JSON.stringify(this.read('safes', []).filter((r) => r.network === 'node'));
+      rest.push({ id: own.address, name: own.name, items });
+    } else if (!next) return;
+
+    let open = next;
+    if (next && !(items.vault && own)) {
+      // Safes that a guest has added meanwhile join the wallet, as they do when one is made or imported.
+      const had = JSON.parse(next.items.safes ?? '[]');
+      const added = this.read('safes', []).filter((r) => r.network === 'node' && !had.some((x) => x.id === r.id));
+      open = { ...next, items: { ...next.items, safes: JSON.stringify([...had, ...added]) } };
+    }
+    this.write('wallets', { kept: open ? [...rest, open] : rest, change: { open: next?.id ?? null } });
+    this.settle();
+  }
+
+  /** Finish a change of wallets. Doing it twice changes nothing. */
+  settle() {
+    const { kept = [], change } = this.read('wallets', {});
+    if (!change) return;
+
+    const demo = this.read('safes', []).filter((r) => r.network === 'demo');
+    for (const key of Object.keys(this.ofWallet())) if (key !== 'safes') this.drop(key);
+    const next = kept.find((w) => w.id === change.open);
+    const { safes = '[]', ...items } = next?.items ?? {};
+    for (const [key, value] of Object.entries(items)) this.storage.setItem(`noidsafe.${key}`, value);
+    this.storage.setItem('noidsafe.safes', JSON.stringify([...demo, ...JSON.parse(safes)]));
+    this.write('wallets', { kept: kept.filter((w) => w !== next) });
   }
 
   list(network) {

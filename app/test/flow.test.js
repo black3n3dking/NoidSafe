@@ -270,6 +270,24 @@ test('the server only relays public methods, and other websites cannot use it', 
   assert.equal((await send(ok, { 'content-type': 'text/plain' })).status, 415);
   for (const bad of [{}, [], Array(65).fill(ok[0])]) assert.equal((await send(bad)).status, 400);
   assert.equal((await send({ pad: 'x'.repeat(2_200_000) })).status, 413);
+
+  // Somebody on a slow line is still sending when it is already too much. The answer has to reach them all the same.
+  const slowly = new ReadableStream({
+    async start(line) {
+      for (let i = 0; i < 24; i++) {
+        line.enqueue(new Uint8Array(100_000));
+        await new Promise((r) => setTimeout(r, 15));
+      }
+      line.close();
+    },
+  });
+  const late = await fetch(`${base}/rpc`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: slowly,
+    duplex: 'half',
+  });
+  assert.equal(late.status, 413);
   assert.equal(
     (
       await fetch(`${base}/prove`, {

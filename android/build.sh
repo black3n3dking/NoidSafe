@@ -22,6 +22,7 @@ mkdir -p "$OUT"/{gen/app/noidsafe,assets,classes,res/xml}
 rm -rf "$OUT"/assets/public "$OUT"/classes/*
 cp -r ../app/public "$OUT"/assets/public
 rm -f "$OUT"/assets/public/sw.js
+cp ../LICENSE ../LICENSE-COMMERCIAL.md ../NOTICE ../desktop/bin/PARANO1D-* "$OUT"/assets/
 cat > "$OUT"/assets/public/js/config.js <<EOF
 export const SERVER = '$SERVER';
 EOF
@@ -34,6 +35,7 @@ package app.noidsafe;
 
 final class BuildInfo {
   static final String CSP = "$CSP";
+  static final boolean DEBUG = $([ "$KIND" = debug ] && echo true || echo false);
 }
 EOF
 

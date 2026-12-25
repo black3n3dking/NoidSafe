@@ -1,8 +1,8 @@
 {
   "name": "noidsafe",
-  "version": "2.2.4",
+  "version": "2.2.5",
   "private": true,
-  "license": "Apache-2.0",
+  "license": "SEE LICENSE IN ../LICENSE",
   "type": "module",
   "description": "A safe with spending limits and co-approval, built on Parano1d contracts",
   "engines": {

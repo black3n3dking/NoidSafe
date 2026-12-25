@@ -7,7 +7,7 @@ import { worker } from '../../hosting/cloudflare/worker.js';
 import { HEADERS } from '../gateway.js';
 import { encodeAddress } from '../public/js/address.js';
 import { contractAddress, encodeOpening } from '../public/js/contract.js';
-import { Network, remoteProver } from '../public/js/network.js';
+import { Network, nodeTransport, remoteProver } from '../public/js/network.js';
 import { DAY_BLOCKS, NOID, NO_CAP, buildSafe } from '../public/js/safe.js';
 
 const wasm = new WebAssembly.Module(readFileSync(new URL('../public/core.wasm', import.meta.url)));
@@ -263,4 +263,11 @@ test('a node that keeps no history is asked for it once a minute, not at every l
   t.mock.timers.tick(61_000);
   await net.coins(definition);
   assert.equal(watched, 2, 'and never again once it keeps the history');
+});
+
+test('a busy server is told apart from a broken one, so the app keeps what it shows', async () => {
+  const { limits, ask } = cloud();
+  limits.READS = 0;
+  const fetcher = (path, init) => ask(path, init);
+  await assert.rejects(nodeTransport({ fetcher })('getContractProtocol'), (e) => e.busy && !e.offline);
 });

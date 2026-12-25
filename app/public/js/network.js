@@ -38,6 +38,7 @@ export function nodeTransport({ base = '', fetcher = (...a) => fetch(...a) } = {
       if (!Array.isArray(body))
         throw Object.assign(new Error(body.error ?? 'The NoidSafe server is not answering.'), {
           offline: response.status >= 500,
+          busy: response.status === 429,
         });
       calls.forEach((c, i) => {
         const a = body[i];
@@ -62,13 +63,14 @@ export function nodeTransport({ base = '', fetcher = (...a) => fetch(...a) } = {
     });
 }
 
-/** Ask one source, and the other as well if the first is slow or cannot answer. A real answer, even a refusal, always counts. */
-export function either(first, second, wait = 1200) {
+/** Ask one source, and the other as well if the first is slow or cannot answer. A real answer, even a refusal, always counts.
+ *  `gaps`: also ask the other what the first does not keep. */
+export function either(first, second, wait = 1200, gaps = true) {
   return new Promise((yes, no) => {
     let left = 2;
     let failed = null;
     let started = false;
-    const cannot = (e) => e?.offline || e?.code === 'offline' || e?.code === 'unsupported';
+    const cannot = (e) => e?.offline || e?.busy || e?.code === 'offline' || (gaps && e?.code === 'unsupported');
 
     const run = (ask, next) =>
       ask().then(yes, (e) => {
@@ -90,6 +92,26 @@ export function either(first, second, wait = 1200) {
       if (left === 2) clearTimeout(timer);
     });
   });
+}
+
+/** The server answers. When it is slow, busy or gone, the nodes do, and for the next minute they are asked first. */
+export function withBackup(server, nodes, { wait = 3000, rest = 60_000, now = Date.now } = {}) {
+  let until = 0;
+  const ask = (method, params = []) => {
+    const one = () => server(method, params);
+    const two = () => nodes(method, params);
+    if (now() < until) return either(two, one, wait, false);
+    return either(
+      one,
+      () => {
+        until = now() + rest;
+        return two();
+      },
+      wait,
+      false,
+    );
+  };
+  return Object.assign(ask, { resting: () => now() < until });
 }
 
 /** A server that can prove is quicker for most phones. One that cannot says so once, and is never sent a job. */

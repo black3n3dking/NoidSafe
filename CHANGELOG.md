@@ -1,5 +1,33 @@
 # Changelog
 
+## 2.2.5 (25 December 2026)
+
+### Added
+
+- NoidSafe opens with a first page: create a wallet, import one, or continue as a guest. It tells what NoidSafe is for, with an example of a safe over ten years.
+- Several wallets on one device. Whoever comes back can unlock a wallet, create a new one or import another. The others stay as they are.
+- Transactions and safe addresses link to the public block explorer, noidexplorer.org, so anyone can check them on the blockchain.
+- The Android app reaches the blockchain without our server. The public nodes take over when it cannot be reached, and Settings, Network can use only nodes, or a node of your own.
+- The website offers version 2.2.4 for Windows and Android, with a note on how the files are verified.
+
+### Changed
+
+- On a phone, the main buttons fill the width, small links and buttons are easier to press, and the name of a safe is no longer cut off in the demo.
+- The review of a new safe says its rules once, not twice.
+- **New license.** Free for noncommercial use, and for commercial use with a visible “Uses NoidSafe”. Versions up to 2.2.4 stay under Apache 2.0.
+- “Log in” and “Log out” are now “Unlock” and “Lock wallet”, the words other wallets use.
+
+### Fixed
+
+- On a phone, the role of a contact could cover its address, and a message could cover half of the safe's name.
+- Moving quickly between pages no longer leads to “Too many requests”. Answers are reused for ten seconds, and the limit is higher.
+- A transaction that somebody opened stays open when the page is updated.
+- An address pasted into the name field of a new safe goes into the address field.
+- The Android app follows the dark mode of the phone.
+- An iPhone no longer zooms in while typing.
+- A server of your own answers a request that is too large before it closes the connection. One test could fail because of this.
+- Locking the wallet is immediate, also while it prepares a payment.
+
 ## 2.2.4 (24 December 2026)
 
 ### Added

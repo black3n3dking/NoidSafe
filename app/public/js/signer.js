@@ -104,21 +104,51 @@ function worker(url) {
     for (const p of waiting.values()) p.no(new Error('The wallet could not start in this browser.'));
     waiting.clear();
   };
-  return (method) =>
+  const call =
+    (method) =>
     (...params) =>
       new Promise((yes, no) => {
         waiting.set(++id, { yes, no });
         w.postMessage({ id, method, params });
       });
+
+  /** Ends it at once, whatever it is doing, with everything in its memory. */
+  const end = () => {
+    w.terminate();
+    for (const p of waiting.values()) p.no(Object.assign(new Error('Your wallet is locked.'), { locked: true }));
+    waiting.clear();
+  };
+  return { call, end };
 }
+
+const PATIENCE = 300; // milliseconds that locking waits for work in progress
 
 /** The same calls, answered by two workers: one holds the key, the other only reads, so checking never waits for signing. */
 export function workerSigner(url = '/js/worker.js') {
-  const keeper = worker(url);
-  const reader = worker(url);
+  let keeper = worker(url);
+  const reader = worker(url).call;
+  const keep =
+    (method) =>
+    (...params) =>
+      keeper.call(method)(...params);
+
+  /** Locking never waits for a proof that is being prepared. */
+  async function lock() {
+    const old = keeper;
+    const done = old
+      .call('lock')()
+      .then(
+        () => true,
+        () => true,
+      );
+    if (await Promise.race([done, new Promise((r) => setTimeout(r, PATIENCE))])) return;
+    old.end();
+    if (keeper === old) keeper = worker(url);
+  }
 
   return {
-    ...Object.fromEntries(['open', 'lock', 'isOpen', 'address', 'ready', 'begin', 'finish'].map((m) => [m, keeper(m)])),
+    ...Object.fromEntries(['open', 'isOpen', 'address', 'ready', 'begin', 'finish'].map((m) => [m, keep(m)])),
+    lock,
     describe: reader('describe'),
     inspect: reader('inspect'),
     find: reader('find'),

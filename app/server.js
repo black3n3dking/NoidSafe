@@ -36,13 +36,20 @@ const PROVER = [
   join(HERE, '../core/target/release/noidsafe-prover.exe'),
 ].find((p) => p && existsSync(p));
 
+/** What somebody sends, up to `max`. The rest of something too large is read and thrown away, because hanging up in the middle of it
+ *  could lose the answer. Whoever sends far too much is cut off. */
 async function read(req, max) {
-  const parts = [];
+  let parts = [];
   let size = 0;
+  const tooLarge = () => Object.assign(new Error('Request is too large.'), { status: 413 });
+
   for await (const chunk of req) {
-    if ((size += chunk.length) > max) throw Object.assign(new Error('Request is too large.'), { status: 413 });
-    parts.push(chunk);
+    size += chunk.length;
+    if (size > 4 * max) throw tooLarge();
+    if (size > max) parts = [];
+    else parts.push(chunk);
   }
+  if (size > max) throw tooLarge();
   return Buffer.concat(parts);
 }
 

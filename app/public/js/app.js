@@ -15,6 +15,7 @@ import {
   installed,
   saveFile,
   nodeStatus,
+  ownNode,
   nodeSwitch,
   prove,
   server,
@@ -24,6 +25,7 @@ import {
 } from './platform.js';
 import { getPage } from './get.js';
 import { footer, helpPage } from './help.js';
+import { explorerLink } from './explorer.js';
 import { buildTransactions, spreadsheet } from './history.js';
 import { Store, readSafe, settled, readShareCode, shareCode, validateRecord } from './store.js';
 import { BLOCK_SECONDS, DAY_BLOCKS, NOID, NO_CAP, buildSafe, withState } from './safe.js';
@@ -68,6 +70,7 @@ import {
 } from './ui.js';
 
 const store = new Store(localStorage, () => mine?.lists.soon());
+store.settle();
 
 /** A demo that an older version left in this browser has other people in it. */
 const oldDemo = !!store.read('demo', null)?.people.some((p) => !PEOPLE.includes(p.name));
@@ -439,7 +442,7 @@ function topbar() {
     return h(
       'div',
       { class: 'pill' },
-      h('a', { class: 'button plain', href: '#/connect' }, icon('wallet'), away() ? 'Log in' : 'Add wallet'),
+      h('a', { class: 'button', href: '#/connect' }, icon('wallet'), mine.known() ? 'Unlock wallet' : 'Add wallet'),
     );
 
   const wallet =
@@ -482,7 +485,7 @@ function topbar() {
               h('a', { href: '#/help' }, icon('help'), 'Help'),
               button('Demo mode', () => setMode('demo')),
               h('hr'),
-              button('Log out', mine.logOut),
+              button('Lock wallet', mine.logOut),
             ],
       ],
       'right wallet-menu',
@@ -493,7 +496,7 @@ function topbar() {
     { class: 'pill' },
     demo &&
       menu(
-        [h('span', { class: 'net practice' }), 'Demo'],
+        [h('span', { class: 'net practice' }), h('span', { class: 'word' }, 'Demo')],
         'Demo',
         [
           h('p', { class: 'menu-note' }, 'Demo funds. Skip time to see limits reset.'),
@@ -585,13 +588,13 @@ function frame(...content) {
   hideFromScreenshots(secretShown());
 }
 
-/** The owner of the wallet on this device logged out. */
+/** The owner of the wallet on this device locked it and left. */
 const away = () => mode === 'node' && mine.loggedOut();
 
-/** Without a wallet, or logged out, the safes on this device can still be opened and watched. */
+/** Without a wallet, or with it locked away, the safes on this device can still be opened and watched. */
 const guest = () => mode === 'node' && (!mine.exists() || mine.loggedOut());
 
-/** One of this wallet's accounts, also while it is logged out. */
+/** One of this wallet's accounts, also while it is locked away. */
 const owns = (address) => canActAs(address) || (away() && mine.book.read().accounts.some((a) => a.address === address));
 const NOBODY = { height: 0, active: null, addresses: [], balance: 0, total: 0 };
 
@@ -717,18 +720,46 @@ const inSafePage = () => {
   return page === 'safe' && !!store.get(mode, id) && id;
 };
 
+/* Blocks come every 30 seconds, so somebody who only moves between pages gets the answers of a moment ago instead of asking the
+   network for everything again. What this wallet has on its way is part of the key, so nothing it just did is missed. */
+const REUSE = 10_000;
+const answers = new Map();
+let reuse = 0;
+
+async function recent(name, ask) {
+  if (mode !== 'node') return ask();
+  const { active, accounts, pending } = mine.book.read();
+  const key = JSON.stringify([
+    guest(),
+    active,
+    accounts.map((a) => a.address),
+    pending.map((p) => [p.txid, p.doubt, p.lost]),
+  ]);
+  const last = answers.get(name);
+  if (last?.key === key && Date.now() - last.at < reuse) return last.answer;
+
+  const next = { key, at: Date.now(), answer: ask() };
+  answers.set(name, next);
+  next.answer.catch(() => answers.get(name) === next && answers.delete(name));
+  return next.answer;
+}
+
 /** The live position, with what is still on its way. */
-const look = async (record, height) =>
-  settled(
-    store,
-    record,
-    await readSafe(net, store, record, height),
-    height,
-    mode === 'node' ? mine.book.read() : undefined,
+const look = (record, height) =>
+  recent(`${record.id} ${record.states.length}`, async () =>
+    settled(
+      store,
+      record,
+      await readSafe(net, store, record, height),
+      height,
+      mode === 'node' ? mine.book.read() : undefined,
+    ),
   );
 
-async function route() {
+/** `moving` is true when somebody only went to another page. */
+async function route(moving = false) {
   const turn = ++ticket;
+  reuse = moving ? REUSE : 0;
   const [page, , tab = 'home'] = parts();
   const id = inSafePage();
 
@@ -736,8 +767,9 @@ async function route() {
   if (['connect', 'start'].includes(page) && !guest()) return go('');
   if (page === 'start' && away()) return location.replace('#/connect');
   if (page === 'new' && guest()) return needWallet('new');
+  if (!location.hash.slice(2) && guest() && !store.read('guest', false)) return location.replace('#/connect'); // the first page
   if (guest() && status?.active) {
-    status = safe = view = stale = null; // just logged out: the balance leaves the screen at once
+    status = safe = view = stale = null; // just locked: the balance leaves the screen at once
     frame(loading());
   }
 
@@ -751,7 +783,7 @@ async function route() {
   }
   if (page === 'connect' && guest()) {
     safe = view = null;
-    return frame(away() ? mine.welcomeBack() : mine.connect());
+    return frame(mine.entrance());
   }
   if (page === 'start' && guest()) {
     safe = view = null;
@@ -810,6 +842,7 @@ async function route() {
     await show();
   } catch (e) {
     if (turn !== ticket) return;
+    if (old && e.busy) return page === 'new' ? show() : undefined; // what is on the screen stays, and is updated in a moment
     if (old && e.offline) {
       stale = old.at;
       await show();
@@ -915,6 +948,55 @@ const appearance = () => [
   ),
 ];
 
+const SECURE = /^https:\/\/[^/]+$/;
+
+/** The Android app: our server with the public nodes behind it, or nodes only. */
+function connectionSetting() {
+  const locked = serverLocked();
+  const problem = h('p', { class: 'bad', role: 'alert' });
+  const node = h('input', {
+    value: locked ? '' : ownNode.get(),
+    placeholder: 'Public nodes',
+    spellcheck: 'false',
+    autocapitalize: 'none',
+  });
+
+  const way = (on, name, note) =>
+    h(
+      'label',
+      { class: 'choice' },
+      h('input', {
+        type: 'radio',
+        name: 'way',
+        checked: alone.get() === on,
+        onchange: () => alone.set(on).catch((e) => toast(explain(e))),
+      }),
+      h('span', {}, name, h('small', {}, note)),
+    );
+
+  return setting(
+    'Connection',
+    way(false, 'NoidSafe server', 'Nodes take over when it cannot be reached.'),
+    way(true, 'Nodes only', 'Your list of safes is not synced online. Keep a backup file.'),
+    h('label', {}, 'Your own Parano1d node', node),
+    problem,
+    h(
+      'div',
+      { class: 'buttons' },
+      action(
+        'Save node',
+        async () => {
+          const v = node.value.trim().replace(/\/+$/, '');
+          if (v && !SECURE.test(v)) throw new Error('Enter an address that starts with https://');
+          ownNode.set(v);
+          location.reload();
+        },
+        { problem },
+      ),
+    ),
+  );
+}
+
 function networkSettings() {
   const address = h('input', {
     value: serverLocked() ? '' : server.get(),
@@ -953,6 +1035,7 @@ function networkSettings() {
         node.textContent = explain(e);
       });
   return [
+    ownNode && connectionSetting(),
     nodeStatus &&
       setting(
         'Built-in node',
@@ -982,7 +1065,7 @@ function networkSettings() {
           'Save',
           async () => {
             const v = address.value.trim().replace(/\/+$/, '');
-            if (v && !/^https:\/\/[^/]+$|^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(v))
+            if (v && !SECURE.test(v) && !/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(v))
               throw new Error('Enter an address that starts with https://');
             server.set(v === server.fixed ? '' : v);
             location.reload();
@@ -1028,8 +1111,8 @@ function walletParts() {
   return Object.fromEntries(Object.entries(own).map(([id, body]) => [id, needsWallet(walletless(), body)]));
 }
 
-/** On the web a server is chosen by the owner of a wallet. The Windows app has its own node, also before there is a wallet. */
-const serverLocked = () => mode === 'demo' || (guest() && (away() || !desktop));
+/** On the web a server is chosen by the owner of a wallet. The apps can reach the network by themselves, also before there is a wallet. */
+const serverLocked = () => mode === 'demo' || (guest() && (away() || !installed));
 const networkPart = () => needsWallet(serverLocked(), networkSettings());
 
 function notificationSettings() {
@@ -1042,12 +1125,13 @@ function notificationSettings() {
   return needsWallet(
     walletless(),
     setting(
-      'Browser notifications',
-      h(
-        'p',
-        { class: 'muted' },
-        'Work while NoidSafe is open, also in a background tab. They show the name of the safe.',
-      ),
+      installed ? 'Notifications' : 'Browser notifications',
+      alerts.possible &&
+        h(
+          'p',
+          { class: 'muted' },
+          'Work while NoidSafe is open, also in a background tab. They show the name of the safe.',
+        ),
       alerts.possible
         ? choice('Show notifications', alerts.on(), async (e) => {
             const box = e.target;
@@ -1266,7 +1350,12 @@ async function accountsPage() {
         'div',
         { class: 'buttons' },
         button('Add existing safe', importDialog),
-        h('a', { class: lines.length ? 'button' : 'button primary', href: '#/new' }, icon('plus'), 'Create safe'),
+        h(
+          'a',
+          { class: lines.length || guest() ? 'button' : 'button primary', href: '#/new' },
+          icon('plus'),
+          'Create safe',
+        ),
       ),
     ),
     lines.length
@@ -1833,6 +1922,11 @@ const KIND = {
   collect: ['out', 'Collected'],
 };
 
+const opened = new Set(); // transactions that stay open when the page is updated
+
+/** The demo's transactions are on no blockchain. */
+const onChain = (...page) => mode !== 'demo' && explorerLink(...page);
+
 const steps = (t) => `${t.stage}/${safe.terms.signers.length}`;
 
 function brief(t, queued = false) {
@@ -2114,7 +2208,11 @@ function transaction(t, queued, open) {
   const mark = (s) => (s.wait ? 'clock' : /^Confirmed/.test(s.what) ? 'pen' : s.what === 'Created' ? 'plus' : 'check');
   return h(
     'details',
-    { class: 'tx', open },
+    {
+      class: 'tx',
+      open: open || opened.has(t.txid),
+      ontoggle: (e) => t.txid && opened[e.target.open ? 'add' : 'delete'](t.txid),
+    },
     h(
       'summary',
       {},
@@ -2160,6 +2258,7 @@ function transaction(t, queued, open) {
             ),
           ],
         ]),
+        onChain('tx', t.txid),
         queued &&
           h('p', { class: 'hint' }, 'Cannot be cancelled. Without approval, the money is released when the safe ends.'),
         queued &&
@@ -2199,6 +2298,7 @@ function transaction(t, queued, open) {
                   { class: s.wait ? 'wait' : null },
                   h('span', { class: 'round' }, icon(mark(s))),
                   h('span', { class: 'two' }, h('strong', {}, s.what), h('small', {}, `By ${nameOf(s.by)}`)),
+                  s.txid !== t.txid && onChain('tx', s.txid, ''),
                   s.height && h('small', { class: 'muted' }, `${dayText(s.height)}, ${timeText(s.height)}`),
                 ),
               ),
@@ -2605,7 +2705,7 @@ function bookPage() {
     { class: 'stack' },
     h(
       'div',
-      { class: 'buttons' },
+      { class: 'buttons book-tools' },
       h(
         'button',
         {
@@ -2901,6 +3001,7 @@ function setupPage() {
         h('span', { class: 'mono wrap' }, view.built.address),
         copyButton(view.built.address),
       ),
+      onChain('address', view.built.address),
       h('p', { class: 'hint' }, 'Nobody can change these rules.'),
     ),
   );
@@ -3088,6 +3189,14 @@ function createPage() {
             p.name = e.target.value;
             drawSide();
           },
+          onpaste: (e) => {
+            const pasted = e.clipboardData?.getData('text').trim();
+            if (!isAddress(pasted)) return;
+            e.preventDefault(); // an address goes where it belongs, whichever field it is pasted into
+            const field = e.target.parentNode.querySelector(`[aria-label="${title} address"]`);
+            field.value = pasted;
+            field.dispatchEvent(new Event('input', { bubbles: true }));
+          },
         }),
         suggest(
           h('input', {
@@ -3197,7 +3306,7 @@ function createPage() {
     return h(
       'p',
       { class: 'story' },
-      h('strong', {}, taker()),
+      h('strong', { class: 'who' }, taker()),
       ' can spend up to ',
       h('strong', {}, limit ? noid(limit) : 'a set amount'),
       limit && usdText(limit) ? h('span', { class: 'nowrap' }, ` (${usdText(limit)})`) : '',
@@ -3456,7 +3565,7 @@ function createPage() {
     worth.textContent = usdText(parseMoney(d.deposit) ?? undefined);
     side.replaceChildren(
       h('div', { class: 'preview-head' }, logo(36), h('h2', {}, title())),
-      story(),
+      ...(d.step < 4 ? [story()] : []), // the review says it already
       ...(parseMoney(d.deposit) && d.period && d.months
         ? [
             h('hr'),
@@ -3564,7 +3673,7 @@ followPrice();
 if (desktop) windowFrame(nodeStatus);
 window.addEventListener('hashchange', () => {
   if ($('dialog').open) closeDialog();
-  route().then(() => {
+  route(true).then(() => {
     $('main').focus({ preventScroll: true });
     scrollTo(0, 0);
     $('shell').scrollTop = 0;
@@ -3576,8 +3685,8 @@ $('dialog').addEventListener('click', (e) => {
 
 /** The wallet and the height of the chain. Without a wallet only the height is asked, and only when there are safes to watch. */
 async function walletStatus() {
-  if (!guest()) return net.status();
-  return store.list(mode).length ? { ...NOBODY, height: await net.height() } : NOBODY;
+  if (!guest()) return recent('status', () => net.status());
+  return store.list(mode).length ? { ...NOBODY, height: await recent('height', () => net.height()) } : NOBODY;
 }
 
 async function follow() {
@@ -3597,6 +3706,7 @@ async function follow() {
   )
     return; // the 24 words stay until the person leaves them
   const turn = ticket;
+  reuse = 0;
   try {
     const s = await walletStatus();
     const record = id ? store.get(mode, id) : null;
@@ -3681,7 +3791,7 @@ const alerts = browserAlerts({
 // Look often while something is being confirmed, and less often otherwise.
 let beat = 0;
 setInterval(() => {
-  if (++beat % 2 === 0 || (safe && confirming()) || (!away() && mode === 'node' && mine.book.read().pending.length))
+  if (++beat % 4 === 0 || (safe && confirming()) || (!away() && mode === 'node' && mine.book.read().pending.length))
     follow();
 }, 3000);
 for (const event of ['online', 'focus'])

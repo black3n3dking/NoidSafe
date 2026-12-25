@@ -14,6 +14,7 @@ import {
 } from './keys.js';
 import { covered, safesState, wordsState } from './backup.js';
 import { myLists } from './lists.js';
+import { explorerLink } from './explorer.js';
 import { copyText, hideFromScreenshots, saveFile, shareText } from './platform.js';
 import { readShareCode, validateRecord } from './store.js';
 import { isAddress } from './address.js';
@@ -217,13 +218,14 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
     }
   };
 
-  /* ---------- logging out ----------
-     The wallet stays on this device, locked with its password. Its safes can still be watched, and everything else asks to log in again. */
+  /* ---------- locking the wallet by hand ----------
+     It stays on this device, locked with its password. Its safes can still be watched, and everything else asks to unlock it. */
   const loggedOut = () => exists() && store.read('out', false);
 
   async function leave() {
     await lock();
     store.write('out', true);
+    store.drop('guest'); // the way in is the first page again
     store.drop('last.node'); // it holds the balance
     app.forgetTyped();
     closeDialog();
@@ -232,7 +234,7 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
 
   const logOut = () =>
     openDialog(
-      'Log out?',
+      'Lock your wallet?',
       [
         h('p', {}, 'Your key stays on this device, encrypted.'),
         h(
@@ -249,7 +251,7 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
           ),
       ],
       button('Cancel', closeDialog),
-      action('Log out', leave, { kind: 'primary', busy: 'Logging out…' }),
+      action('Lock wallet', leave, { kind: 'primary', busy: 'Locking…' }),
     );
 
   /** Is the list of safes meant to be kept online? */
@@ -274,7 +276,7 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
           h(
             'p',
             { class: 'bad' },
-            `Your safes are not backed up. ${loggedOut() ? 'Log in and download' : 'Download'} your backup file first, or you may lose track of your safes.`,
+            `Your safes are not backed up. ${loggedOut() ? 'Unlock it and download' : 'Download'} your backup file first, or you may lose track of your safes.`,
           ),
         syncing() &&
           h('p', { class: 'hint' }, 'Your encrypted online copy stays. To delete it, turn off Sync online first.'),
@@ -310,6 +312,7 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
           // Its safes and contacts go too, or the next wallet on this device would take them into its own list.
           for (const k of ['last.node', 'book.node', 'list.marks', 'list.off']) store.drop(k);
           store.clear('node');
+          store.drop('guest');
           app.forgetTyped();
           closeDialog();
           app.go('');
@@ -320,7 +323,12 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
   };
 
   addEventListener('storage', async ({ key, oldValue, newValue }) => {
-    // Another tab logged out or in, or removed the wallet. A changed password is no reason to stop.
+    // Another tab changed to another wallet. Nothing of the one before may stay in this one.
+    if (key === 'noidsafe.wallets') {
+      await lock();
+      return location.reload();
+    }
+    // Another tab locked or unlocked, or removed the wallet. A changed password is no reason to stop.
     if (key !== 'noidsafe.out' && !(key === 'noidsafe.vault' && !(oldValue && newValue))) return;
     app.forgetTyped();
     if (loggedOut() || !exists()) await lock();
@@ -331,75 +339,168 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
     app.route();
   });
 
-  const logIn = () =>
-    action(
-      'Log in',
-      async () => {
-        await unlock();
-        app.done();
-      },
-      { kind: 'primary wide', busy: 'Opening…' },
+  const HEADLINE = 'Look after them, even when you’re gone';
+
+  /** What a safe is for, told as one example. The demo safe has the same people and numbers. */
+  const example = () =>
+    h(
+      'div',
+      { class: 'tale stack' },
+      h('h3', {}, 'For example'),
+      h(
+        'ol',
+        { class: 'steps-list' },
+        [
+          ['Today', 'You put 3,650 NOID aside for Sam.'],
+          ['Every 30 days', 'Sam can spend up to 30 NOID. Groceries, a school trip, a birthday.'],
+          ['When life needs more', 'Maya and Leo, the guardians you trust, can approve it.'],
+          ['Even when you’re gone', 'It carries on, just as you left it.'],
+          ['After ten years', 'The person you named can collect what is left.'],
+        ].map(([when, what]) => h('li', {}, h('strong', {}, when), h('span', {}, what))),
+      ),
+      h('p', { class: 'promise' }, icon('lock'), 'Once a safe is made, nobody can change its rules, including us.'),
     );
 
   const page = (title, ...content) =>
     h(
       'div',
-      { class: 'small-page' },
-      card(
-        null,
-        null,
+      { class: 'entrance' },
+      h(
+        'div',
+        { class: 'opening stack' },
+        h('p', { class: 'brand' }, logo(36), 'NoidSafe'),
+        h('h2', {}, HEADLINE),
         h(
-          'div',
-          { class: 'stack connect' },
-          logo(56),
-          h('h1', {}, title),
-          content,
-          h('a', { class: 'button plain', href: '#/' }, 'Back'),
+          'p',
+          { class: 'muted' },
+          'Set money aside for the people you love and decide how much they can spend at a time. The blockchain keeps it that way for as many years as you choose.',
         ),
       ),
+      card(null, null, h('div', { class: 'stack connect' }, h('h1', {}, title), content)),
+      example(),
     );
 
-  /** Where somebody lands who wants to do something that needs a wallet. */
-  const welcomeBack = () =>
-    page(
+  /* ---------- more than one wallet ----------
+     Only one is in use. The others stay on this device as they are, each locked with its own password. */
+  const inUse = () => {
+    const { accounts } = book.read();
+    const own = accounts.find((a) => a.index === 0) ?? accounts[0];
+    return exists() ? [{ id: own.address, name: own.name, current: true }] : [];
+  };
+  const wallets = () => [...inUse(), ...store.wallets().toReversed()];
+
+  /** Put the wallet in use aside, and take out another one if `id` is given. */
+  async function change(id = null) {
+    await lock();
+    await lists.stop();
+    store.swapWallet(id);
+    app.forgetTyped();
+  }
+
+  const select = async (w) => {
+    if (!w.current) await change(w.id);
+    if (!w.current) store.write('out', true);
+  };
+
+  const walletRow = (w) =>
+    h(
+      'div',
+      { class: 'wallet-row' },
+      avatar(w.id, 36),
+      h('span', { class: 'grow' }, h('strong', {}, w.name), h('small', {}, short(w.id))),
+      action(
+        'Unlock',
+        async () => {
+          await select(w);
+          await unlock().catch((e) => {
+            app.route(); // another wallet may be in use now
+            throw e;
+          });
+          app.done();
+        },
+        { kind: 'primary', busy: 'Opening…' },
+      ),
+      iconButton('trash', `Remove ${w.name} from this device`, async () => {
+        await select(w);
+        removeWallet();
+      }),
+    );
+
+  /** Goes to a page that makes or restores a wallet. One that is in use is put aside first. */
+  const another = (page) => async () => {
+    if (exists()) await change();
+    app.go(page);
+  };
+
+  const asGuest = () => {
+    store.write('guest', true);
+    app.go('');
+  };
+
+  /** The way in: for somebody new, for somebody whose wallet is locked, and for whoever wants to do something that needs a wallet. */
+  const entrance = () => {
+    const known = wallets();
+    const back = store.read('guest', false)
+      ? h('a', { class: 'button plain', href: '#/' }, 'Back')
+      : button('Continue as guest', asGuest, 'plain');
+
+    if (!known.length)
+      return page(
+        'Get started',
+        h('a', { class: 'button primary wide', href: '#/start' }, 'Create a new wallet'),
+        h('p', { class: 'hint' }, 'It is built into NoidSafe. Nothing else to install.'),
+        h('a', { class: 'button wide', href: '#/restore' }, 'Import wallet'),
+        back,
+      );
+    return page(
       'Welcome back',
-      logIn(),
-      h('a', { class: 'button wide', href: '#/restore' }, 'Forgot password?'),
-      button('Remove my wallet from this device', removeWallet, 'plain'),
+      h('div', { class: 'wallet-rows' }, known.map(walletRow)),
+      h('p', { class: 'or' }, 'or'),
+      action('Create a new wallet', another('start'), { kind: 'wide' }),
+      action('Import another wallet', another('restore'), { kind: 'wide' }),
+      h('p', { class: 'hint' }, 'The wallets above stay on this device.'),
+      back,
     );
-
-  const connect = () =>
-    page(
-      'Add wallet',
-      h('a', { class: 'button primary wide', href: '#/start' }, 'Create a new wallet'),
-      h('a', { class: 'button wide', href: '#/restore' }, 'I have an existing wallet'),
-    );
+  };
 
   /* ---------- first run ---------- */
   /** What the home page shows in place of the wallet, until there is one or its owner logs in. */
-  const welcome = () =>
-    h(
+  const welcome = () => {
+    const known = wallets().length > 0;
+    return h(
       'section',
       { class: 'card welcome-card stack' },
-      h('h1', {}, loggedOut() ? 'You are logged out' : 'Get started'),
+      h('h1', {}, known ? 'Your wallet is locked' : HEADLINE),
       h(
         'p',
         { class: 'muted' },
-        loggedOut() ? 'Log in to send, approve or create a safe.' : 'Add a wallet to create a safe.',
+        known
+          ? 'Unlock it to send, approve or create a safe.'
+          : 'Set money aside for the people you love and decide how much they can spend at a time.',
       ),
       h(
         'div',
         { class: 'buttons' },
-        h('a', { class: 'button primary', href: '#/connect' }, loggedOut() ? 'Log in' : 'Add wallet'),
+        known
+          ? h('a', { class: 'button primary', href: '#/connect' }, 'Unlock wallet')
+          : h('a', { class: 'button primary', href: '#/start' }, 'Create a new wallet'),
+        !known && h('a', { class: 'button', href: '#/restore' }, 'Import wallet'),
         button('Try the demo', () => app.practice(), 'plain'),
       ),
     );
+  };
 
   async function save(key, pass, fresh) {
     store.write('vault', await lockKey(key, pass));
     store.drop('out');
     await signer.open(key);
-    const found = [{ index: 0, address: await signer.address(0), name: 'Account 1' }];
+    const found = [
+      {
+        index: 0,
+        address: await signer.address(0),
+        name: store.wallets().length ? `Wallet ${store.wallets().length + 1}` : 'Account 1',
+      },
+    ];
     if (!fresh)
       for (let i = 1; i < 5; i++) {
         const address = await signer.address(i);
@@ -744,8 +845,16 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
     await signer.open(key);
     const same = (await signer.address(0)) === book.read().accounts[0].address;
     await signer.lock();
-    if (!same)
-      throw new Error('These words belong to a different wallet. Remove the current wallet from this device first.');
+    if (!same) throw new Error('These words belong to a different wallet. Go back and choose “Import another wallet”.');
+  }
+
+  /** The wallet of this key, if it is one of those that were put aside. */
+  async function putAside(key) {
+    if (!store.wallets().length) return null;
+    await signer.open(key);
+    const address = await signer.address(0);
+    await signer.lock();
+    return store.wallets().some((w) => w.id === address) ? address : null;
   }
 
   function restore() {
@@ -758,7 +867,7 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
 
     const pass = password({ placeholder: 'At least 8 characters', autocomplete: 'new-password' });
     const problem = problemLine();
-    const old = exists();
+    let old = exists();
 
     const saved = h('textarea', {
       placeholder: 'noidsafebackup1:…',
@@ -778,13 +887,18 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
         },
       });
     const go = action(
-      'Restore wallet',
+      'Import wallet',
       async () => {
         const weak = weakPassword(pass.value);
         if (weak) throw new Error(weak);
         const key = await readBackup(words.value);
         try {
           if (exists() !== old) throw new Error('The wallet on this device has changed. Open this page again.');
+          const again = old ? null : await putAside(key);
+          if (again) {
+            await change(again);
+            old = true; // it is on this device already, so only its password changes
+          }
           if (old) await sameWallet(key);
           else if (isSafesBackup(saved.value)) await openBackup(key, saved.value);
           else if (saved.value.trim()) saved.value.trim().split(/\s+/).forEach(readShareCode); // say so before anything is stored
@@ -806,7 +920,7 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
         toast(n ? `Welcome back. ${n} ${n === 1 ? 'safe is' : 'safes are'} here too.` : 'Your wallet is ready.');
         app.done();
       },
-      { kind: 'primary wide', problem, busy: 'Restoring…' },
+      { kind: 'primary wide', problem, busy: 'Importing…' },
     );
 
     onEnter(pass, () => go);
@@ -819,7 +933,7 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
         h(
           'div',
           { class: 'stack' },
-          h('h1', {}, old ? 'Set a new password' : 'Restore your wallet'),
+          h('h1', {}, old ? 'Set a new password' : 'Import your wallet'),
           h('label', {}, 'Recovery phrase', h('span', { class: 'hint' }, '24 words, or a private key.'), words),
           !old &&
             h(
@@ -1354,6 +1468,7 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
                 text[a.status] ?? app.dayText(a.height),
               ),
             ),
+            a.status === 'done' && explorerLink('tx', a.txid, ''),
             a.token
               ? h('strong', { class: 'num' }, `-${units(a.token.units)} ${a.token.symbol ?? 'tokens'}`)
               : h('strong', { class: 'num' }, `${a.kind === 'sent' ? '-' : '+'}${noid(a.amount)}`),
@@ -1395,7 +1510,7 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
     openDialog('Rename account', [h('label', {}, 'Name', typed), problem], button('Cancel', closeDialog), save);
   }
 
-  /** Without a wallet, or logged out, the pages are the same but show nothing of its owner. */
+  /** Without a wallet, or with it locked, the pages are the same but show nothing of its owner. */
   function settingsParts(setting, open) {
     const b = open ? book.read() : emptyBook();
     const safeWords = open && words().ok;
@@ -1549,9 +1664,9 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
         h('div', { class: 'buttons' }, button('Change password', changePassword)),
       ),
       setting(
-        'Log out',
-        h('p', { class: 'muted' }, 'Your safes can still be viewed on this device.'),
-        h('div', { class: 'buttons' }, button('Log out', logOut)),
+        'Switch wallet',
+        h('p', { class: 'muted' }, 'Locks this wallet. Then unlock another one, or create or import one.'),
+        h('div', { class: 'buttons' }, button('Lock wallet', logOut)),
       ),
       setting(
         'Remove wallet',
@@ -1568,12 +1683,12 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
     book,
     exists,
     loggedOut,
+    known: () => wallets().length > 0,
     logOut,
     unlock,
     ensureOpen,
-    connect,
+    entrance,
     welcome,
-    welcomeBack,
     start,
     restore,
     receive,

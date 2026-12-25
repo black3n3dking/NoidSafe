@@ -286,6 +286,28 @@ fn open_help(page: &str) -> Result<(), String> {
         .map_err(|e| e.to_string())
 }
 
+/// Opens a transaction or an address on the public block explorer, in the person's own browser. Nothing else can be opened with it.
+#[tauri::command]
+fn open_explorer(kind: &str, id: &str) -> Result<(), String> {
+    let known = match kind {
+        "tx" => id.len() == 64 && id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')),
+        "address" => {
+            id.starts_with("o1")
+                && id.len() <= 102
+                && id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'z'))
+        }
+        _ => false,
+    };
+    if !known {
+        return Err("unknown page".into());
+    }
+    std::process::Command::new("rundll32.exe")
+        .args(["url.dll,FileProtocolHandler", &format!("https://noidexplorer.org/{kind}/{id}")])
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+}
+
 /// While recovery words or a key are on screen, Windows leaves this window out of screenshots, recordings and remote viewing.
 #[tauri::command]
 fn private_screen(on: bool, window: tauri::WebviewWindow) -> Result<(), String> {
@@ -494,6 +516,7 @@ fn main() {
             node_alone,
             restart,
             open_help,
+            open_explorer,
             private_screen,
             wallet_open,
             wallet_lock,

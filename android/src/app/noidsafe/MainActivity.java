@@ -5,6 +5,7 @@ import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Intent;
 import android.content.pm.ApplicationInfo;
+import android.content.res.Configuration;
 import android.graphics.Color;
 import android.graphics.Insets;
 import android.net.Uri;
@@ -20,11 +21,19 @@ import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import org.json.JSONObject;
 
-/** Shows the NoidSafe web app from files inside this package. Only blockchain data comes from the network. */
+/** Shows the NoidSafe web app from files inside this package. Only blockchain data and the sealed list come from the network. */
 public class MainActivity extends Activity {
   private static final String HOST = "noidsafe.app.internal"; // answered from this package, never from the internet
   /** Closes the top dialog (1), or says whether this is the first page (2) or another one (3). */
@@ -33,6 +42,8 @@ public class MainActivity extends Activity {
       + "if (open) { open.close(); return 1; }"
       + "return !location.hash || location.hash === '#/' ? 2 : 3;"
       + "})()";
+  private static final int MOST = 8 << 20; // bytes of one answer
+  private final ExecutorService network = Executors.newFixedThreadPool(6);
   private WebView web;
   private final Runnable reveal = () -> getWindow().clearFlags(WindowManager.LayoutParams.FLAG_SECURE);
 
@@ -42,7 +53,6 @@ public class MainActivity extends Activity {
     boolean debug = (getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE) != 0;
     WebView.setWebContentsDebuggingEnabled(debug);
     web = new WebView(this);
-    web.setBackgroundColor(Color.rgb(0xF4, 0xF4, 0xF4));
     WebSettings s = web.getSettings();
     s.setJavaScriptEnabled(true);
     s.setDomStorageEnabled(true);
@@ -64,7 +74,8 @@ public class MainActivity extends Activity {
     // No other app may draw over NoidSafe, or catch or fake taps through a window on top of it.
     web.setFilterTouchesWhenObscured(true);
     if (android.os.Build.VERSION.SDK_INT >= 31) getWindow().setHideOverlayWindows(true);
-    look(false);
+    int night = getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK;
+    look(night == Configuration.UI_MODE_NIGHT_YES);
     if (state == null || web.restoreState(state) == null) web.loadUrl("https://" + HOST + "/");
     if (android.os.Build.VERSION.SDK_INT >= 33) getOnBackInvokedDispatcher().registerOnBackInvokedCallback(0, this::back);
   }
@@ -89,7 +100,7 @@ public class MainActivity extends Activity {
   }
 
   private void look(boolean dark) {
-    int color = dark ? Color.rgb(0x10, 0x15, 0x1C) : Color.rgb(0xF4, 0xF4, 0xF4);
+    int color = dark ? Color.rgb(0x0D, 0x0D, 0x0D) : Color.rgb(0xF4, 0xF4, 0xF4);
     getWindow().getDecorView().setBackgroundColor(color);
     ((View) web.getParent()).setBackgroundColor(color);
     web.setBackgroundColor(color);
@@ -123,10 +134,55 @@ public class MainActivity extends Activity {
       });
     }
 
+    /** Asks a node, because nodes do not answer web pages. A question without a body is a plain read. */
+    @JavascriptInterface
+    public void ask(int id, String url, String body) {
+      network.execute(() -> {
+        int status = 0;
+        String text = "";
+        try {
+          HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
+          try {
+            if (!BuildInfo.DEBUG && !"https".equals(c.getURL().getProtocol())) throw new IOException("Only https.");
+            c.setConnectTimeout(8000);
+            c.setReadTimeout(20000);
+            c.setInstanceFollowRedirects(false);
+            c.setRequestProperty("User-Agent", "noidsafe"); // the usual one names the phone
+            if (body != null) {
+              c.setRequestMethod("POST");
+              c.setDoOutput(true);
+              c.setRequestProperty("Content-Type", "application/json");
+              c.getOutputStream().write(body.getBytes(StandardCharsets.UTF_8));
+            }
+            int answered = c.getResponseCode();
+            InputStream in = answered < 400 ? c.getInputStream() : c.getErrorStream();
+            if (in != null) text = read(in);
+            status = answered;
+          } finally {
+            c.disconnect();
+          }
+        } catch (IOException | RuntimeException e) {
+          text = ""; // a status of 0 says that there was no answer
+        }
+        String answer = "noidSafeAnswer(" + id + "," + status + "," + JSONObject.quote(text) + ")";
+        runOnUiThread(() -> web.evaluateJavascript(answer, null));
+      });
+    }
+
     @JavascriptInterface
     public void dark(boolean on) {
       runOnUiThread(() -> look(on));
     }
+  }
+
+  private static String read(InputStream in) throws IOException {
+    ByteArrayOutputStream all = new ByteArrayOutputStream();
+    byte[] part = new byte[16384];
+    for (int n; (n = in.read(part)) > 0; ) {
+      all.write(part, 0, n);
+      if (all.size() > MOST) throw new IOException("Too large.");
+    }
+    return new String(all.toByteArray(), StandardCharsets.UTF_8);
   }
 
   private class Client extends WebViewClient {

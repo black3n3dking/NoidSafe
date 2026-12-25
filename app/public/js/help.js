@@ -1,4 +1,5 @@
 // Questions people ask, answered in the app itself, so Help also works offline and without NoidSafe's servers.
+import { EXPLORER } from './explorer.js';
 import { copyText, desktop, openHelp } from './platform.js';
 import { VERSION } from './version.js';
 import { action, card, h, icon, toast } from './ui.js';
@@ -33,6 +34,7 @@ export function footer() {
     h('span', {}, '© 2026 NoidSafe'),
     !desktop && web('Security and privacy', '/blob/main/SECURITY.md'),
     !desktop && web('License', '/blob/main/LICENSE'),
+    !desktop && h('a', { href: EXPLORER, target: '_blank', rel: 'noopener noreferrer' }, 'Block explorer'),
     h('a', { href: '#/wallet/appearance' }, 'Preferences'),
     h('a', { href: '#/help' }, 'Help'),
     mail,
@@ -63,7 +65,7 @@ const TOPICS = [
       ['Can I change or cancel a safe?', 'No. Try demo mode or a small amount first.'],
       [
         'What if I lose my device?',
-        'Choose “I have an existing wallet” on another device and enter your recovery phrase. If online sync was off, add your backup file too.',
+        'Choose “Import wallet” on another device and enter your recovery phrase. If online sync was off, add your backup file too.',
       ],
       [
         'Recovery phrase, backup file, safe code or address?',
@@ -99,6 +101,10 @@ const TOPICS = [
       [
         'Why is my transaction pending?',
         'It usually takes a minute or two. You can close NoidSafe meanwhile. If it fails, the money stays where it was.',
+      ],
+      [
+        'Can I check a transaction on the blockchain?',
+        'Yes. Open the transaction and choose “View on explorer”. It opens noidexplorer.org, an independent website.',
       ],
       ['Does NOID keep its value?', 'Nobody can promise that. The price of NOID can rise or fall.'],
       ['Has NoidSafe been audited?', 'Not yet. Only put in what you can afford to lose.'],

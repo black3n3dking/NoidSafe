@@ -300,8 +300,9 @@ export function myLists({ store, ask, signer, introduce, accounts, addAccounts, 
   let round = 0;
   function asker() {
     const mine = round;
+    const key = store.read('list.key', null); // another window may have changed to another wallet
     const check = () => {
-      if (mine !== round) throw new Error('Stopped.');
+      if (mine !== round || store.read('list.key', null) !== key) throw new Error('Stopped.');
     };
     const once = async (question) => {
       check();

@@ -1,7 +1,8 @@
 // What differs between the web, the Windows app and the Android app: how to reach the network, and where signing runs.
 import { SERVER } from './config.js';
 import { heightCheck } from './clock.js';
-import { either, nodeTransport, remoteProver } from './network.js';
+import { createGateway } from './gateway.js';
+import { either, nodeTransport, remoteProver, withBackup } from './network.js';
 import { workerSigner } from './signer.js';
 
 const native = globalThis.__TAURI__?.core;
@@ -81,11 +82,12 @@ const local =
     fetcher: async (_, { body }) => ({ status: 200, json: () => native.invoke('rpc', { calls: JSON.parse(body) }) }),
   });
 
-/** Windows only: read nothing except the built-in node. No public nodes, no NoidSafe server, no price website. */
+/** Without the NoidSafe server. On Windows: nothing but the built-in node, so no public nodes and no price website either.
+ *  On Android: the nodes below. */
 export const alone = {
-  get: () => desktop && localStorage.getItem('noidsafe.alone') === 'true',
+  get: () => installed && localStorage.getItem('noidsafe.alone') === 'true',
   set: async (on) => {
-    await native.invoke('node_alone', { on });
+    await native?.invoke('node_alone', { on });
     localStorage.setItem('noidsafe.alone', String(on));
     location.reload();
   },
@@ -100,7 +102,7 @@ if (desktop)
       }
     })
     .catch(() => {});
-const remote = (!desktop || (saved() && !alone.get())) && nodeTransport({ base: saved() });
+const remote = ((!desktop && !alone.get()) || (saved() && !alone.get())) && nodeTransport({ base: saved() });
 /* The Windows app has two ways to the blockchain. The cloud answers at once, so it leads while the built-in node catches up. From then on the
    node leads. Whichever is slow or gone, the other takes over, so nothing depends on the cloud being there. */
 let caughtUp = false;
@@ -139,8 +141,45 @@ async function merged(method, params) {
   return a.status === 'fulfilled' ? a.value : cloud;
 }
 
+/* The Android app can ask Parano1d nodes itself. Nodes do not answer web pages, so the phone's own code carries the question. */
+const PUBLIC = ['https://rpc1.no1dwallet.tech', 'https://rpc2.no1dwallet.tech'];
+const open = new Map();
+let asked = 0;
+
+function phoneFetch(url, { method = 'GET', body = '' } = {}) {
+  return new Promise((yes, no) => {
+    const id = ++asked;
+    open.set(id, (status, text) => {
+      open.delete(id);
+      if (!status) return no(new Error('No answer.'));
+      yes({ ok: status === 200, status, text: async () => text, json: async () => JSON.parse(text) });
+    });
+    phone.ask(id, url, method === 'POST' ? body : null);
+  });
+}
+if (phone) globalThis.noidSafeAnswer = (id, status, text) => open.get(id)?.(status, text);
+
+/** The person's own node, in place of the public ones. Only the Android app. */
+export const ownNode = phone && {
+  get: () => localStorage.getItem('noidsafe.node') ?? '',
+  set: (v) => (v ? localStorage.setItem('noidsafe.node', v) : localStorage.removeItem('noidsafe.node')),
+};
+
+function phoneNodes() {
+  const own = ownNode.get();
+  const { call } = createGateway({ nodeUrls: own ? [own] : PUBLIC, shared: false, fetcher: phoneFetch });
+  return nodeTransport({
+    fetcher: async (_, { body }) => {
+      const answers = await Promise.all(JSON.parse(body).map((c) => call(c)));
+      return { status: 200, json: async () => answers };
+    },
+  });
+}
+
+const phoneGateway = phone && (remote ? withBackup(remote, phoneNodes()) : phoneNodes());
+
 export const gateway = !desktop
-  ? remote
+  ? phoneGateway || remote
   : (method, params = []) =>
       !remote
         ? local(method, params)
@@ -157,9 +196,9 @@ export const gateway = !desktop
               );
 /** Refuses a block number that fits neither the built-in node nor the clock. */
 export const checkHeight = heightCheck(desktop ? () => native.invoke('own_height').catch(() => null) : undefined);
-/** The server that keeps the encrypted lists. None while the Windows app reads only its own node. */
+/** The server that keeps the encrypted lists. None while the app does without our server. */
 export const askLists =
-  (!desktop || (saved() && !alone.get())) &&
+  ((!desktop && !alone.get()) || (saved() && !alone.get())) &&
   (async (question) => {
     const r = await fetch(`${saved()}/lists`, {
       method: 'POST',
@@ -172,12 +211,18 @@ export const askLists =
     if (answer.none || !r.ok) throw Object.assign(new Error(answer.error), { none: answer.none || r.status === 404 });
     return answer.result;
   });
-export const prove = remoteProver({ base: saved() });
+const serverProof = remoteProver({ base: saved() });
+/** Without a server that answers, the device proves by itself. */
+export const prove = async (job) => {
+  if (alone.get() || phoneGateway?.resting?.()) throw new Error('No server to ask.');
+  return serverProof(job);
+};
 export const signer = desktop ? nativeSigner() : workerSigner();
 /** The built-in node's progress. Only the Windows app has one. */
 export const nodeStatus = desktop ? () => native.invoke('node_status') : null;
-/** The Windows app opens only these two addresses outside itself: our email and the network's own help. */
+/** The Windows app opens only these addresses outside itself: our email, the network's own help and the block explorer. */
 export const openHelp = desktop ? (page) => native.invoke('open_help', { page }) : null;
+export const openExplorer = desktop ? (kind, id) => native.invoke('open_explorer', { kind, id }) : null;
 export const nodeSwitch = desktop
   ? (on) => native.invoke('node_switch', { on }).then(() => native.invoke('restart'))
   : null;
