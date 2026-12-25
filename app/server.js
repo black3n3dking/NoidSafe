@@ -14,6 +14,7 @@ import { MAX_ASK, answer, asked, changes } from './lists.js';
 import { cardChecker } from './card-check.js';
 import { REPOSITORY } from './public/js/downloads.js';
 import { releaseFile, requested } from './public/js/fingerprint.js';
+import { isPage } from './public/js/pages.js';
 import { APPS, HEADERS, MAX_CALLS, MAX_JOB, MAX_RPC, createGateway, limiter, visitor } from './gateway.js';
 
 const HERE = fileURLToPath(new URL('.', import.meta.url));
@@ -129,7 +130,7 @@ export function createServer({
   }
 
   async function file(path) {
-    const full = normalize(join(ROOT, path === '/' ? 'index.html' : path));
+    const full = normalize(join(ROOT, isPage(path) ? 'index.html' : path));
     if (!full.startsWith(ROOT + sep) || !TYPES[extname(full)]) return null;
     if (Date.now() - (files.get(full)?.at ?? 0) < 1000) return files.get(full); // many visitors, one look at the disk
     const body = await readFile(full).catch(() => null);

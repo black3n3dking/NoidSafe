@@ -1,0 +1,69 @@
+// Ordinary addresses for every page, what the servers answer to them, and old addresses with a # in them.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { byShortId, followLinks, isPage, parts, shortId } from '../public/js/pages.js';
+import { createServer } from '../server.js';
+
+test('pages and files are told apart', () => {
+  for (const p of ['/', '/help', '/wallet/security', '/safe/k3x9q7wd/send', '/help/']) assert.ok(isPage(p), p);
+  for (const p of [
+    '/js/app.js',
+    '/download/',
+    '/download/some-app',
+    '/.env',
+    '/../secret',
+    '//evil.example',
+    '/a b',
+    '/<script>',
+    '',
+  ])
+    assert.ok(!isPage(p), p);
+  const worker = readFileSync(new URL('../public/sw.js', import.meta.url), 'utf8');
+  assert.ok(worker.includes(String(isPage)), 'the service worker must use the same rule');
+});
+
+test('an old address becomes the new one, and never leads elsewhere', () => {
+  const seen = (hash) => {
+    const at = { hash, pathname: '/' };
+    Object.assign(globalThis, {
+      location: at,
+      history: { replaceState: (a, b, path) => Object.assign(at, { hash: '', pathname: path }) },
+      document: { addEventListener() {} },
+      addEventListener() {},
+    });
+    followLinks();
+    return at.pathname;
+  };
+  assert.equal(seen('#/wallet/security'), '/wallet/security');
+  assert.deepEqual(parts(), ['wallet', 'security']);
+  assert.equal(seen('#/'), '/');
+  assert.deepEqual(parts(), ['']);
+  assert.equal(seen('#//evil.example/x'), '/');
+  assert.equal(seen('#/js/app.js'), '/');
+  assert.equal(seen('#main'), '/');
+  for (const name of ['location', 'history', 'document', 'addEventListener']) delete globalThis[name];
+});
+
+test('a safe is found by the end of its address, and never mistaken for another', () => {
+  const safes = ['o1aaaaaaaaaa11112222', 'o1bbbbbbbbbb11112222', 'o1cccccccccc33334444'].map((id) => ({ id }));
+  assert.equal(shortId(safes[2].id, safes), '33334444');
+  assert.equal(byShortId('33334444', safes), safes[2]);
+  assert.equal(shortId(safes[0].id, safes), safes[0].id);
+  assert.equal(byShortId(safes[0].id, safes), safes[0]);
+  for (const text of ['11112222', '4444', '', undefined]) assert.equal(byShortId(text, safes), null);
+});
+
+test('the server answers every page with the app, and nothing else', async (t) => {
+  const server = createServer({ nodeUrls: ['http://127.0.0.1:9'], prover: null });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  t.after(() => server.close());
+  const ask = (path) => fetch(`http://127.0.0.1:${server.address().port}${path}`);
+  for (const path of ['/', '/help', '/safe/k3x9q7wd/send']) {
+    const r = await ask(path);
+    assert.equal(r.status, 200, path);
+    assert.match(await r.text(), /<title>NoidSafe<\/title>/);
+    assert.match(r.headers.get('content-security-policy'), /default-src 'none'/);
+  }
+  for (const path of ['/js/none.js', '/package.json', '/.env']) assert.equal((await ask(path)).status, 404, path);
+});

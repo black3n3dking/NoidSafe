@@ -30,6 +30,7 @@ const FILES = [
     'lists',
     'mywallet',
     'network',
+    'pages',
     'picker',
     'platform',
     'poseidon',
@@ -58,7 +59,7 @@ self.addEventListener('activate', (e) => {
 });
 self.addEventListener('notificationclick', (e) => {
   e.notification.close();
-  const path = `/${e.notification.data?.path ?? ''}`;
+  const path = e.notification.data?.path ?? '/';
   e.waitUntil(
     self.clients.matchAll({ type: 'window' }).then(async ([open]) => {
       if (!open) return self.clients.openWindow(path);
@@ -67,19 +68,23 @@ self.addEventListener('notificationclick', (e) => {
     }),
   );
 });
+/** The same rule as in js/pages.js: every page is the same file. */
+const isPage = (path) => path === '/' || /^(?!\/download\b)(\/[\w-]+)+\/?$/.test(path);
+
 self.addEventListener('fetch', (e) => {
   const url = new URL(e.request.url);
-  if (e.request.method !== 'GET' || url.origin !== location.origin || !FILES.includes(url.pathname)) return;
+  const file = e.request.mode === 'navigate' && isPage(url.pathname) ? '/' : url.pathname;
+  if (e.request.method !== 'GET' || url.origin !== location.origin || !FILES.includes(file)) return;
   // Newest first, so every file of a page comes from the same version. The copy is for when there is no answer.
   e.respondWith(
     fetch(e.request)
       .then((r) => {
         if (r.ok) {
           const copy = r.clone();
-          e.waitUntil(caches.open(CACHE).then((c) => c.put(e.request, copy)));
+          e.waitUntil(caches.open(CACHE).then((c) => c.put(file, copy)));
         }
         return r;
       })
-      .catch(() => caches.match(url.pathname)),
+      .catch(() => caches.match(file)),
   );
 });

@@ -1,6 +1,7 @@
 // Questions people ask, answered in the app itself, so Help also works offline and without NoidSafe's servers.
 import { EXPLORER } from './explorer.js';
 import { copyText, desktop, openHelp } from './platform.js';
+import { replace } from './pages.js';
 import { VERSION } from './version.js';
 import { action, card, h, icon, toast } from './ui.js';
 
@@ -35,8 +36,8 @@ export function footer() {
     !desktop && web('Security and privacy', '/blob/main/SECURITY.md'),
     !desktop && web('License', '/blob/main/LICENSE'),
     !desktop && h('a', { href: EXPLORER, target: '_blank', rel: 'noopener noreferrer' }, 'Block explorer'),
-    h('a', { href: '#/wallet/appearance' }, 'Preferences'),
-    h('a', { href: '#/help' }, 'Help'),
+    h('a', { href: '/wallet/appearance' }, 'Preferences'),
+    h('a', { href: '/help' }, 'Help'),
     mail,
     desktop ? h('span', {}, `v${VERSION}`) : web(`v${VERSION}`, '', icon('github')),
   );
@@ -139,11 +140,7 @@ export function helpPage() {
       'div',
       { class: 'title-row' },
       h('h1', {}, 'Help'),
-      h(
-        'button',
-        { type: 'button', onclick: () => (history.length > 1 ? history.back() : location.replace('#/')) },
-        'Back',
-      ),
+      h('button', { type: 'button', onclick: () => (history.length > 1 ? history.back() : replace('/')) }, 'Back'),
     ),
     TOPICS.map(([title, list]) =>
       h(

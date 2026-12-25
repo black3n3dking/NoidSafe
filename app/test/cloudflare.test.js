@@ -92,15 +92,18 @@ test('pages: the app with its security headers, and nothing else', async () => {
   assert.equal(await home.text(), '<!doctype html>');
   for (const [name, value] of Object.entries(HEADERS)) assert.equal(home.headers.get(name), value);
 
+  for (const path of ['/help', '/safe/k3x9q7wd/send'])
+    assert.equal(await (await ask(path)).text(), '<!doctype html>', path);
+
   const none = await ask('/wrangler.toml');
   assert.equal(none.status, 404);
   assert.ok(!(await none.text()).includes('secret detail'));
   assert.equal((await ask('/', { method: 'DELETE' })).status, 405);
   assert.equal((await ask('/rpc')).status, 405);
 
-  const old = await ask('/#/start', {}, 'http://safe.example.org');
+  const old = await ask('/start', {}, 'http://safe.example.org');
   assert.equal(old.status, 301);
-  assert.equal(old.headers.get('location').split('#')[0], 'https://safe.example.org/');
+  assert.equal(old.headers.get('location'), 'https://safe.example.org/start');
 });
 
 test('downloads: the published app from our own storage, and only with its fingerprint', async (t) => {

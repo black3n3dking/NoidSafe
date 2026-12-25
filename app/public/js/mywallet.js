@@ -16,6 +16,7 @@ import { covered, safesState, wordsState } from './backup.js';
 import { myLists } from './lists.js';
 import { explorerLink } from './explorer.js';
 import { copyText, hideFromScreenshots, saveFile, shareText } from './platform.js';
+import { parts } from './pages.js';
 import { readShareCode, validateRecord } from './store.js';
 import { isAddress } from './address.js';
 import { choose, suggest } from './picker.js';
@@ -334,7 +335,7 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
     if (loggedOut() || !exists()) await lock();
     if (!exists()) lists.stop(); // or it could bring back what was just removed
     if (app.demo()) return;
-    if (exists() && location.hash === '#/restore') return; // somebody may be typing their words here
+    if (exists() && parts()[0] === 'restore') return; // somebody may be typing their words here
     closeDialog();
     app.route();
   });
@@ -441,15 +442,15 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
   const entrance = () => {
     const known = wallets();
     const back = store.read('guest', false)
-      ? h('a', { class: 'button plain', href: '#/' }, 'Back')
+      ? h('a', { class: 'button plain', href: '/' }, 'Back')
       : button('Continue as guest', asGuest, 'plain');
 
     if (!known.length)
       return page(
         'Get started',
-        h('a', { class: 'button primary wide', href: '#/start' }, 'Create a new wallet'),
+        h('a', { class: 'button primary wide', href: '/start' }, 'Create a new wallet'),
         h('p', { class: 'hint' }, 'It is built into NoidSafe. Nothing else to install.'),
-        h('a', { class: 'button wide', href: '#/restore' }, 'Import wallet'),
+        h('a', { class: 'button wide', href: '/restore' }, 'Import wallet'),
         back,
       );
     return page(
@@ -482,9 +483,9 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
         'div',
         { class: 'buttons' },
         known
-          ? h('a', { class: 'button primary', href: '#/connect' }, 'Unlock wallet')
-          : h('a', { class: 'button primary', href: '#/start' }, 'Create a new wallet'),
-        !known && h('a', { class: 'button', href: '#/restore' }, 'Import wallet'),
+          ? h('a', { class: 'button primary', href: '/connect' }, 'Unlock wallet')
+          : h('a', { class: 'button primary', href: '/start' }, 'Create a new wallet'),
+        !known && h('a', { class: 'button', href: '/restore' }, 'Import wallet'),
         button('Try the demo', () => app.practice(), 'plain'),
       ),
     );
@@ -835,7 +836,7 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
           h('label', { class: 'choice' }, show, 'Show password'),
           problem,
           go,
-          h('a', { class: 'button plain', href: '#/' }, 'Back'),
+          h('a', { class: 'button plain', href: '/' }, 'Back'),
         ),
       ),
     );
@@ -950,7 +951,7 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
             h('p', { class: 'hint' }, 'Safes already on this device are added to this wallet.'),
           problem,
           go,
-          h('a', { class: 'button plain', href: '#/' }, 'Back'),
+          h('a', { class: 'button plain', href: '/' }, 'Back'),
         ),
       ),
     );

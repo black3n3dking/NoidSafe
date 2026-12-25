@@ -40,7 +40,7 @@ public class MainActivity extends Activity {
   private static final String BACK = "(() => {"
       + "const open = [...document.querySelectorAll('dialog[open]')].pop();"
       + "if (open) { open.close(); return 1; }"
-      + "return !location.hash || location.hash === '#/' ? 2 : 3;"
+      + "return location.pathname === '/' ? 2 : 3;"
       + "})()";
   private static final int MOST = 8 << 20; // bytes of one answer
   private final ExecutorService network = Executors.newFixedThreadPool(6);
@@ -199,7 +199,8 @@ public class MainActivity extends Activity {
     public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest r) {
       Uri u = r.getUrl();
       if (!HOST.equals(u.getHost())) return null;
-      String path = u.getPath() == null || u.getPath().equals("/") ? "/index.html" : u.getPath();
+      // Pages have no dot in their address, and all of them are the same file. See js/pages.js.
+      String path = u.getPath() == null || !u.getPath().contains(".") ? "/index.html" : u.getPath();
       Map<String, String> head = new HashMap<>();
       head.put("Content-Security-Policy", BuildInfo.CSP);
       head.put("X-Content-Type-Options", "nosniff");

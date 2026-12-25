@@ -107,7 +107,7 @@ export function getPage() {
   return h(
     'div',
     { class: 'stack' },
-    h('div', { class: 'title-row' }, h('h1', {}, 'Get the app'), h('a', { class: 'button', href: '#/' }, 'Back')),
+    h('div', { class: 'title-row' }, h('h1', {}, 'Get the app'), h('a', { class: 'button', href: '/' }, 'Back')),
     APPS.map(appCard),
     some && checkCard(),
   );

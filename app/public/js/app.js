@@ -25,6 +25,7 @@ import {
 } from './platform.js';
 import { getPage } from './get.js';
 import { footer, helpPage } from './help.js';
+import { byShortId, followLinks, open as openPage, parts, replace, shortId } from './pages.js';
 import { explorerLink } from './explorer.js';
 import { buildTransactions, spreadsheet } from './history.js';
 import { Store, readSafe, settled, readShareCode, shareCode, validateRecord } from './store.js';
@@ -187,14 +188,14 @@ const themeSetting = () => {
   return setting('Theme', pick('light', 'Light'), pick('dark', 'Dark'));
 };
 
-const parts = () => location.hash.replace(/^#\//, '').split('/');
-
 const go = (path) => {
-  if (location.hash === `#/${path}`) return route();
-  location.hash = `#/${path}`;
+  if (location.pathname === `/${path}`) return route();
+  openPage(`/${path}`);
 };
 
-const link = (tab) => `#/safe/${safe.id}/${tab}`;
+/** The address of a safe's page. Its first page needs no name. */
+const at = (id, tab = 'home') => `safe/${shortId(id, store.list(mode))}${tab === 'home' ? '' : `/${tab}`}`;
+const link = (tab) => `/${at(safe.id, tab)}`;
 
 /* ---------- people ---------- */
 const book = () => store.read(`book.${mode}`, {});
@@ -329,7 +330,7 @@ function walletNav(page) {
   const item = ([id, pic, label]) =>
     h(
       'a',
-      { href: `#/${id}`, title: narrow() ? label : null, 'aria-current': current === id ? 'page' : null },
+      { href: `/${id}`, title: narrow() ? label : null, 'aria-current': current === id ? 'page' : null },
       h('span', {}, icon(pic)),
       label,
     );
@@ -347,7 +348,7 @@ function walletNav(page) {
       h(
         'div',
         { class: 'side-top' },
-        h('a', { class: 'home', href: '#/', 'aria-label': 'NoidSafe, home' }, logo(28), h('span', {}, 'NoidSafe')),
+        h('a', { class: 'home', href: '/', 'aria-label': 'NoidSafe, home' }, logo(28), h('span', {}, 'NoidSafe')),
         foldButton(),
       ),
       h('nav', { 'aria-label': 'Wallet' }, places.map(item)),
@@ -375,7 +376,7 @@ function sidebar(tab) {
     h(
       'div',
       { class: 'side-top' },
-      h('a', { class: 'home', href: '#/', 'aria-label': 'NoidSafe, home' }, logo(28), h('span', {}, 'NoidSafe')),
+      h('a', { class: 'home', href: '/', 'aria-label': 'NoidSafe, home' }, logo(28), h('span', {}, 'NoidSafe')),
       foldButton(),
     ),
     owns(safe.terms.beneficiary) && (guest() || isBeneficiary())
@@ -385,8 +386,8 @@ function sidebar(tab) {
     h(
       'nav',
       { class: 'side-foot', 'aria-label': 'Help' },
-      !installed && h('a', { href: '#/get' }, icon('in'), 'Get the app'),
-      h('a', { href: '#/help' }, icon('help'), 'Help'),
+      !installed && h('a', { href: '/get' }, icon('in'), 'Get the app'),
+      h('a', { href: '/help' }, icon('help'), 'Help'),
     ),
   );
 }
@@ -410,7 +411,7 @@ function bottomBar(tab) {
       ? h('button', { type: 'button', class: 'primary', 'aria-label': 'Send', onclick: startTransaction }, icon('out'))
       : h(
           'button',
-          { type: 'button', class: 'primary', 'aria-label': 'Share', onclick: () => go(`safe/${safe.id}/data`) },
+          { type: 'button', class: 'primary', 'aria-label': 'Share', onclick: () => go(at(safe.id, 'data')) },
           icon('share'),
         ),
     PHONE.slice(2).map(item),
@@ -431,7 +432,7 @@ function startTransaction() {
       'Send',
       `Only ${nameOf(safe.terms.beneficiary)} can spend from this safe. ${safe.terms.signers.length ? 'Guardians approve anything larger.' : ''}`,
     );
-  go(`safe/${safe.id}/send`);
+  go(at(safe.id, 'send'));
 }
 
 function topbar() {
@@ -442,7 +443,7 @@ function topbar() {
     return h(
       'div',
       { class: 'pill' },
-      h('a', { class: 'button', href: '#/connect' }, icon('wallet'), mine.known() ? 'Unlock wallet' : 'Add wallet'),
+      h('a', { class: 'button', href: '/connect' }, icon('wallet'), mine.known() ? 'Unlock wallet' : 'Add wallet'),
     );
 
   const wallet =
@@ -475,14 +476,14 @@ function topbar() {
         h('hr'),
         demo
           ? [
-              h('a', { href: '#/wallet' }, icon('settings'), 'Settings'),
-              h('a', { href: '#/help' }, icon('help'), 'Help'),
+              h('a', { href: '/wallet' }, icon('settings'), 'Settings'),
+              h('a', { href: '/help' }, icon('help'), 'Help'),
               button('Exit demo', () => setMode('node')),
             ]
           : [
-              h('a', { href: '#/wallet' }, icon('settings'), 'Wallet settings'),
-              !installed && h('a', { href: '#/get' }, icon('in'), 'Get the app'),
-              h('a', { href: '#/help' }, icon('help'), 'Help'),
+              h('a', { href: '/wallet' }, icon('settings'), 'Wallet settings'),
+              !installed && h('a', { href: '/get' }, icon('in'), 'Get the app'),
+              h('a', { href: '/help' }, icon('help'), 'Help'),
               button('Demo mode', () => setMode('demo')),
               h('hr'),
               button('Lock wallet', mine.logOut),
@@ -563,13 +564,13 @@ function safePicker() {
           .map((r) =>
             h(
               'a',
-              { href: `#/safe/${r.id}/home`, 'aria-current': r.id === safe.id ? 'true' : null },
+              { href: `/${at(r.id)}`, 'aria-current': r.id === safe.id ? 'true' : null },
               avatar(r.id, 28),
               h('span', { class: 'two' }, h('strong', {}, r.name), h('small', {}, short(r.id))),
             ),
           ),
         h('hr'),
-        h('a', { href: '#/new' }, icon('plus'), 'Create safe'),
+        h('a', { href: '/new' }, icon('plus'), 'Create safe'),
         button('Add existing safe', importDialog),
       ],
     ),
@@ -613,7 +614,7 @@ function needWallet(path = parts().join('/')) {
   wanted = path;
   closeDialog();
   if (path === 'new')
-    location.replace('#/connect'); // so that Back does not lead here again
+    replace('/connect'); // so that Back does not lead here again
   else go('connect');
 }
 
@@ -643,8 +644,8 @@ function draw(content) {
           'header',
           { class: 'top' },
           inSafe
-            ? [h('a', { class: 'home only-small', href: '#/', 'aria-label': 'All safes' }, logo(32)), safePicker()]
-            : h('a', { class: 'home only-small', href: '#/' }, logo(32), 'NoidSafe'),
+            ? [h('a', { class: 'home only-small', href: '/', 'aria-label': 'All safes' }, logo(32)), safePicker()]
+            : h('a', { class: 'home only-small', href: '/' }, logo(32), 'NoidSafe'),
           (status || guest()) && topbar(),
         ),
         stale &&
@@ -717,7 +718,7 @@ function recall(id) {
 
 const inSafePage = () => {
   const [page, id] = parts();
-  return page === 'safe' && !!store.get(mode, id) && id;
+  return page === 'safe' && byShortId(id, store.list(mode))?.id;
 };
 
 /* Blocks come every 30 seconds, so somebody who only moves between pages gets the answers of a moment ago instead of asking the
@@ -765,9 +766,9 @@ async function route(moving = false) {
 
   if (!ALONE.includes(page)) wanted = '';
   if (['connect', 'start'].includes(page) && !guest()) return go('');
-  if (page === 'start' && away()) return location.replace('#/connect');
+  if (page === 'start' && away()) return replace('/connect');
   if (page === 'new' && guest()) return needWallet('new');
-  if (!location.hash.slice(2) && guest() && !store.read('guest', false)) return location.replace('#/connect'); // the first page
+  if (!page && guest() && !store.read('guest', false)) return replace('/connect'); // the first page
   if (guest() && status?.active) {
     status = safe = view = stale = null; // just locked: the balance leaves the screen at once
     frame(loading());
@@ -1172,7 +1173,7 @@ function walletPage() {
     'div',
     { class: 'stack' },
     h('div', { class: 'title-row' }, h('h1', {}, walletless() ? 'Settings' : 'Wallet settings')),
-    tabs(pages, id, (x) => `#/wallet/${x}`),
+    tabs(pages, id, (x) => `/wallet/${x}`),
     body(),
   );
 }
@@ -1198,7 +1199,7 @@ function attention() {
       list.push({
         title: asked === 1 ? '1 transaction needs your approval' : `${asked} transactions need your approval`,
         text: `${r.name}: requested by ${nameOf(r.terms.beneficiary, r)}`,
-        actions: () => h('a', { class: 'button primary', href: `#/safe/${r.id}/queue` }, 'View'),
+        actions: () => h('a', { class: 'button primary', href: `/${at(r.id, 'queue')}` }, 'View'),
       });
     if (!store.read(`handed.${r.id}`, true) && !owns(r.terms.beneficiary)) list.push(handOver(r));
   }
@@ -1236,7 +1237,7 @@ function attentionLine() {
     line.append(
       h(
         'a',
-        { class: 'attention', href: '#/todo' },
+        { class: 'attention', href: '/todo' },
         icon('bell'),
         h('span', {}, list.length === 1 ? list[0].title : `${list.length} notifications`),
         icon('right'),
@@ -1256,7 +1257,7 @@ function todoPage() {
   return h(
     'div',
     { class: 'stack' },
-    h('div', { class: 'title-row' }, h('h1', {}, 'Notifications'), h('a', { class: 'button', href: '#/' }, 'Back')),
+    h('div', { class: 'title-row' }, h('h1', {}, 'Notifications'), h('a', { class: 'button', href: '/' }, 'Back')),
     list.length
       ? list.map(({ title, text, actions }) =>
           h(
@@ -1323,7 +1324,7 @@ async function accountsPage() {
       });
     return h(
       'a',
-      { class: 'line account', href: `#/safe/${r.id}/home` },
+      { class: 'line account', href: `/${at(r.id)}` },
       h(
         'span',
         { class: 'person' },
@@ -1352,7 +1353,7 @@ async function accountsPage() {
         button('Add existing safe', importDialog),
         h(
           'a',
-          { class: lines.length || guest() ? 'button' : 'button primary', href: '#/new' },
+          { class: lines.length || guest() ? 'button' : 'button primary', href: '/new' },
           icon('plus'),
           'Create safe',
         ),
@@ -1424,10 +1425,10 @@ async function sampleSafe() {
     },
   });
 
-  if (store.get('demo', record.id)) return go(`safe/${record.id}/home`);
+  if (store.get('demo', record.id)) return go(at(record.id));
   saveNew(record, 3650 * NOID, giver, await net.fund(buildSafe(record.terms).definition, 3650 * NOID));
   await net.rpc('walletSetActiveAddress', [1]);
-  go(`safe/${record.id}/home`);
+  go(at(record.id));
 }
 
 function importDialog() {
@@ -1463,7 +1464,7 @@ function importDialog() {
         if (store.get(mode, r.id)) {
           store.merge(r);
           closeDialog();
-          return go(`safe/${r.id}/home`);
+          return go(at(r.id));
         }
         if (guest() && !status?.height) status = { ...NOBODY, height: await net.height() }; // to tell when it ends
         checkImport(r);
@@ -1535,7 +1536,7 @@ function checkImport(r) {
       () => {
         store.merge(r);
         closeDialog();
-        go(`safe/${r.id}/home`);
+        go(at(r.id));
       },
       'primary',
     ),
@@ -1691,7 +1692,7 @@ function failedCard() {
     h(
       'div',
       { class: 'buttons' },
-      h('a', { class: 'button primary', href: '#/new' }, 'Create again'),
+      h('a', { class: 'button primary', href: '/new' }, 'Create again'),
       !away() &&
         button('Remove', () => {
           store.remove(r);
@@ -2642,7 +2643,7 @@ function sendPage() {
           () =>
             submit(coin, act, seen, over ? 'Request sent.' : 'Sent.', (from) => {
               delete drafts[from.id];
-              if (safe?.id === from.id) go(`safe/${from.id}/${over ? 'queue' : 'history'}`);
+              if (safe?.id === from.id) go(at(from.id, over ? 'queue' : 'history'));
             }),
           { kind: 'primary', problem, busy: 'Sending…' },
         ),
@@ -3600,7 +3601,7 @@ function createPage() {
         'div',
         { class: 'step-foot' },
         d.step === 1
-          ? h('a', { class: 'button', href: '#/' }, 'Cancel')
+          ? h('a', { class: 'button', href: '/' }, 'Cancel')
           : button('Back', () => {
               d.step--;
               draw();
@@ -3635,7 +3636,7 @@ function createPage() {
             saveNew(record, deposit, sender, await net.fund(buildSafe(record.terms).definition, deposit));
             delete drafts.create;
             toast(mode === 'demo' ? 'Safe created.' : 'Your safe is open. The network is confirming its money.');
-            go(`safe/${record.id}/home`);
+            go(at(record.id));
           },
           { kind: 'primary', problem, busy: last ? 'Creating…' : 'Checking…' },
         ),
@@ -3671,7 +3672,8 @@ followPrice();
 
 /* ---------- start ---------- */
 if (desktop) windowFrame(nodeStatus);
-window.addEventListener('hashchange', () => {
+followLinks();
+window.addEventListener('moved', () => {
   if ($('dialog').open) closeDialog();
   route(true).then(() => {
     $('main').focus({ preventScroll: true });
@@ -3744,7 +3746,7 @@ async function news() {
     kind: 'found',
     title: 'New safe found',
     text: 'Your address was added to a safe.',
-    path: '#/todo',
+    path: '/todo',
   }));
   const all = { found };
 
@@ -3761,7 +3763,7 @@ async function news() {
           kind: 'approval',
           title: 'Approval needed',
           text: `A transaction in “${r.name}” needs your approval.`,
-          path: `#/safe/${r.id}/queue`,
+          path: `/${at(r.id, 'queue')}`,
         });
     for (const t of v.history)
       if (t.status === 'done' && t.kind !== 'deposit')
@@ -3770,7 +3772,7 @@ async function news() {
           kind: 'done',
           title: 'Transaction completed',
           text: `In “${r.name}”.`,
-          path: `#/safe/${r.id}/history`,
+          path: `/${at(r.id, 'history')}`,
         });
   }
   return all;
@@ -3784,7 +3786,7 @@ const alerts = browserAlerts({
     // Never away from a recovery phrase or a form that is being filled in.
     if (secretShown() || $('dialog').open || $('unlock').open || ['new', 'start', 'restore'].includes(parts()[0]))
       return;
-    if (/^#\/(todo|safe\/[^/]+\/(queue|history))$/.test(path)) location.hash = path;
+    if (/^\/(todo|safe\/[^/]+\/(queue|history))$/.test(path)) openPage(path);
   },
 });
 

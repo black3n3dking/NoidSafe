@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.2.6 (25 December 2026)
+
+### Changed
+
+- Pages have ordinary addresses, such as noidsafe.com/help, without a # in them. Old links and bookmarks still work.
+- The address of a safe's page shows only the last eight characters of the safe.
+
 ## 2.2.5 (25 December 2026)
 
 ### Added

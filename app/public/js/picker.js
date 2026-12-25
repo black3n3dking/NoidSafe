@@ -65,7 +65,7 @@ function openList(anchor, items, { picked, onpick, onclose = () => {} }) {
     document.removeEventListener('pointerdown', outside, true);
     removeEventListener('scroll', moved, true);
     removeEventListener('resize', place);
-    removeEventListener('hashchange', close);
+    removeEventListener('moved', close);
     anchor.setAttribute('aria-expanded', 'false');
     anchor.removeAttribute('aria-activedescendant');
     anchor.removeAttribute('aria-controls');
@@ -90,7 +90,7 @@ function openList(anchor, items, { picked, onpick, onclose = () => {} }) {
   document.addEventListener('pointerdown', outside, true);
   addEventListener('scroll', moved, true);
   addEventListener('resize', place);
-  addEventListener('hashchange', close);
+  addEventListener('moved', close);
   return { mark, pick, close, current: () => at };
 }
 
