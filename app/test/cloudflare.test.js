@@ -228,6 +228,7 @@ test('a node that keeps no history is asked for it once a minute, not at every l
     limit: 100 * NOID,
     period: 30 * DAY_BLOCKS,
     maxRequest: NO_CAP,
+    rules: 2,
     start: 5_000,
     endHeight: 5_000 + 365 * DAY_BLOCKS,
     maxFee: NOID,

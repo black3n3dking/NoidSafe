@@ -78,6 +78,8 @@ test('unsafe family terms are rejected', () => {
   bad({ endHeight: t.start });
   bad({ limit: 1.5 });
   bad({ period: 0 });
+  bad({ rules: 1 });
+  bad({ rules: 3 });
   bad({ beneficiary: 'o1wrong' });
 });
 
@@ -85,37 +87,42 @@ test('the allowance resets once the period has passed', () => {
   const t = vectors.cases[0].terms;
   assert.deepEqual(allowance(t, ['5', '500000'], 499999), { available: 5, resetsAt: 500000 });
   assert.deepEqual(allowance(t, ['5', '500000'], 500000), { available: t.limit, resetsAt: null });
+  const newer = { ...t, rules: 2 };
+  assert.deepEqual(allowance(newer, ['5', '500000'], 500000), { available: 5, resetsAt: 500001 });
+  assert.deepEqual(allowance(newer, ['5', '500000'], 500001), { available: t.limit, resetsAt: null });
 });
 
-test('a signed payment that starts a new period stays valid for the whole window', () => {
-  const n = vectors.cases.findIndex((c) => c.terms.signers.length);
-  const { terms } = vectors.cases[n];
-  const d = withState(built[n].definition, ['5', String(terms.start + 10)]);
-  const signedAt = terms.start + 20;
-  const slots = resetSlots(resetOf(d), signedAt);
+for (const rules of [undefined, 2])
+  test(`a signed payment that starts a new period stays valid for the whole window (rules ${rules ?? 1})`, () => {
+    const n = vectors.cases.findIndex((c) => c.terms.signers.length && c.terms.rules === rules);
+    const { terms } = vectors.cases[n];
+    const d = withState(built[n].definition, ['5', String(terms.start + 10)]);
+    const signedAt = terms.start + 20;
+    const slots = resetSlots(resetOf(d), signedAt);
 
-  const pay = {
-    amount: terms.limit * 9,
-    fee: 9_000,
-    payout: { address: terms.recovery, amount: 1_000_000 },
-    retainedSlot: slots.from,
-  };
+    const pay = {
+      amount: terms.limit * 9,
+      fee: 9_000,
+      payout: { address: terms.recovery, amount: 1_000_000 },
+      retainedSlot: slots.from,
+    };
 
-  const first = applyCall(d, { ...pay, height: signedAt }).successor.state;
-  assert.deepEqual(first, [String(terms.limit - 1_009_000), String(slots.from * 4)]);
-  for (let k = 1; k <= RESET_WINDOW; k++)
-    assert.deepEqual(applyCall(d, { ...pay, height: signedAt + k }).successor.state, first);
-  assert.throws(() => applyCall(d, { ...pay, height: signedAt + RESET_WINDOW + 1 }));
-  assert.throws(() =>
-    applyCall(d, { ...pay, height: signedAt, retainedSlot: Math.floor((signedAt + terms.period - 1) / 4) }),
-  ); // never an earlier reset
-  assert.equal(resetSlots(resetOf(withState(d, ['5', String(signedAt + 1)])), signedAt), null);
-  assert.equal(resetOf(built[n].gates[0].definition), null);
-  // The official rules agree: pages in the vectors that start a period outlive their first block.
-  assert.ok(
-    vectors.calls.some((c) => c.ok && !c.terminal && c.height >= Number(c.state[1]) && c.stays >= RESET_WINDOW),
-  );
-});
+    const first = applyCall(d, { ...pay, height: signedAt }).successor.state;
+    assert.deepEqual(first, [String(terms.limit - 1_009_000), String(slots.from * 4)]);
+    for (let k = 1; k <= RESET_WINDOW; k++)
+      assert.deepEqual(applyCall(d, { ...pay, height: signedAt + k }).successor.state, first);
+    assert.throws(() => applyCall(d, { ...pay, height: signedAt + RESET_WINDOW + 1 }));
+    assert.throws(() =>
+      applyCall(d, { ...pay, height: signedAt, retainedSlot: Math.floor((signedAt + terms.period - 1) / 4) }),
+    ); // never an earlier reset
+    assert.equal(resetSlots(resetOf(withState(d, ['5', String(signedAt + 1)])), signedAt), null);
+    assert.equal(resetSlots(resetOf(withState(d, ['5', String(signedAt)])), signedAt) === null, rules === 2);
+    assert.equal(resetOf(built[n].gates[0].definition), null);
+    // The official rules agree: pages in the vectors that start a period outlive their first block.
+    assert.ok(
+      vectors.calls.some((c) => c.ok && !c.terminal && c.height >= Number(c.state[1]) && c.stays >= RESET_WINDOW),
+    );
+  });
 
 test('the limit still resets after decades, inside the slots the network has', () => {
   const start = 423_000;
@@ -133,11 +140,12 @@ test('the limit still resets after decades, inside the slots the network has', (
     limit,
     maxRequest: limit,
     maxFee: 100_000,
+    rules: 2,
   });
 
   let state = definition.state;
   let resets = 0;
-  for (let height = start + period; height < endHeight; height += period + 60) {
+  for (let height = start + period + 1; height < endHeight; height += period + 60) {
     const slots = resetSlots(resetOf(withState(definition, state)), height);
     assert.ok(slots.from + 8 * 64 < 2 ** 24);
     state = applyCall(withState(definition, state), {

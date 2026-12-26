@@ -144,6 +144,7 @@ run('a family uses a real safe with real proofs', { skip }, async (t) => {
     limit: 10 * NOID,
     maxFee: NOID / 10,
     maxRequest: NO_CAP,
+    rules: 2,
   };
 
   const record = validateRecord({ name: 'Test', network: 'node', terms, names: {}, states: [] });
@@ -245,6 +246,7 @@ run('lost records: the words, the backup and the blockchain are enough', { skip 
     limit: 12.345678 * NOID,
     maxFee: NOID / 10,
     maxRequest: 12.345678 * NOID,
+    rules: 2,
   };
 
   const record = validateRecord({ name: 'Test', network: 'node', terms, names: {}, states: [] });
@@ -496,6 +498,7 @@ run('a new safe can be used in the very next block', { skip }, async (t) => {
     limit: 600_000,
     maxFee: 100_000,
     maxRequest: 600_000,
+    rules: 2,
   };
 
   const record = validateRecord({ name: 'Mine', network: 'node', terms, states: [] });

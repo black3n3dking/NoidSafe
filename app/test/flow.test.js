@@ -43,6 +43,7 @@ async function family(rpc, signerCount = 2) {
     limit: 10 * NOID,
     maxFee: NOID / 10,
     maxRequest: NO_CAP,
+    rules: 2,
   };
 
   const record = validateRecord({ name: 'Test', network: 'demo', terms, names: {}, states: [] });
@@ -387,6 +388,7 @@ test('a new safe opens at once and is never called lost while its money is on it
       limit: 590_000,
       maxFee: 100_000,
       maxRequest: 590_000,
+      rules: 2,
     },
   });
 

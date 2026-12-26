@@ -8,7 +8,7 @@ import { available, createChain } from './chain.js';
 import { loadCore } from '../public/js/signer.js';
 import { applyCall, encodeOpening, toHex } from '../public/js/contract.js';
 import { encodeAddress } from '../public/js/address.js';
-import { NO_CAP, NOID, buildSafe, resetOf, resetSlots } from '../public/js/safe.js';
+import { DAY_BLOCKS, NO_CAP, NOID, buildSafe, resetOf, resetSlots, withState } from '../public/js/safe.js';
 
 const core = await loadCore(readFileSync(new URL('../public/core.wasm', import.meta.url)));
 
@@ -59,7 +59,12 @@ function ours(d, c) {
   }
 }
 
-function family({ guards = upTo(3), period = 50 + upTo(400), limit = NOID * (1 + upTo(50)) } = {}) {
+function family({
+  guards = upTo(3),
+  period = 50 + upTo(400),
+  limit = NOID * (1 + upTo(50)),
+  rules = pick([undefined, 2]),
+} = {}) {
   const t = {
     beneficiary: someone(),
     recovery: someone(),
@@ -69,6 +74,7 @@ function family({ guards = upTo(3), period = 50 + upTo(400), limit = NOID * (1 +
     endHeight: 423_000 + period * 12,
     limit,
     maxFee: 100_000,
+    ...(rules && { rules }),
   };
 
   return { t: { ...t, maxRequest: guards ? pick([NO_CAP, limit * 3]) : limit }, thief: someone() };
@@ -90,6 +96,7 @@ test('a thief with the stolen key of the person never gets more than the limit, 
     let toThief = 0;
     let toGate = 0;
     let fees = 0;
+    let asking = 0; // fees of requests, which the newer rules allow even when the limit is used up
     const windows = [];
     for (let i = 0; i < 70; i++) {
       height += pick([1, 1, 1, 2, 3, upTo(20), upTo(t.period), t.period]);
@@ -165,7 +172,15 @@ test('a thief with the stolen key of the person never gets more than the limit, 
         toGate += paid;
       } else toThief += paid;
       fees += c.fee;
-      windows.push({ height, out: (paid > t.limit ? 0 : paid) + c.fee });
+      const free = t.rules === 2 && paid > t.limit;
+      if (free) asking += c.fee;
+      windows.push({ height, out: free ? 0 : (paid > t.limit ? 0 : paid) + c.fee });
+      if (t.rules === 2)
+        assert.ok(
+          Number(d.state[1]) === Number(a.successor.state[1]) ||
+            Number(a.successor.state[1]) <= height + t.period + Math.max(t.period, 30 * DAY_BLOCKS),
+          'nobody can put the next reset out of reach',
+        );
       amount = a.retained;
       d = a.successor;
       slot = c.retainedSlot;
@@ -179,13 +194,57 @@ test('a thief with the stolen key of the person never gets more than the limit, 
         'limit broken within one period',
       );
     assert.ok(
-      toThief + fees <= t.limit * (1 + Math.ceil((height - t.start) / t.period)),
+      toThief + fees - asking <= t.limit * (1 + Math.ceil((height - t.start) / t.period)),
       'limit broken over the whole time',
     );
     assert.equal(amount + toThief + toGate + fees, t.limit * 40, 'every coin is accounted for');
   }
   console.log(`${tried} hostile calls, ${accepted} of them allowed by the rules, both engines always agreed`);
   assert.ok(accepted > ROUNDS * 8 && ended > 0);
+});
+
+test('guardians can release money although the limit is used up, and nobody can freeze a safe', () => {
+  for (let i = 0; i < ROUNDS * 4; i++) {
+    const { t, thief } = family({ guards: 1 + upTo(3), rules: 2, period: DAY_BLOCKS * (1 + upTo(40)) });
+    const { definition, gates } = buildSafe(t);
+    const both = (d, c) => {
+      const a = ours(d, c);
+      assert.equal(a !== null, official(d, c) !== null);
+      return a;
+    };
+    const call = { height: t.start + 9, amount: t.limit * 50, fee: 9_000, terminal: false, slot: 5, payoutSlot: 9 };
+    const request = { ...call, retainedSlot: 7, payout: { address: gates[0].address, amount: t.limit + 1 } };
+
+    // Nothing left of the limit, or less than a fee.
+    for (const left of [0, 1, 8_999]) {
+      const d = withState(definition, [left, t.start + t.period]);
+      assert.equal(both(d, request).successor.state[0], '0');
+      assert.equal(both(d, { ...request, payout: { address: thief, amount: t.limit + 1 } }), null, 'only the guardian');
+      assert.equal(both(d, { ...request, payout: { address: thief, amount: 1 } }), null, 'the limit still counts');
+      assert.equal(both(d, { ...request, payout: null }), null, 'and so do fees without a request');
+    }
+
+    // The last block of a period, the first of the next one, and the latest reset that anybody can name.
+    const spent = withState(definition, [0, t.start + t.period]);
+    const height = t.start + t.period + 1;
+    const from = Math.ceil((height + t.period) / 4);
+    const to = Math.floor((height + t.period + Math.max(t.period, 30 * DAY_BLOCKS)) / 4);
+    const pay = { ...call, height, payout: { address: thief, amount: 1 } };
+    assert.equal(both(spent, { ...pay, height: height - 1, retainedSlot: from }), null);
+    for (const slot of [from, to])
+      assert.equal(both(spent, { ...pay, retainedSlot: slot }).successor.state[1], `${slot * 4}`);
+    for (const slot of [0, from - 1, to + 1, 2 ** 24 - 1])
+      assert.equal(both(spent, { ...pay, retainedSlot: slot }), null);
+
+    // The end does not depend on any of it.
+    const end = { ...call, height: t.endHeight + upTo(1e6), terminal: true, retainedSlot: upTo(2 ** 24), payout: null };
+    for (const state of [
+      [0, 0],
+      [0, 2 ** 26],
+      [t.limit, 1],
+    ])
+      assert.equal(both(withState(definition, state), end).closesTo, t.recovery);
+  }
 });
 
 test('money waiting for a guardian can only go forward to the person, or back to the family at the end', () => {

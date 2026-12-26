@@ -211,6 +211,7 @@ test('a safe is never made to pay twice either', { skip }, async (t) => {
       limit: 10 * NOID,
       maxFee: NOID / 10,
       maxRequest: NO_CAP,
+      rules: 2,
     },
   });
 

@@ -101,7 +101,7 @@ cd android && ./build.sh https://your-server
 cd app && npm test
 ```
 
-Tests that need real proofs are skipped when the programs from `core` have not been built. GitHub runs all of them on every push. The rules in JavaScript are checked against `test/vectors.json`, which was produced by Parano1d's official Rust code at commit `6a483f5`.
+Tests that need real proofs are skipped when the programs from `core` have not been built. GitHub runs all of them on every push. The rules in JavaScript are checked against `test/vectors.json`, which was produced by Parano1d's official Rust code, version 2.1.0.
 
 ## Documentation
 

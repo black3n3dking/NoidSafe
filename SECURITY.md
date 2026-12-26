@@ -108,8 +108,8 @@ Run them with `cd app && npm test`.
 
 - **A stolen key cannot be replaced.** The thief keeps getting the limit until the safe ends. A lost key without the recovery phrase means nobody can use the limit until the end.
 - **A thief can also be a nuisance.** With the person's key they can push most of a guarded safe into a request. The money stays locked until every guardian approves or the end date comes. Guardians should call the person first; the app says so.
-- **A thief can freeze the limit.** With the person's key and a changed app they can move the next reset beyond the end date. Then neither the limit nor the guardians can release anything more. Nothing is stolen: the person chosen for the end date still collects everything.
-- **Guardians need a little of the limit.** Network fees count toward the limit, also the fee of a request. Once the limit is used up completely, guardians cannot approve more before it resets. The app keeps 0.03 NOID back for this.
+- **Safes made before version 2.4.1 have two weak spots,** and nobody can change a safe afterwards. A thief with the person's key can move the next reset beyond the end date, which freezes the limit. And once the limit is used up completely, guardians cannot approve more before it resets, so the app keeps 0.03 NOID back in these safes. Nothing can be stolen this way, and the person chosen for the end date still collects everything. In newer safes guardians can always approve, and a reset can be delayed by 30 days or one period at most, whichever is longer.
+- **Requests cost fees.** A thief with the person's key can move money to the guardians in many steps, and each one costs a network fee of up to 0.1 NOID. Every step has to move more than the limit, so there cannot be many.
 - **The limit counts for each payment into a safe.** Somebody who adds money to a safe later adds a second limit with it.
 - **The highest network fee is fixed** at 0.1 NOID when a safe is made. If the network ever asked for more, the safe could not be used until fees fall again.
 - **A computer with a virus is not safe** while the wallet is unlocked, as with every wallet without separate hardware.

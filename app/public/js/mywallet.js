@@ -22,7 +22,7 @@ import { movingCode } from './moving.js';
 import { canScan, scan } from './scan.js';
 import { parts } from './pages.js';
 import { STORY, isWallet } from './place.js';
-import { readShareCode, validateRecord } from './store.js';
+import { readShareCode, validateRecord, written } from './store.js';
 import { isAddress } from './address.js';
 import { choose, suggest } from './picker.js';
 import { qr } from './qr.js';
@@ -608,7 +608,7 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
       v: 1,
       accounts: book.read().accounts.map(({ index, name }) => ({ index, name })),
       people: store.read('book.node', {}),
-      safes: mySafes(),
+      safes: mySafes().map(written),
     });
 
     if (!covered(await openBackup(key, code), mySafes(), book.read().accounts))

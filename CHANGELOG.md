@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.4.1 (26 December 2026)
+
+New rules for new safes. Nobody can change a safe, so safes made before keep their rules, and the app handles both. Update the app on every device before you make a new safe: older versions cannot open safes with the new rules.
+
+### Fixed
+
+- Guardians can approve more than the limit at any time, also when the limit is used up completely.
+- A stolen key can no longer freeze the limit until the end date. The next reset can be at most 30 days or one period late.
+
 ## 2.4.0 (26 December 2026)
 
 ### Added

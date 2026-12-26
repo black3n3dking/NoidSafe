@@ -15,6 +15,13 @@ export const text = (v, max = 40) =>
 const possible = (s, terms) =>
   Array.isArray(s) && s.length === 2 && s.every((x) => /^(0|[1-9]\d{0,15})$/.test(x)) && Number(s[0]) <= terms.limit;
 
+/** A safe as it leaves this device. Apps from before version 2.4.1 do not know the newer rules and would show another, empty safe. Without
+ *  `signers` they refuse it instead. */
+export function written(record) {
+  const { signers, ...terms } = record.terms;
+  return terms.rules ? { ...record, terms: { ...terms, guardians: signers } } : record;
+}
+
 export function validateRecord(raw) {
   const t = raw?.terms ?? {};
 
@@ -24,6 +31,10 @@ export function validateRecord(raw) {
       t[k],
     ]),
   );
+
+  // Safes with newer rules are written with `guardians` instead of `signers`, see `written`.
+  terms.signers ??= t.guardians;
+  if (t.rules !== undefined) terms.rules = t.rules;
 
   const built = buildSafe(terms);
 
@@ -266,7 +277,8 @@ export class Store {
 const CODE = 'noidsafe1:';
 const SHARED = 6; // states in a code
 
-export function shareCode({ name, network, terms, names, states }) {
+export function shareCode(record) {
+  const { name, network, terms, names, states } = written(record);
   const bytes = new TextEncoder().encode(
     JSON.stringify({ name, network, terms, names, states: states.slice(-SHARED) }),
   );

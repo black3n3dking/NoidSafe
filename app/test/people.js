@@ -115,6 +115,7 @@ export const family = (child, recovery, aunt, name = 'For Zuri') =>
       limit: 10 * NOID,
       maxFee: NOID / 10,
       maxRequest: NO_CAP,
+      rules: 2,
     },
   });
 

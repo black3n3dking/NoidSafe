@@ -4,7 +4,7 @@
 import { openBackup, sealBackup } from './keys.js';
 import { covered, listOf } from './backup.js';
 import { isAddress } from './address.js';
-import { readShareCode, shareCode, validateRecord } from './store.js';
+import { readShareCode, shareCode, validateRecord, written } from './store.js';
 
 const ROOM = 4096; // boxes are filled up to a multiple of this, so their size says little about what is inside
 const EMPTY = new Uint8Array(32);
@@ -141,7 +141,7 @@ export function myLists({ store, ask, signer, introduce, accounts, addAccounts, 
     v: 2,
     accounts: accounts().map(({ index, name, address }) => ({ index, name, address })),
     people: store.read('book.node', {}),
-    safes: safes(),
+    safes: safes().map(written),
     marks: store.read('list.marks', {}),
     invites: waiting().map(shareCode),
     sent: store.read('list.sent', {}),

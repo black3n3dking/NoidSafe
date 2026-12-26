@@ -7,7 +7,7 @@ import { contractAddress, decodeOpening } from '../public/js/contract.js';
 import { findSafe } from '../public/js/find.js';
 import { Network } from '../public/js/network.js';
 import { DAY_BLOCKS, NOID, buildSafe, withState } from '../public/js/safe.js';
-import { Store, readSafe, readShareCode, settled, shareCode, validateRecord } from '../public/js/store.js';
+import { Store, readSafe, readShareCode, settled, shareCode, validateRecord, written } from '../public/js/store.js';
 
 const START = 423_000;
 const someone = () => encodeAddress(new Uint8Array(randomBytes(32)));
@@ -22,6 +22,7 @@ const terms = {
   limit: 10 * NOID,
   maxFee: NOID / 10,
   maxRequest: 100 * NOID,
+  rules: 2,
 };
 const { definition, address, gates } = buildSafe(terms);
 const at = (state) => contractAddress(withState(definition, state));
@@ -91,6 +92,21 @@ test('counters that a server invents push out nothing', async () => {
   const honest = chain(START + 200);
   honest.add(at(counter(1)), 990 * NOID);
   assert.equal((await view(honest)).total, 990 * NOID);
+});
+
+test('an app from before the newer rules refuses a safe instead of showing an empty one', () => {
+  const record = device().record();
+  const seen = JSON.parse(atob(shareCode(record).slice(10).replace(/-/g, '+').replace(/_/g, '/')));
+  assert.equal(seen.terms.signers, undefined);
+  assert.equal(written(record).terms.signers, undefined);
+  assert.equal(readShareCode(shareCode(record)).id, address);
+  assert.equal(validateRecord(JSON.parse(JSON.stringify(written(record)))).id, address);
+
+  const { rules, ...old } = terms;
+  const first = validateRecord({ name: 'Old', network: 'node', terms: old });
+  assert.notEqual(first.id, address, rules);
+  assert.deepEqual(written(first), first, 'older safes are written as before');
+  assert.equal(readShareCode(shareCode(first)).id, first.id);
 });
 
 test('a speck from a stranger does not hide that a safe has moved on', async () => {

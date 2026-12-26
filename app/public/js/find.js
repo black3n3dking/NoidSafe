@@ -30,10 +30,12 @@ export async function findSafe({ gateway, signer, record, height, progress = () 
       .reverse();
 
     for (let i = 0; i < places.length; i += 16) {
-      for (const { slot, state } of await signer.find({
-        ...ask,
-        places: places.slice(i, i + 16).map(({ slot, owner }) => ({ slot, owner })),
-      })) {
+      const some = places.slice(i, i + 16).map(({ slot, owner }) => ({ slot, owner }));
+      const hits = await signer.find({ ...ask, places: some });
+      // A request can leave exactly nothing of the limit, which is no whole number of units below every limit.
+      if (terms.rules === 2 && terms.limit % TRAIL.unit)
+        hits.push(...(await signer.find({ ...ask, limit: 0, places: some })));
+      for (const { slot, state } of hits) {
         const { owner, value } = places.find((p) => p.slot === slot);
         if (contractAddress(withState(definition, state)) !== owner) continue;
         const key = state.join();

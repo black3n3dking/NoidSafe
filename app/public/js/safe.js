@@ -23,6 +23,12 @@ const step = (opcode, destination, left, right, source = 'always', immediate = 0
   immediate: String(immediate),
 });
 
+/** An address as the four numbers a contract can compare. */
+function ownerWords(address) {
+  const v = new DataView(decodeAddress(address).buffer);
+  return [0, 8, 16, 24].map((at) => v.getBigUint64(at, true));
+}
+
 function gateDefinition(signer, payTo, terms) {
   return {
     state: ['0', '0'],
@@ -43,37 +49,72 @@ function gateDefinition(signer, payTo, terms) {
   };
 }
 
-function safeDefinition(terms, gate) {
-  const { limit, period } = terms;
-  const v = new DataView(decodeAddress(gate).buffer);
+/** The rules of new safes. Safes made before version 2.4.1 follow the first rules for good, because nobody can change a safe. */
+export const RULES = 2;
 
+/** Under the first rules guardians could release nothing once the limit was used up, because the fee of a request counted too. */
+export const requestNeedsLimit = (terms) => terms.signers.length > 0 && terms.rules !== 2;
+
+/** How much later than a full period a call may set the next reset, in blocks. Without this, a stolen key could move it beyond the end. */
+const latest = (period) => Math.max(period, 30 * DAY_BLOCKS);
+
+function newProgram({ limit, period }, gate) {
+  const reset = 'scratch0';
+  const above = 'scratch0';
+
+  return [
+    // The first call after the saved reset height starts a new period, unless the safe has ended. The call names its own next reset
+    // through the slot number it keeps its change in: a full period away or later, but not later than `latest` allows. That keeps a
+    // signed payment valid for several blocks. Each slot number stands for four blocks, because the network has fewer slots than a
+    // long safe has blocks.
+    step('less_than', 'scratch0', 'state1', 'height', 'before_deadline'),
+    step('move', 'state0', 'immediate', 'zero', reset, limit),
+    step('add', 'state1', 'height', 'immediate', reset, period),
+    step('add', 'scratch1', 'retained_slot', 'retained_slot', reset),
+    step('add', 'scratch1', 'scratch1', 'scratch1', reset),
+    step('subtract', 'state1', 'scratch1', 'state1', reset), // refused when the named reset is too early
+    step('assert_less_or_equal', 'state0', 'state1', 'immediate', reset, latest(period)),
+    step('move', 'state1', 'scratch1', 'zero', reset),
+    // Anything above the limit may only go to the first approval gate. It does not need anything left of the limit.
+    step('less_than', 'scratch0', 'immediate', 'payout', 'always', limit),
+    ...ownerWords(gate).map((word, i) => step('assert_equal', 'state0', `payout_owner${i}`, 'immediate', above, word)),
+    step('max', 'state0', 'state0', 'fee', above),
+    // Anything else uses up the limit, and so does every fee.
+    step('subtract', 'state0', 'state0', 'payout', above, 0, true),
+    step('subtract', 'state0', 'state0', 'fee', 'terminal', 0, true),
+  ];
+}
+
+function firstProgram({ limit, period }, gate) {
   const on = 'scratch0';
   const off = ['scratch0', 0, true];
 
+  return [
+    // The first call after the saved reset height starts a new period. The call names its own next reset, through the
+    // slot number it keeps its change in, and may only name one that is a full period away or later. That keeps a signed
+    // payment valid for several blocks. Saving "this height + period" would make it valid for exactly one.
+    // Each slot number stands for four blocks, because the network has fewer slots than a long safe has blocks.
+    step('less_than', 'scratch0', 'height', 'state1'),
+    step('move', 'scratch0', 'one', 'zero', 'before_deadline', 0, true),
+    step('move', 'state0', 'immediate', 'zero', 'scratch0', limit, true),
+    step('add', 'state1', 'height', 'immediate', 'scratch0', period, true),
+    step('add', 'scratch1', 'retained_slot', 'retained_slot', ...off),
+    step('add', 'scratch1', 'scratch1', 'scratch1', ...off),
+    step('assert_less_or_equal', 'state0', 'state1', 'scratch1', ...off),
+    step('move', 'state1', 'scratch1', 'zero', ...off),
+    // Anything above the limit may only go to the first approval gate.
+    step('less_than', 'scratch0', 'immediate', 'payout', 'always', limit),
+    ...ownerWords(gate).map((word, i) => step('assert_equal', 'state0', `payout_owner${i}`, 'immediate', on, word)),
+    // Anything else uses up the limit, and so does every fee.
+    step('subtract', 'state0', 'state0', 'payout', ...off),
+    step('subtract', 'state0', 'state0', 'fee', 'terminal', 0, true),
+  ];
+}
+
+function safeDefinition(terms, gate) {
   return {
-    state: [String(limit), String(terms.start + period)],
-    program: [
-      // The first call after the saved reset height starts a new period. The call names its own next reset, through the
-      // slot number it keeps its change in, and may only name one that is a full period away or later. That keeps a signed
-      // payment valid for several blocks. Saving "this height + period" would make it valid for exactly one.
-      // Each slot number stands for four blocks, because the network has fewer slots than a long safe has blocks.
-      step('less_than', 'scratch0', 'height', 'state1'),
-      step('move', 'scratch0', 'one', 'zero', 'before_deadline', 0, true),
-      step('move', 'state0', 'immediate', 'zero', 'scratch0', limit, true),
-      step('add', 'state1', 'height', 'immediate', 'scratch0', period, true),
-      step('add', 'scratch1', 'retained_slot', 'retained_slot', ...off),
-      step('add', 'scratch1', 'scratch1', 'scratch1', ...off),
-      step('assert_less_or_equal', 'state0', 'state1', 'scratch1', ...off),
-      step('move', 'state1', 'scratch1', 'zero', ...off),
-      // Anything above the limit may only go to the first approval gate.
-      step('less_than', 'scratch0', 'immediate', 'payout', 'always', limit),
-      ...[0, 1, 2, 3].map((i) =>
-        step('assert_equal', 'state0', `payout_owner${i}`, 'immediate', on, v.getBigUint64(i * 8, true)),
-      ),
-      // Anything else uses up the limit, and so does every fee.
-      step('subtract', 'state0', 'state0', 'payout', ...off),
-      step('subtract', 'state0', 'state0', 'fee', 'terminal', 0, true),
-    ],
+    state: [String(terms.limit), String(terms.start + terms.period)],
+    program: (terms.rules === 2 ? newProgram : firstProgram)(terms, gate),
     claim_authority: terms.beneficiary,
     recovery_authority: terms.recovery,
     claim_recipient: terms.beneficiary,
@@ -94,6 +135,7 @@ const whole = (n) => Number.isSafeInteger(n) && n >= 0;
 
 export function checkTerms(t) {
   if (!t || typeof t !== 'object' || !Array.isArray(t.signers)) throw new Error('These safe details are incomplete.');
+  if (t.rules !== undefined && t.rules !== RULES) throw new Error('This safe needs a newer version of NoidSafe.');
   if (t.signers.length > 5) throw new Error('Choose up to 5 co-signers.');
   for (const a of [t.beneficiary, t.recovery, ...t.signers]) decodeAddress(a);
   if (new Set(t.signers).size !== t.signers.length) throw new Error('Each co-signer needs a different address.');
@@ -133,16 +175,18 @@ export const withState = (definition, state) => ({ ...definition, state: [String
 export const RESET_WINDOW = 20;
 /** When a safe's limit starts again, read from its rules. Approval gates have no limit. */
 export function resetOf(definition) {
-  const s = definition.program[3];
-  return s?.opcode === 'add' && s.left === 'height'
-    ? {
-        at: Number(definition.state[1]),
-        period: Number(s.immediate),
-        end: definition.deadline_height,
-        limit: Number(definition.program[2].immediate),
-        maxFee: definition.max_fee_micronoid,
-      }
-    : null;
+  const { program, state } = definition;
+  const n = program.findIndex((s) => s.opcode === 'add' && s.left === 'height');
+  if (n < 1) return null;
+  const saved = Number(state[1]);
+  return {
+    saved, // the number in the safe
+    at: program[0].left === 'state1' ? saved + 1 : saved, // the first block at which the limit starts again
+    period: Number(program[n].immediate),
+    end: definition.deadline_height,
+    limit: Number(program[n - 1].immediate),
+    maxFee: definition.max_fee_micronoid,
+  };
 }
 
 /** A call may keep its change in any slot, except one that starts a new period: its slot number times four is the next reset. */
@@ -163,8 +207,8 @@ export function trailFee({ limit, maxFee }, payout, fee) {
 }
 
 /** Where the change goes while the current period lasts. */
-export const trailSlots = ({ at }) => {
-  const from = Math.ceil(at / BLOCKS_PER_SLOT) + 1;
+export const trailSlots = ({ saved }) => {
+  const from = Math.ceil(saved / BLOCKS_PER_SLOT) + 1;
   return { from, to: from + TRAIL.near };
 };
 
@@ -177,7 +221,7 @@ export const trailRange = (terms, height) => ({
 
 /** What the limit allows at a given height. */
 export function allowance(terms, state, height) {
-  const resetsAt = Number(state[1]);
+  const resetsAt = Number(state[1]) + (terms.rules === 2 ? 1 : 0);
   const fresh = height >= resetsAt;
   return { available: fresh ? terms.limit : Number(state[0]), resetsAt: fresh ? null : resetsAt };
 }

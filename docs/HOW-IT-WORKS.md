@@ -2,9 +2,11 @@
 
 The rules are in [`app/public/js/safe.js`](../app/public/js/safe.js): one contract for the safe and one small contract per guardian, chained.
 
-- Up to the limit, money goes anywhere without approval. Network fees count toward the limit, also the fee of a request to the guardians. So the app keeps 0.03 NOID of the limit back.
+- Up to the limit, money goes anywhere without approval. Network fees count toward the limit. A request to the guardians also works when nothing of the limit is left.
 - Above the limit, money can only go to the first guardian's contract, then the next, then to the person the safe is for.
 - The next reset height is stored in the slot number of the change, four blocks per slot. A signed payment therefore stays valid for about ten minutes, and a safe can run for 50 years.
+- A reset has to be at least one period away, and at most 30 days or one more period later than that, so nobody can put it out of reach.
+- Safes made before version 2.4.1 follow the first rules for good. The app knows both (`rules` in [`safe.js`](../app/public/js/safe.js)).
 - After the end date, the person chosen for it collects what is left.
 
 The app works out every contract address and result itself and compares them with the network's answers before anything is signed. The recipient, amount and fee are read back from the finished transaction and compared with what you asked for. The current block is checked against the clock, or against your own node.

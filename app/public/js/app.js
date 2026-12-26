@@ -38,7 +38,17 @@ import { elsewhere, inApp, isFront } from './place.js';
 import { explorerLink, txDetails } from './explorer.js';
 import { buildTransactions, spreadsheet } from './history.js';
 import { Store, readSafe, settled, readShareCode, shareCode, validateRecord } from './store.js';
-import { BLOCK_SECONDS, DAY_BLOCKS, LAST_HEIGHT, NOID, NO_CAP, buildSafe, withState } from './safe.js';
+import {
+  BLOCK_SECONDS,
+  DAY_BLOCKS,
+  LAST_HEIGHT,
+  NOID,
+  NO_CAP,
+  RULES,
+  buildSafe,
+  requestNeedsLimit,
+  withState,
+} from './safe.js';
 import { contractAddress } from './contract.js';
 import { windowFrame } from './frame.js';
 import { pullToRefresh } from './pull.js';
@@ -1715,6 +1725,7 @@ async function sampleSafe() {
       limit: 30 * NOID,
       maxFee: MAX_FEE,
       maxRequest: NO_CAP,
+      rules: RULES,
     },
   });
 
@@ -2054,7 +2065,8 @@ const availableNow = () => {
   const [coin] = view.coins; // the one that can pay most now
   return coin ? Math.min(coin.available, coin.amount) : arriving() ? safe.terms.limit : 0;
 };
-/** The most that one payment can take from this deposit. Its fee uses up the limit too, and with guardians something stays for theirs. */
+/** The most that one payment can take from this deposit. Its fee uses up the limit too. `guarded`: something stays for
+ *  the fees of requests, which older safes take from the limit. */
 const mostFrom = (coin, guarded) =>
   Math.max(0, Math.min(coin.available - (guarded ? 2 * FEES : FEES), coin.amount - MAX_FEE));
 
@@ -2853,7 +2865,7 @@ function sendPage() {
       );
     if (!over && v > coin.available)
       throw new Error(
-        `Only ${noid(coin.available)} is available within the limit. ${t.signers.length && coin.available >= FEES ? `Wait for the reset, or ask your guardians for more than ${noid(t.limit)}.` : 'Wait for the reset.'}`,
+        `Only ${noid(coin.available)} is available within the limit. ${t.signers.length && (!requestNeedsLimit(t) || coin.available >= FEES) ? `Wait for the reset, or ask your guardians for more than ${noid(t.limit)}.` : 'Wait for the reset.'}`,
       );
     const act = { payout: { address: to, amount: v } };
 
@@ -2867,7 +2879,7 @@ function sendPage() {
       );
     });
     // Without anything left for a fee, not even all guardians together could release money before the next reset.
-    if (!over && t.signers.length && Number(seen.successor.state[0]) < FEES)
+    if (!over && requestNeedsLimit(t) && Number(seen.successor.state[0]) < FEES)
       throw new Error(
         `Send up to ${noid(mostFrom(coin, true))}. The rest pays the fees if guardians have to approve more.`,
       );
@@ -2921,12 +2933,12 @@ function sendPage() {
           h(
             'span',
             { class: 'hint' },
-            `Up to ${noid(mostFrom(view.coins[0], t.signers.length > 0))}${t.signers.length ? ' without approval' : ''}`,
+            `Up to ${noid(mostFrom(view.coins[0], requestNeedsLimit(t)))}${t.signers.length ? ' without approval' : ''}`,
           ),
           button(
             'Max',
             () => {
-              d.amount = money(mostFrom(view.coins[0], t.signers.length > 0)).replace(/,/g, '');
+              d.amount = money(mostFrom(view.coins[0], requestNeedsLimit(t))).replace(/,/g, '');
               first();
               redraw();
             },
@@ -3537,6 +3549,7 @@ function createPage() {
         limit,
         maxFee: MAX_FEE,
         maxRequest: !d.guards ? limit : d.cap.trim() ? parseMoney(d.cap) : NO_CAP,
+        rules: RULES,
       },
     });
   }
