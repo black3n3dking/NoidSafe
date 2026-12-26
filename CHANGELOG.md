@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.4.7 (26 December 2026)
+
+### Changed
+
+- The website offers version 2.4.6 of the apps.
+
 ## 2.4.6 (26 December 2026)
 
 ### Added
