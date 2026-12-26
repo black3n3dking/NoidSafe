@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.4.5 (26 December 2026)
+
+### Added
+
+- A Privacy page: what stays on your device, what our server sees and who else is involved.
+- Name and logo on the pages that ask for a recovery phrase or a password, and what NoidSafe is in the page description.
+
 ## 2.4.4 (26 December 2026)
 
 ### Fixed

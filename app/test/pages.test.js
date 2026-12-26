@@ -73,12 +73,12 @@ test('the server answers every page with the app, and nothing else', async (t) =
   for (const path of ['/', '/help', '/safe/k3x9q7wd/send']) {
     const r = await ask(path);
     assert.equal(r.status, 200, path);
-    assert.match(await r.text(), /<title>NoidSafe<\/title>/);
+    assert.match(await r.text(), /<title>NoidSafe: /);
     assert.match(r.headers.get('content-security-policy'), /default-src 'none'/);
   }
   const guess = await ask('/actuator/heapdump');
   assert.equal(guess.status, 404);
-  assert.match(await guess.text(), /<title>NoidSafe<\/title>/); // a person still gets the app
+  assert.match(await guess.text(), /<title>NoidSafe: /); // a person still gets the app
   for (const path of ['/js/none.js', '/package.json', '/.env']) assert.equal((await ask(path)).status, 404, path);
 });
 

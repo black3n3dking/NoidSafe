@@ -111,7 +111,6 @@ export function getPage() {
     'div',
     { class: 'stack' },
     backTitle('Get the app'),
-    some && h('p', { class: 'verified' }, h('span', { class: 'tag good' }, icon('check'), 'Official release')),
     yoursFirst()
       .filter(({ id }) => id !== 'androidNode' || DOWNLOADS[id])
       .map(appCard),

@@ -32,7 +32,7 @@ import {
 import { appUpdates } from './updates.js';
 import { VERSION } from './version.js';
 import { getPage } from './get.js';
-import { footer, helpPage } from './help.js';
+import { footer, helpPage, privacyPage } from './help.js';
 import { canScan } from './scan.js';
 import { byShortId, followLinks, open as openPage, parts, replace, shortId } from './pages.js';
 import { elsewhere, inApp, isFront } from './place.js';
@@ -658,7 +658,7 @@ function drawFront(content) {
       ),
     ),
     h('main', { id: 'main', tabindex: '-1' }, content),
-    footer({ settings: false, help: inApp(location, '/help') }),
+    footer({ settings: false, help: inApp(location, '/help'), privacy: inApp(location, '/privacy') }),
   );
 }
 
@@ -875,6 +875,10 @@ async function route(moving = false) {
   if (page === 'help') {
     safe = view = null;
     return frame(helpPage(parts()[1]));
+  }
+  if (page === 'privacy') {
+    safe = view = null;
+    return frame(privacyPage());
   }
   if (page === 'get' && !installed) {
     safe = view = null;
@@ -4023,7 +4027,7 @@ async function follow() {
     mode !== 'node' ||
     document.hidden ||
     !status ||
-    ['new', 'wallet', 'welcome', 'restore', 'start', 'help', 'get'].includes(page) ||
+    ['new', 'wallet', 'welcome', 'restore', 'start', 'help', 'privacy', 'get'].includes(page) ||
     $('dialog').open ||
     $('unlock').open ||
     document.querySelector('details.menu[open]') ||

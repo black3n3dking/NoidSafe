@@ -9,7 +9,7 @@ const MAIL = `mailto:${EMAIL}?subject=NoidSafe%20question`;
 const DOCS = 'https://docs.parano1d.org/getting-started/wallet';
 
 /** Below every page. The Windows app opens no websites, so it shows only what works there. */
-export function footer({ settings = true, help = '/help' } = {}) {
+export function footer({ settings = true, help = '/help', privacy = '/privacy' } = {}) {
   const mail = h(
     'a',
     {
@@ -31,6 +31,7 @@ export function footer({ settings = true, help = '/help' } = {}) {
     !desktop && h('a', { href: EXPLORER, target: '_blank', rel: 'noopener noreferrer' }, 'Block explorer'),
     settings && h('a', { href: '/wallet' }, 'Settings'),
     h('a', { href: help }, 'Help'),
+    h('a', { href: privacy }, 'Privacy'),
     mail,
     h('span', {}, `v${VERSION}`),
   );
@@ -161,6 +162,50 @@ export function helpPage(wanted) {
           outside('About Parano1d', DOCS, 'docs', 'help'),
         ),
       ),
+    ),
+  );
+}
+
+/** Who sees what, in short. SECURITY.md has all of it. */
+export function privacyPage() {
+  const part = (title, ...lines) =>
+    card(
+      title,
+      null,
+      h(
+        'ul',
+        {},
+        lines.map((l) => h('li', {}, l)),
+      ),
+    );
+
+  return h(
+    'div',
+    { class: 'stack' },
+    backTitle('Privacy'),
+    part(
+      'Stays on your device',
+      'Your recovery phrase, private key and password. We never receive them and cannot restore them.',
+      'Pictures from the camera. It is used only while you scan.',
+    ),
+    part(
+      'What our server sees',
+      'Your internet address, and the wallet and safe addresses the app asks the blockchain about. We keep no log of them.',
+      'Your list of safes and contacts, encrypted on your device first. You can switch this off in Settings.',
+    ),
+    part(
+      'Others involved',
+      'Cloudflare hosts this website and handles its traffic.',
+      'Parano1d nodes and websites, noidexplorer.org and CoinGecko answer for balances, tokens, transactions and prices.',
+      'The installed apps look for updates twice a day where the downloads are hosted. You can switch this off in Settings.',
+      'Payments and safes are public on the blockchain, as on any other.',
+    ),
+    part(
+      'About NoidSafe',
+      'No account, no ads and no tracking.',
+      'NoidSafe is independent. It is not run by Parano1d, by any exchange or by another wallet.',
+      'Nobody from NoidSafe will ever ask for your recovery phrase.',
+      `Questions: ${EMAIL}`,
     ),
   );
 }

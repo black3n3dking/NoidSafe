@@ -64,6 +64,7 @@ const LOCKS = [
   ['30', '30 minutes'],
   ['60', '1 hour'],
 ];
+const brand = () => h('p', { class: 'brand' }, logo(36), 'NoidSafe');
 const NEXT_CODE = 80; // milliseconds each picture of a moving code is shown
 
 const password = (props) => h('input', { type: 'password', autocomplete: 'off', ...props });
@@ -420,8 +421,6 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
           icon('right'),
         ),
     );
-
-  const brand = () => h('p', { class: 'brand' }, logo(36), 'NoidSafe');
 
   /** What NoidSafe is, with the way in beside it. */
   const told = (way, own = true) =>
@@ -914,6 +913,7 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
         h(
           'div',
           { class: 'stack' },
+          brand(),
           h('h1', {}, 'Choose a password'),
           h('p', { class: 'muted' }, 'It unlocks your wallet on this device.'),
           passwordField('Password', pass),
@@ -1017,8 +1017,15 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
         h(
           'div',
           { class: 'stack' },
+          brand(),
           h('h1', {}, old ? 'Set a new password' : 'Import your wallet'),
-          h('label', {}, 'Recovery phrase', h('span', { class: 'hint' }, '24 words, or a private key.'), words),
+          h(
+            'label',
+            {},
+            'Recovery phrase',
+            h('span', { class: 'hint' }, '24 words, or a private key. It never leaves this device.'),
+            words,
+          ),
           !old &&
             h(
               'details',
