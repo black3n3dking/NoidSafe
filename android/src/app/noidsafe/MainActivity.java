@@ -39,6 +39,7 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import org.json.JSONException;
 import org.json.JSONObject;
 
 /** Shows the NoidSafe web app from files inside this package. Only blockchain data and the sealed list come from the network. */
@@ -347,23 +348,24 @@ public class MainActivity extends Activity {
       });
     }
 
-    /** Loads the newest version, checks it, and opens Android's own window that installs it. */
+    /** Loads the newest version and checks it. The page asks how far it is. */
     @JavascriptInterface
-    public void update(int id) {
-      network.execute(() -> {
-        try {
-          Updates.download(MainActivity.this);
-          Intent install = new Intent(Intent.ACTION_VIEW)
-              .setDataAndType(UpdateFile.ADDRESS, "application/vnd.android.package-archive")
-              .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-          runOnUiThread(() -> startActivity(install));
-          answer(id, 200, "");
-        } catch (SecurityException e) {
-          answer(id, 403, e.getMessage());
-        } catch (Exception e) {
-          answer(id, 0, "");
-        }
-      });
+    public void updateStart(String server) {
+      Updates.start(MainActivity.this, server);
+    }
+
+    @JavascriptInterface
+    public String updateState() throws JSONException {
+      return Updates.state();
+    }
+
+    /** Opens Android's own window that installs what was loaded. */
+    @JavascriptInterface
+    public void updateInstall() {
+      Intent install = new Intent(Intent.ACTION_VIEW)
+          .setDataAndType(UpdateFile.ADDRESS, "application/vnd.android.package-archive")
+          .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+      runOnUiThread(() -> startActivity(install));
     }
 
     @JavascriptInterface

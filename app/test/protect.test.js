@@ -175,15 +175,35 @@ test('tokens come from the block explorer only in a clean form, and never when i
 
   answer = {
     tokens: [
-      { asset_id: 'a'.repeat(64), units: '250', media: { symbol: 'FARM' } },
-      { asset_id: 'b'.repeat(64), units: '7', media: null },
+      {
+        asset_id: 'a'.repeat(64),
+        units: '250',
+        media: { symbol: 'FARM', image_hash: 'd'.repeat(64) },
+        price: { noid: '5', tokens: '2' },
+        price_source: 'pool',
+      },
+      {
+        asset_id: 'b'.repeat(64),
+        units: '7',
+        media: { image_hash: '../x' },
+        price: { noid: '-5', tokens: '2' },
+        price_source: 'pool',
+      },
+      { asset_id: 'e'.repeat(64), units: '9', price: { noid: '99999', tokens: '1' }, price_source: 'last_trade' },
       { asset_id: '<img>', units: '1' },
       { asset_id: 'c'.repeat(64), units: '-1' },
     ],
   };
   assert.deepEqual((await ask(make('https://explorer.example'), mine)).result, [
-    { asset: 'a'.repeat(64), units: '250', symbol: 'FARM' },
-    { asset: 'b'.repeat(64), units: '7', symbol: null },
+    {
+      asset: 'a'.repeat(64),
+      units: '250',
+      symbol: 'FARM',
+      picture: 'd'.repeat(64),
+      price: { noid: '5', tokens: '2', pool: true },
+    },
+    { asset: 'b'.repeat(64), units: '7', symbol: null, picture: null, price: null },
+    { asset: 'e'.repeat(64), units: '9', symbol: null, picture: null, price: null },
   ]);
   assert.deepEqual(asked, [`https://explorer.example/native/holdings/${mine}`]);
 

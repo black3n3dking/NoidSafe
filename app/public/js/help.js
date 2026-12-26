@@ -113,6 +113,10 @@ const TOPICS = [
         'Yes. Windows: built in. Android: in the larger app. Choose it in Settings, Network. The phone needs 4 GB of memory.',
       ],
       ['Where can I check a payment?', 'Open it, then View on explorer.'],
+      [
+        'Android says “App not installed”',
+        'The download was damaged. Delete the file and download it again. If Play Protect asks, choose Scan app.',
+      ],
     ],
   ],
 ];

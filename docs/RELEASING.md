@@ -2,7 +2,7 @@
 
 A release consists of the Windows app, its `.sig` file, the two Android apps and `latest.json`. Installed apps read `latest.json` from the newest release, so every release needs all five.
 
-The buttons on the website lead to the GitHub release through `/download/…` on our own address. The website stores only the fingerprints, in [`downloads.js`](../app/public/js/downloads.js).
+The buttons on the website lead to the GitHub release through `/download/…` on our own address. The website stores only the fingerprints, in [`downloads.js`](../app/public/js/downloads.js). For Android, the page loads the file in small pieces through `/download/…/data`, goes on after a broken connection, and saves it only when the fingerprint is right. The apps load their updates the same way.
 
 ## Setup
 

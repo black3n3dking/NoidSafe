@@ -354,9 +354,11 @@ dependencies = [
 name = "noidsafe-core"
 version = "0.2.0"
 dependencies = [
+ "blake3",
  "getrandom",
  "hex",
  "noid_core",
+ "noid_gkr",
  "noid_poseidon2b",
  "noid_tx",
  "parano1d-authorization",

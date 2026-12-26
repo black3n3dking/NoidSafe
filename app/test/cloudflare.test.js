@@ -151,13 +151,26 @@ test('one address: www and http both lead to the plain https one', async () => {
 
 test('downloads: only the published app, straight from GitHub', async () => {
   const file = { version: '9.9.9', file: 'NoidSafe_9.9.9.apk', size: 12, sha256: 'ab'.repeat(32) };
-  const { ask } = cloud({ repository: 'some/where', apps: { windows: null, android: file } });
+  const asked = [];
+  const fetcher = async (url, { headers }) => {
+    asked.push([url, headers.range]);
+    return new Response('the rest', { status: 206, headers: { 'content-range': 'bytes 4-11/12' } });
+  };
+  const { ask } = cloud({ repository: 'some/where', apps: { windows: null, android: file }, fetcher });
 
   const away = await ask(`/download/${file.file}`);
   assert.deepEqual(
     [away.status, away.headers.get('location')],
     [302, 'https://github.com/some/where/releases/download/v9.9.9/NoidSafe_9.9.9.apk'],
   );
+
+  // The content itself, for the download page and the apps
+  const passed = await ask(`/download/${file.file}/data`, { headers: { range: 'bytes=4-' } });
+  assert.deepEqual([passed.status, passed.headers.get('content-range')], [206, 'bytes 4-11/12']);
+  assert.equal(passed.headers.get('x-content-type-options'), 'nosniff');
+  assert.equal(await passed.text(), 'the rest');
+  assert.deepEqual(asked, [['https://github.com/some/where/releases/download/v9.9.9/NoidSafe_9.9.9.apk', 'bytes=4-']]);
+  assert.equal((await ask('/download/other.apk/data')).status, 404);
   for (const other of ['/download/other.exe', '/download/', '/download/../wrangler.toml'])
     assert.equal((await ask(other)).status, 404, other);
 });

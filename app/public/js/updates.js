@@ -38,6 +38,8 @@ export function appUpdates({ store, updater, quiet, changed }) {
     possible: !!updater,
     ready,
     check,
+    start: () => updater?.start(),
+    state: () => updater?.state(),
     install: () => updater?.install(),
     auto,
     setAuto: (on) => store.write('update', { ...last(), auto: on }),

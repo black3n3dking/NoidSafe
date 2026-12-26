@@ -12,8 +12,10 @@ import { brotliCompressSync, constants, gzipSync } from 'node:zlib';
 import { fileStore } from './list-files.js';
 import { MAX_ASK, answer, asked, changes } from './lists.js';
 import { cardChecker } from './card-check.js';
-import { requested } from './public/js/fingerprint.js';
-import { REPOSITORY, releaseFile } from './repository.js';
+import { requested, requestedData } from './public/js/fingerprint.js';
+import { Readable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
+import { REPOSITORY, releaseData, releaseFile } from './repository.js';
 import { exists, isPage } from './public/js/pages.js';
 import { APPS, HEADERS, MAX_CALLS, MAX_JOB, MAX_RPC, createGateway, limiter, visitor } from './gateway.js';
 
@@ -246,6 +248,12 @@ export function createServer({
       if (app) {
         res.writeHead(302, { ...HEADERS, location: releaseFile(REPOSITORY, app), 'cache-control': 'no-store' });
         return res.end();
+      }
+      const content = requestedData(path);
+      if (content) {
+        const { status, headers, body } = await releaseData(REPOSITORY, content, req.headers.range);
+        res.writeHead(status, { ...HEADERS, ...headers });
+        return await pipeline(Readable.fromWeb(body), res);
       }
       const f = await file(path);
       if (!f) return reply(404, { error: 'Not found.' });

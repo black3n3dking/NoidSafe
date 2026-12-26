@@ -5,6 +5,10 @@ import { DOWNLOADS } from './downloads.js';
 export const requested = (path, list = DOWNLOADS) =>
   Object.values(list).find((x) => x && path === `/download/${x.file}`);
 
+/** The same for its content, which our own server passes on. */
+export const requestedData = (path, list = DOWNLOADS) =>
+  Object.values(list).find((x) => x && path === `/download/${x.file}/data`);
+
 const hex = (bytes) => Array.from(new Uint8Array(bytes), (b) => b.toString(16).padStart(2, '0')).join('');
 
 /** 'windows', 'android' or null. */

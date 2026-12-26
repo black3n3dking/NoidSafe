@@ -24,6 +24,8 @@ use zeroize::Zeroize;
 
 pub use parano1d_authorization::MAX_JOB_BYTES as MAX_JOB;
 
+mod token;
+
 type Result<T> = std::result::Result<T, String>;
 
 /// The same derivation the official Parano1d wallet uses, so a key works in both.
@@ -63,6 +65,8 @@ struct Output {
 enum Request {
     /// A token transfer. A node plans it, and the official checks insist that it does exactly what was asked.
     Token { plan: Box<NativeOperationPlan> },
+    /// The same, planned here.
+    Transfer(Box<token::Transfer>),
     /// An ordinary payment: every coin belongs to `from`.
     Pay { from: String, inputs: Vec<Coin>, outputs: Vec<Output>, fee: String, anchor: String },
     /// A contract call on one coin. `keep_slot` receives what stays (or everything, when closing).
@@ -96,6 +100,7 @@ fn output(o: &Output) -> Result<TxOutput> {
 fn operation(json: &str) -> Result<WalletOperation> {
     Ok(WalletOperation::Spend(match serde_json::from_str(json).map_err(|_| "invalid request")? {
         Request::Token { plan } => return Ok(WalletOperation::Native(*plan)),
+        Request::Transfer(t) => return Ok(WalletOperation::Native(t.plan()?)),
         Request::Pay { from, inputs, outputs, fee, anchor: a } => {
             let (from, a, fee) = (owner(&from)?, anchor(&a)?, number(&fee)?);
             if inputs.is_empty() || inputs.len() > 504 || outputs.is_empty() || outputs.len() > TX_OUTPUTS {
@@ -168,9 +173,14 @@ pub fn review(json: &str) -> Result<String> {
 }
 
 /// Read token records after checking them against their own commitments: `{"holdings":[…]}`, `{"items":[…]}` or `{"manifest":…}`.
+/// `{"picture":"<hex>"}` tells the hash that a token's record names its picture by, and `{"balances":[…]}` under which addresses these amounts of tokens would be.
 pub fn inspect(json: &str) -> Result<String> {
     let v: serde_json::Value = serde_json::from_str(json).map_err(|_| "invalid record")?;
-    let out = if v["items"].is_array() {
+    let out = if v["balances"].is_array() {
+        token::places(serde_json::from_value(v["balances"].clone()).map_err(|_| "invalid record")?)?.into()
+    } else if let Some(picture) = v["picture"].as_str() {
+        media::image_hash(&hex::decode(picture).map_err(|_| "invalid picture")?).into()
+    } else if v["items"].is_array() {
         view::inspect_items(&v)?
     } else if let Some(list) = v["holdings"].as_array() {
         list.iter().map(view::inspect_holding).collect::<Result<Vec<_>>>()?.into()

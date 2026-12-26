@@ -3,8 +3,8 @@
 // Worker could answer nobody else. The device does it instead. See wrangler.toml.
 import { loadCore } from '../../app/public/js/signer.js';
 import { DOWNLOADS } from '../../app/public/js/downloads.js';
-import { requested } from '../../app/public/js/fingerprint.js';
-import { REPOSITORY } from '../../app/repository.js';
+import { requested, requestedData } from '../../app/public/js/fingerprint.js';
+import { REPOSITORY, releaseData } from '../../app/repository.js';
 import { exists, isPage } from '../../app/public/js/pages.js';
 import { STORY, elsewhere, isFront } from '../../app/public/js/place.js';
 import { MAX_ASK, answer, asked, changes } from '../../app/lists.js';
@@ -49,7 +49,10 @@ async function read(request, max) {
 }
 
 /** `module` is the wallet core (app/public/core.wasm). Here it only checks cards. */
-export function worker(module, { repository = REPOSITORY, apps = DOWNLOADS } = {}) {
+export function worker(
+  module,
+  { repository = REPOSITORY, apps = DOWNLOADS, fetcher = (...a) => globalThis.fetch(...a) } = {},
+) {
   let made = null;
   const core = async () => (made ??= await loadCore(module));
 
@@ -90,10 +93,18 @@ export function worker(module, { repository = REPOSITORY, apps = DOWNLOADS } = {
     return answer;
   }
 
+  async function data(file, request, env, who) {
+    await allowed(env.READS, who);
+    const { status, headers, body } = await releaseData(repository, file, request.headers.get('range'), fetcher);
+    return new Response(body, { status, headers: { ...HEADERS, ...headers } });
+  }
+
   async function page(request, url, env, who) {
     if (request.method !== 'GET' && request.method !== 'HEAD') refuse(405, 'Not allowed.');
     const file = requested(url.pathname, apps);
     if (file) return app(file, env, who);
+    const content = requestedData(url.pathname, apps);
+    if (content) return data(content, request, env, who);
     const inApp = isPage(url.pathname);
     const place = isFront(url) && exists(url.pathname) && inApp && elsewhere(url);
     if (place)

@@ -36,6 +36,7 @@ const HOUR = 3_600_000;
 const TXID = /^[0-9a-f]{64}$/;
 
 const MOST = 8 << 20; // bytes of one answer
+const MOST_PICTURE = 400_000;
 
 /** The text of an answer, but never more than a phone or a server can hold. */
 async function limited(r) {
@@ -93,17 +94,23 @@ export function createGateway({
   }
 
   async function relay(method, params) {
-    for (let i = 0; i < nodeUrls.length; i++) {
+    const tries = nodeUrls.length * 2;
+    for (let i = 0; i < tries; i++) {
       const at = (memory.best + i) % nodeUrls.length;
       let answer;
       try {
         answer = await ask(nodeUrls[at], method, params);
       } catch {
+        if (i + 1 >= nodeUrls.length) break;
+        continue;
+      }
+      const text = answer.error && String(answer.error.data ?? answer.error.message ?? 'unknown error');
+      if (/rate limit/i.test(text ?? '') && i + 1 < tries) {
+        if (i + 1 >= nodeUrls.length) await new Promise((r) => setTimeout(r, 600)); // the others had no time either
         continue;
       }
       memory.best = at;
       if (!answer.error) return { result: answer.result };
-      const text = String(answer.error.data ?? answer.error.message ?? 'unknown error');
       if (
         answer.error.code === -32601 ||
         ((HISTORY.has(method) || TOKENS.has(method) || method === 'prepareNativeIntent') &&
@@ -177,10 +184,87 @@ export function createGateway({
             asset: t.asset_id,
             units: t.units,
             symbol: String(t.media?.symbol ?? '').slice(0, 20) || null,
+            picture: TXID.test(t.media?.image_hash) ? t.media.image_hash : null,
+            // Only prices with money behind them. The price of a last trade could be made up by selling to oneself.
+            price:
+              /^(pool|curve)$/.test(t.price_source) &&
+              /^[1-9]\d{0,19}$/.test(t.price?.noid) &&
+              /^[1-9]\d{0,19}$/.test(t.price?.tokens)
+                ? { noid: t.price.noid, tokens: t.price.tokens, pool: t.price_source === 'pool' }
+                : null,
           })),
       };
     } catch {
       return none;
+    }
+  }
+
+  /** The last few hundred entries of a list that the explorer gives in parts. */
+  async function lately(path, name) {
+    const part = (offset) => look(`${path}/${name}?limit=100&offset=${offset}`);
+    const first = await part(0);
+    const more = [];
+    for (let at = 100; at < Math.min(first.total ?? 0, 800); at += 100) more.push(part(at).then((x) => x[name]));
+    return [...first[name], ...(await Promise.all(more)).flat()];
+  }
+
+  /** The single balances an address may have of a token, from the block explorer. The app looks each up on the blockchain. */
+  async function tokenNotes([address, asset]) {
+    const none = { error: 'This server cannot list tokens.', code: 'unsupported' };
+    if (!explorer) return none;
+    if (!isAddress(address) || !TXID.test(asset)) return { error: 'Bad request.' };
+    try {
+      const [about, transfers, trades] = await Promise.all([
+        look(`/native/asset/${asset}`),
+        lately(`/native/asset/${asset}`, 'transfers'),
+        lately(`/native/asset/${asset}`, 'trades'),
+      ]);
+      const moves = transfers.filter(
+        (t) => TXID.test(t.txid) && (t.from === address || t.to?.some((x) => x.owner === address)),
+      );
+      const txids = moves.slice(0, 20).map((t) => t.txid);
+      if (about.creator === address && TXID.test(about.created_txid)) txids.push(about.created_txid); // may include a first purchase
+      const results = await Promise.all(
+        txids.map((txid) =>
+          look(`/tx/${txid}`).then(
+            (x) => x.native.token_outputs,
+            () => [],
+          ),
+        ),
+      );
+      const all = [
+        ...results.flat(),
+        ...moves.slice(20).flatMap((t) => t.to ?? []), // without what came back to the sender
+        ...trades.flatMap((t) => t.payouts ?? []),
+      ];
+      const notes = new Map();
+      for (const x of all) {
+        const unlock = String(x.unlock_height ?? 0);
+        if (x.owner !== address || (x.asset_id ?? asset) !== asset) continue;
+        if (/^[1-9]\d{0,19}$/.test(x.units) && /^\d{1,15}$/.test(unlock))
+          notes.set(`${x.units} ${unlock}`, { units: x.units, unlock_height: unlock });
+      }
+      return { result: [...notes.values()].slice(0, 200) };
+    } catch {
+      return none;
+    }
+  }
+
+  /** The picture of a token, named by its own hash, which the app checks. */
+  async function tokenPicture([hash]) {
+    if (!TXID.test(hash)) return { error: 'Bad request.' };
+    try {
+      const r = await fetcher(`${MEDIA}/images/${hash}.png`, {
+        signal: AbortSignal.timeout(8000),
+        redirect: 'manual',
+      });
+      const bytes = r.ok && Number(r.headers.get('content-length') ?? 0) <= MOST_PICTURE && (await r.arrayBuffer());
+      if (!bytes || bytes.byteLength > MOST_PICTURE) return { result: null };
+      let text = '';
+      for (const b of new Uint8Array(bytes)) text += String.fromCharCode(b);
+      return { result: btoa(text) };
+    } catch {
+      return { result: null };
     }
   }
 
@@ -240,6 +324,9 @@ export function createGateway({
     if (c?.method === 'price') return usd();
     if (c?.method === 'tokenInfo' && Array.isArray(c.params)) return tokenInfo(c.params);
     if (c?.method === 'tokenList' && Array.isArray(c.params)) return tokenList(c.params);
+    if (c?.method === 'tokenPicture' && Array.isArray(c.params)) return tokenPicture(c.params);
+    if (c?.method === 'tokenNotes' && Array.isArray(c.params))
+      return lists(who) ? tokenNotes(c.params) : { error: 'Too many questions at once. Wait a minute.' };
     if (c?.method === 'received' && Array.isArray(c.params))
       return lists(who) ? received(c.params) : { error: 'Too many questions at once. Wait a minute.' };
     if (c?.method === 'prepareNativeIntent' && Array.isArray(c.params))

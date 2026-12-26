@@ -1,5 +1,5 @@
 // The person's own wallet: first run, recovery words, password, sending and receiving.
-import { emptyBook } from './wallet.js';
+import { emptyBook, tokenWorth } from './wallet.js';
 import {
   isSafesBackup,
   lockKey,
@@ -42,6 +42,7 @@ import {
   icon,
   iconButton,
   logo,
+  rem,
   money,
   noid,
   openDialog,
@@ -1614,6 +1615,7 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
           {},
           h('h2', {}, app.nameOf(s.active)),
           amount(s.total ?? s.balance),
+          !app.demo() && withTokens(s.active, s.total ?? s.balance),
           waiting > 0 && h('p', { class: 'hint' }, `${waiting} payment${waiting > 1 ? 's' : ''} being confirmed`),
           signedOnes > 0 && h('p', { class: 'hint' }, `${noid(signedOnes)} signed, not sent yet`),
           promised > 0 && h('p', { class: 'hint' }, `${noid(promised)} promised to you, not confirmed`),
@@ -1642,6 +1644,60 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
     ];
   }
 
+  /** The picture of a token. Until it is here, and if it has none, the pattern of its code. */
+  const pictures = new Map();
+  function tokenIcon({ asset, picture }, size) {
+    const box = h('span', { class: 'token' }, avatar(asset, size));
+    if (!picture) return box;
+    if (!pictures.has(picture))
+      pictures.set(
+        picture,
+        app
+          .net()
+          .rpc('walletPicture', [picture])
+          .then((file) => createImageBitmap(file, { resizeWidth: 96, resizeHeight: 96, resizeQuality: 'high' }))
+          .catch(() => {
+            pictures.delete(picture); // tried again next time
+            return null;
+          }),
+      );
+    pictures.get(picture).then((image) => {
+      if (!image) return;
+      const canvas = h('canvas', { width: 96, height: 96, 'aria-hidden': 'true' });
+      canvas.style.width = canvas.style.height = rem(size);
+      canvas.getContext('2d').drawImage(image, 0, 0);
+      box.replaceChildren(canvas);
+    });
+    return box;
+  }
+
+  const tokensOf = (address) => store.read(`tokens.${address}`, []) ?? [];
+  const worthOf = (list) => list.reduce((n, t) => n + (tokenWorth(t.units, t.price) ?? 0), 0);
+
+  const askedTokens = new Map();
+
+  /** Below the balance, when there is more than NOID. The page is drawn often, so tokens are asked for once a minute. */
+  function withTokens(address, noids) {
+    const line = h('p', { class: 'hint with-tokens' });
+    const draw = (list) => {
+      const more = worthOf(list);
+      line.hidden = !more;
+      line.replaceChildren(h('a', { href: '/assets' }, 'With tokens'), ' ', usd(noids + more));
+    };
+    draw(tokensOf(address));
+    if (Date.now() - (askedTokens.get(address) ?? 0) < 60_000) return line;
+    askedTokens.set(address, Date.now());
+    app
+      .net()
+      .rpc('walletTokens')
+      .then((list) => {
+        store.write(`tokens.${address}`, list);
+        draw(list);
+      })
+      .catch(() => {});
+    return line;
+  }
+
   /* NOID, and tokens other people created on Parano1d. Tokens live only in the wallet, because a safe can hold nothing but NOID. */
   function assetsPage(people) {
     const s = app.status();
@@ -1650,41 +1706,56 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
     const total = s.total ?? s.balance;
     const table = h('section', { class: 'card flush assets' });
     const note = h('p', { class: 'hint', role: 'status' });
+    const sum = h('span', { class: 'usd-total num' });
 
-    const line = (picture, name, about, price, balance, value, go) =>
+    /* The whole row opens the asset. A wide screen has room for Send as well. */
+    const line = (a) =>
       h(
         'div',
         { class: 'asset' },
-        h('span', { class: 'person' }, picture, h('span', {}, h('strong', {}, name), h('small', {}, about))),
-        h('span', { class: 'num' }, price),
-        h('span', { class: 'both num' }, h('strong', {}, balance), value),
-        go
-          ? h('button', { type: 'button', class: 'small', 'aria-label': `Send ${name}`, onclick: go }, 'Send')
-          : h('span', {}),
+        h(
+          'button',
+          { type: 'button', class: 'person', onclick: () => openAsset(a) },
+          a.picture(36),
+          h('span', {}, h('strong', {}, a.name), h('small', {}, a.about)),
+        ),
+        h('span', { class: 'num' }, a.price()),
+        h('span', { class: 'both num' }, h('strong', {}, a.balance), a.worth()),
+        h('button', { type: 'button', class: 'small', 'aria-label': `Send ${a.name}`, onclick: a.send }, 'Send'),
       );
+    const value = (micro) => () => (micro === null ? '' : usd(micro));
 
-    const draw = (list) =>
+    const draw = (list) => {
+      sum.replaceChildren(usd(total + worthOf(list ?? [])));
       table.replaceChildren(
         h(
           'div',
           { class: 'asset head' },
           ['Asset', 'Price', 'Balance', ''].map((x) => h('span', {}, x)),
         ),
-        line(logo(36), 'NOID', 'Parano1d', usd(1_000_000), money(total), usd(total), () => send(people)),
-        ...(list ?? []).map((t) => {
-          const worth = (n) => t.price && usd(Math.round(n * t.price));
-          const name = tokenName(t);
-          return line(
-            avatar(t.asset, 36),
-            name,
-            short(t.asset),
-            worth(1_000_000),
-            units(t.units),
-            worth(Number(t.units)),
-            !t.seen && (() => sendToken(t)),
-          );
+        line({
+          picture: (size) => h('img', { src: '/noid.svg', alt: '', width: size, height: size }),
+          name: 'NOID',
+          about: 'Parano1d',
+          balance: money(total),
+          price: value(1_000_000),
+          worth: value(total),
+          send: () => send(people),
         }),
+        ...(list ?? []).map((t) =>
+          line({
+            picture: (size) => tokenIcon(t, size),
+            name: tokenName(t),
+            about: short(t.asset),
+            balance: units(t.units),
+            price: value(tokenWorth(1_000_000, t.price)),
+            worth: value(tokenWorth(t.units, t.price)),
+            send: () => sendToken(t),
+            asset: t.asset,
+          }),
+        ),
       );
+    };
 
     const before = demo ? [] : store.read(at, null);
     draw(before);
@@ -1696,11 +1767,7 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
         .then((list) => {
           store.write(at, list);
           draw(list);
-          note.textContent = !list.length
-            ? 'Parano1d tokens you receive appear here.'
-            : list.some((t) => t.seen)
-              ? 'Tokens from noidexplorer.org. To send them, use the Windows app.'
-              : '';
+          note.textContent = list.length ? '' : 'Parano1d tokens you receive appear here.';
         })
         .catch(() => {
           note.replaceChildren(
@@ -1709,7 +1776,29 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
           );
         });
 
-    return h('div', { class: 'stack' }, h('div', { class: 'title-row' }, h('h1', {}, 'Assets')), table, note);
+    return h('div', { class: 'stack' }, h('div', { class: 'title-row' }, h('h1', {}, 'Assets'), sum), table, note);
+  }
+
+  function openAsset(a) {
+    openDialog(
+      a.name,
+      [
+        h(
+          'div',
+          { class: 'asset-top' },
+          a.picture(48),
+          h('span', { class: 'headline num' }, `${a.balance} ${a.name}`),
+          a.worth(),
+        ),
+        rows([
+          a.price() && ['Price', a.price()],
+          a.asset && ['Token', h('span', { class: 'mono' }, short(a.asset), copyButton(a.asset, 'Copy token'))],
+        ]),
+        a.asset && explorerLink('token', a.asset),
+      ],
+      button('Receive', receive),
+      button('Send', a.send, 'primary'),
+    );
   }
 
   function sendToken(t) {

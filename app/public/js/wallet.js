@@ -45,7 +45,17 @@ const epoch = (height) => Math.floor(height / EPOCH); // a transaction only fits
 const BLOCK = 30_000; // milliseconds
 const PLACES = 8; // free places on the blockchain kept for payments without internet
 const MOST_TOKENS = 100; // tokens received that are listed, so that nobody can bury real payments under worthless ones
+const MOST_NOTES = 100; // balances of a token spent at once
 const PURSE = 64; // coins remembered for them
+
+/** What an amount of a token would bring in NOID (millionths) if it were sold right now. In a pool every sale lowers the price, so
+ *  nobody can make a wallet look rich with a worthless token. */
+export function tokenWorth(units, price) {
+  if (!price?.noid) return null;
+  const [n, noid, tokens] = [units, price.noid, price.tokens].map(BigInt);
+  const worth = tokens ? (n * noid) / (price.pool ? tokens + n : tokens) : 0n;
+  return worth <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(worth) : null;
+}
 
 export const emptyBook = () => ({ accounts: [], active: 0, pending: [], past: [], news: [], activity: [], known: {} });
 
@@ -308,7 +318,7 @@ export function walletTransport({ gateway, prove, signer, book, unlock, keep = n
     const [d] = m?.item ? await signer.inspect({ items: [m.item] }).catch(() => []) : [];
     const f = { at: Date.now(), name: null, symbol: null, price: null, ...(facts.get(asset) ?? {}) };
     if (d?.asset_id === asset) {
-      f.price = Number(d.price_numerator) / Number(d.price_denominator); // NOID for one token
+      f.price = { noid: d.price_numerator, tokens: d.price_denominator, pool: d.type === 'dex' };
       if (!f.name) {
         const doc = await gateway('tokenInfo', [d.metadata_hash]).catch(() => null);
         const checked = doc && (await signer.inspect({ manifest: doc.manifest ?? doc }).catch(() => null));
@@ -321,14 +331,15 @@ export function walletTransport({ gateway, prove, signer, book, unlock, keep = n
     return f;
   }
 
-  /** Only a full node can tell what tokens an address holds. Without one the block explorer is asked, and `seen` marks its answer. */
+  /** Only a full node can tell what tokens an address holds. Without one the block explorer is asked. */
   async function tokens() {
     try {
       return await tokensHeld();
     } catch (e) {
       const list = await gateway('tokenList', [me().address]).catch(() => null);
       if (!Array.isArray(list)) throw e;
-      return list.map((t) => ({ ...t, name: null, price: null, seen: true }));
+      for (const t of list) facts.set(t.asset, { ...facts.get(t.asset), symbol: t.symbol, at: 0 });
+      return list.map((t) => ({ ...t, name: null }));
     }
   }
 
@@ -373,7 +384,11 @@ export function walletTransport({ gateway, prove, signer, book, unlock, keep = n
 
     const request = { action: 'transfer_token', asset_id: asset, units: String(units), recipient: to };
 
-    const plan = await gateway('prepareNativeIntent', [address, request]);
+    const plan = await gateway('prepareNativeIntent', [address, request]).catch((e) => {
+      if (e.code === 'unsupported') return null;
+      throw e;
+    });
+    if (!plan) return ownTransfer(asset, units, to);
     if (plan.owner !== address || num(plan.review.fee_micronoid) > FEE_CEILING)
       throw new Error('The network planned something else than you asked for. Nothing was sent.');
 
@@ -403,6 +418,108 @@ export function walletTransport({ gateway, prove, signer, book, unlock, keep = n
       own: [],
     });
     return { txid: d.txid, fee_micronoid: fee };
+  }
+
+  /** The picture of a token as a file, or null. It counts only if it is the one its hash names, and only a small one is opened. */
+  async function picture(hash) {
+    const text = await gateway('tokenPicture', [hash]);
+    const bytes = text && Uint8Array.from(atob(text), (c) => c.charCodeAt(0));
+    if (!bytes || hex(bytes.subarray(0, 8)) !== '89504e470d0a1a0a') return null;
+    const size = new DataView(bytes.buffer);
+    if (bytes.length < 24 || size.getUint32(16) > 1024 || size.getUint32(20) > 1024) return null;
+    if ((await signer.inspect({ picture: hex(bytes) })) !== hash) return null;
+    return new Blob([bytes], { type: 'image/png' });
+  }
+
+  /** What the account holds of a token, one by one. The explorer names amounts, and the blockchain says which of them are there. */
+  async function notesOf(asset) {
+    const { address } = me();
+    const [list, seen] = await Promise.all([
+      gateway('tokenList', [address]),
+      gateway('tokenNotes', [address, asset]).catch(() => []),
+    ]);
+    const total = list.find((t) => t.asset === asset)?.units;
+    const named = total ? [{ units: total, unlock_height: '0' }, ...seen] : seen;
+    const notes = named.filter((n, i) => named.findIndex((m) => same(m, n)) === i).slice(0, 256);
+    if (!notes.length) return [];
+
+    const places = await signer.inspect({ balances: notes.map((n) => ({ ...n, asset, owner: address })) });
+    const found = [];
+    let sum = 0n;
+    // A few at a time, because public nodes answer only so many questions. Usually the first one is all there is.
+    for (let i = 0, step = 1; i < places.length && !(total && sum >= BigInt(total)); i += step, step = 8) {
+      const there = await Promise.all(places.slice(i, i + step).map((p) => gateway('getSlotsByOwner', [p])));
+      there.forEach((list, k) => {
+        for (const c of list) {
+          if (c.empty) continue;
+          found.push({ slot: num(c.slot_index), creation_id: String(c.creation_id), ...notes[i + k] });
+          sum += BigInt(notes[i + k].units);
+        }
+      });
+    }
+    return found;
+  }
+  const same = (a, b) => a.units === b.units && a.unlock_height === b.unlock_height;
+
+  /** A token transfer planned here, because public nodes do not plan any. */
+  async function ownTransfer(asset, units, to) {
+    const { address } = me();
+    const [{ coins, height }, all, anchor, slots] = await Promise.all([
+      refresh(),
+      notesOf(asset),
+      gateway('getEpochAnchor'),
+      gateway('getSlotHintsSalted', [3, salt()]),
+    ]);
+
+    const notes = [];
+    let sum = 0n;
+    for (const n of all.sort((a, b) => (BigInt(b.units) > BigInt(a.units) ? 1 : -1))) {
+      if (sum >= BigInt(units) || notes.length === MOST_NOTES) break;
+      if (num(n.unlock_height) > height) continue;
+      notes.push(n);
+      sum += BigInt(n.units);
+    }
+    if (sum < BigInt(units))
+      throw new Error(
+        sum
+          ? 'Not all of this can be sent at once right now. Try a smaller amount.'
+          : 'These tokens are still on their way or locked. Try again in a few minutes.',
+      );
+
+    const outputs = sum > BigInt(units) ? 3 : 2;
+    const byAmount = [...coins].sort((a, b) => b.amount - a.amount);
+    const { inputs, amount, fee } = await choose([], byAmount, 0, async (count) =>
+      num((await gateway('estimateFeeDetailed', [notes.length + count, outputs])).fee_micronoid),
+    );
+    const rest = inputs.reduce((n, c) => n + c.amount, 0) - amount - fee;
+
+    const request = {
+      kind: 'transfer',
+      chain: CHAIN,
+      from: address,
+      to,
+      asset,
+      units: String(units),
+      notes,
+      coins: inputs.map((c) => ({ ...c, amount: String(c.amount) })),
+      slot: num(slots[0]),
+      rest_slot: num(slots[1]),
+      change: rest > 0 ? { slot: num(slots[2]), amount: String(rest), address } : null,
+      fee: String(fee),
+      anchor,
+      height: String(height + 1),
+    };
+    const { txid } = await describe(request, {
+      call: true,
+      token: { asset, units: String(units), symbol: facts.get(asset)?.symbol ?? null },
+      height,
+      to,
+      amount: 0,
+      fee,
+      inputs: inputs.map(keyOf),
+      own: rest > 0 ? [num(slots[2])] : [],
+    });
+    return { txid, fee_micronoid: fee };
   }
 
   const sameOutputs = (made, asked) =>
@@ -875,6 +992,7 @@ export function walletTransport({ gateway, prove, signer, book, unlock, keep = n
     walletIntroduce: introduce,
     walletTokens: tokens,
     walletReceived: received,
+    walletPicture: picture,
     walletPreviewToken: previewToken,
     walletPayToken: async (txid) => {
       await send(txid);

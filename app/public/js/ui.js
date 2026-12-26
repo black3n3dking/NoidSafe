@@ -65,7 +65,7 @@ const ICONS = {
 export const icon = (name) =>
   svg('svg', { viewBox: '0 0 24 24', class: 'icon', 'aria-hidden': 'true' }, svg('path', { d: ICONS[name] }));
 /** Pictures grow with the text, see the start of style.css. */
-const rem = (size) => `${size / 16}rem`;
+export const rem = (size) => `${size / 16}rem`;
 
 export function logo(size) {
   const node = h('img', { src: '/logo.svg', alt: '', width: size, height: size });

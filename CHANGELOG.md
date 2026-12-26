@@ -1,5 +1,25 @@
 # Changelog
 
+## 2.4.9 (26 December 2026)
+
+### Added
+
+- Tokens can be sent from the website and the Android app too, not only from the Windows app with its own node.
+- Assets shows the icon of NOID and of each token, what each is worth, and the total. Home shows the total with tokens.
+- Updating opens a window with the progress. After a broken connection or a restart it goes on where it stopped.
+- The website loads the Android app in pieces, waits when the connection breaks, and saves it only when it is complete and genuine.
+- Help, “Android says App not installed”.
+
+### Changed
+
+- On phones, Send, Receive and Scan are small round buttons with the name below.
+- A tap on an asset opens its amount, value and price, with Receive and Send.
+
+### Fixed
+
+- An update that could not be loaded gives a reason. Before, nothing seemed to happen.
+- A payment right after a token transfer no longer picks the same coin.
+
 ## 2.4.8 (26 December 2026)
 
 ### Added

@@ -15,6 +15,7 @@ const CHECKER = ['', '.exe']
 export const available = !!CHECKER;
 
 const EPOCH = 144;
+const CHAIN = '860e70453390bf815718e933aa4927167a13d098b0151391eefd722ee1add610';
 const hash = (x) => createHash('sha256').update(x).digest('hex');
 
 export function createChain({ height = 423_000 } = {}) {
@@ -35,15 +36,20 @@ export function createChain({ height = 423_000 } = {}) {
   const watched = new Map();
   const receipts = [];
 
-  let nextId = 9_100_000_000_000_000_000n; // larger than a JavaScript number can count, on purpose
+  let nextId = 4_600_000_000_000_000_000n; // larger than a JavaScript number can count, on purpose
   const anchor = (child_) => hash(`anchor ${Math.floor((child_ - 1) / EPOCH)}`);
 
   const fail = (m) => {
     throw new Error(m);
   };
 
-  const add = (slot, amount, owner) =>
-    coins.set(slot, { slot_index: slot, value: amount, creation_id: String(nextId++), owner, empty: false });
+  let nextNote = 4_611_686_018_428_428_000n; // balances of tokens count on their own, from 2^62
+
+  /** A coin, or with an amount of 0 the balance of a token, whose address stands for its token, owner and units. */
+  const add = (slot, amount, owner) => {
+    const id = amount ? nextId++ : nextNote++;
+    coins.set(slot, { slot_index: slot, value: amount, creation_id: String(id), owner, empty: false });
+  };
   const rules = (hex) => {
     const d = decodeOpening(hex);
     return contractAddress({ ...d, state: ['0', '0'] });
@@ -64,9 +70,10 @@ export function createChain({ height = 423_000 } = {}) {
     const t = await verify(at, intent);
     if (t.error) fail(t.error);
     if (t.anchor !== anchor(at)) fail('epoch anchor');
+    if (t.chain && t.chain !== CHAIN) fail('another network');
     for (const i of t.inputs) {
       const c = coins.get(i.slot);
-      if (!c || c.owner !== t.owner || c.value !== i.amount || c.creation_id !== i.creation_id)
+      if (!c || c.owner !== i.root || c.value !== i.amount || c.creation_id !== i.creation_id)
         fail('input is not live');
     }
     for (const o of t.outputs) if (coins.has(o.slot)) fail('output slot is occupied');

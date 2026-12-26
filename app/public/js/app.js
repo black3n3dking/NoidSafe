@@ -31,6 +31,7 @@ import {
   updater,
 } from './platform.js';
 import { appUpdates } from './updates.js';
+import { openUpdate } from './loading.js';
 import { VERSION } from './version.js';
 import { getPage } from './get.js';
 import { footer, helpPage, privacyPage } from './help.js';
@@ -1409,7 +1410,8 @@ const updates = appUpdates({
 
 const HOW = desktop ? 'NoidSafe restarts. Your wallet stays.' : 'Android asks you to confirm. Your wallet stays.';
 
-const updateButton = () => action('Update now', () => updates.install(), { kind: 'primary', busy: 'Downloading…' });
+const updateButton = () =>
+  button('Update now', () => openUpdate({ updates, version: updates.ready(), how: HOW }), 'primary');
 
 function updatesPart() {
   const problem = h('p', { class: 'bad', role: 'alert' });
@@ -1421,7 +1423,7 @@ function updatesPart() {
     h(
       'div',
       { class: 'buttons' },
-      version && action('Update now', () => updates.install(), { kind: 'primary', busy: 'Downloading…', problem }),
+      version && updateButton(),
       action(
         'Check for updates',
         async () => {

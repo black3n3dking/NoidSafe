@@ -4,9 +4,9 @@ import { both, copyButton, h, icon, noid, rows, short, toast } from './ui.js';
 
 export const EXPLORER = 'https://noidexplorer.org';
 
-const VALID = { tx: /^[0-9a-f]{64}$/, address: /^o1[0-9a-z]{20,100}$/ };
+const VALID = { tx: /^[0-9a-f]{64}$/, address: /^o1[0-9a-z]{20,100}$/, token: /^[0-9a-f]{64}$/ };
 
-/** `kind` is 'tx' or 'address'. Nothing when there is no such page, as in the demo. */
+/** `kind` is 'tx', 'address' or 'token'. Nothing when there is no such page, as in the demo. */
 export function explorerLink(kind, id, label = 'View on explorer') {
   if (!VALID[kind].test(id ?? '')) return null;
   return h(

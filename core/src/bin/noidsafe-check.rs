@@ -1,26 +1,41 @@
 //! Test helper: verifies finished transactions exactly as a node would, for the stand-in network in app/test/chain.js.
 //! Each input line is "<height> <intent hex>"; each output line is the transaction as JSON, or {"error": ...}.
+use noid_gkr::wallet_authorization::{verify_native_asset_authorization, WalletAuthorizationBundle};
 use noid_tx::{
     experimental_object::{ObjectIntent, ObjectOpening, INTENT_MAGIC},
-    PagedSpendIntent,
+    native_assets::wire::NativeIntent,
+    OwnerAuthorizationVersion, PagedSpendIntent, TxPage,
 };
 use std::io::{BufRead, Write};
-fn check(line: &str) -> Result<serde_json::Value, String> {
-    let (height, intent) = line.split_once(' ').ok_or("bad line")?;
-    let (height, bytes) =
-        (height.parse::<u64>().map_err(|e| e.to_string())?, hex::decode(intent).map_err(|e| e.to_string())?);
-    let txid = noidsafe_core::verify(&bytes, height)?;
-    let (pages, opening) = if bytes.starts_with(INTENT_MAGIC) {
-        let i = ObjectIntent::from_bytes(&bytes).map_err(|e| e.to_string())?;
-        (i.spend.pages, Some(i.opening))
-    } else {
-        (PagedSpendIntent::from_bytes(&bytes).map_err(|e| e.to_string())?.pages, None)
-    };
+/// A token transfer.
+fn token(intent: NativeIntent, height: u64) -> Result<serde_json::Value, String> {
+    let chain = intent.validate_structure().map_err(|e| e.to_string())?.chain;
+    let bundle =
+        WalletAuthorizationBundle::from_bytes(&intent.authorization_bytes).map_err(|e| e.to_string())?;
+    let facts = intent.checked(chain, height).map_err(|e| e.to_string())?;
+    verify_native_asset_authorization(&intent, chain, height, &bundle, OwnerAuthorizationVersion::V4)
+        .map_err(|e| e.to_string())?;
+    let (inputs, outputs) = coins(&intent.pages[1..]);
+    Ok(serde_json::json!({
+        "txid": hex::encode(facts.pages.logical_txid.0),
+        "owner": facts.pages.authority.to_bech32(),
+        "fee": facts.pages.fee,
+        "anchor": hex::encode(facts.pages.epoch_anchor),
+        "chain": hex::encode(chain),
+        "token": true,
+        "inputs": inputs,
+        "outputs": outputs,
+        "call": null,
+    }))
+}
+type Coins = Vec<serde_json::Value>;
+fn coins(pages: &[TxPage]) -> (Coins, Coins) {
     let (mut inputs, mut outputs) = (vec![], vec![]);
-    for p in &pages {
+    for p in pages {
         inputs.extend(p.body.live_inputs().map(|(_, i)| {
             serde_json::json!({
                 "slot": i.slot_index,
+                "root": p.body.input_owner.to_bech32(),
                 "creation_id": i.creation_id.to_string(),
                 "amount": i.amount,
             })
@@ -33,6 +48,23 @@ fn check(line: &str) -> Result<serde_json::Value, String> {
             })
         }));
     }
+    (inputs, outputs)
+}
+fn check(line: &str) -> Result<serde_json::Value, String> {
+    let (height, intent) = line.split_once(' ').ok_or("bad line")?;
+    let (height, bytes) =
+        (height.parse::<u64>().map_err(|e| e.to_string())?, hex::decode(intent).map_err(|e| e.to_string())?);
+    if let Ok(i) = NativeIntent::from_bytes(&bytes) {
+        return token(i, height);
+    }
+    let txid = noidsafe_core::verify(&bytes, height)?;
+    let (pages, opening) = if bytes.starts_with(INTENT_MAGIC) {
+        let i = ObjectIntent::from_bytes(&bytes).map_err(|e| e.to_string())?;
+        (i.spend.pages, Some(i.opening))
+    } else {
+        (PagedSpendIntent::from_bytes(&bytes).map_err(|e| e.to_string())?.pages, None)
+    };
+    let (inputs, outputs) = coins(&pages);
     let next = match &opening {
         Some(o) => {
             let c = o.check_call(&pages[0], height).map_err(|e| e.to_string())?;

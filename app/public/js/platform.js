@@ -216,10 +216,15 @@ const phoneFetch = (url, { method = 'GET', body = '' } = {}) =>
   askPhone((id) => phone.ask(id, url, method === 'POST' ? body : null));
 if (phone) globalThis.noidSafeAnswer = (id, status, text) => open.get(id)?.(status, text);
 
+/** Our server passes updates on, often much faster than the original source. Not for whoever does without our server. The signature decides, not the way. */
+const near = () => (remote ? SERVER : '');
+
 /** What the installed apps do outside the page to update themselves. The website is always the newest version. */
 export const updater = desktop
   ? {
       check: () => native.invoke('update_check'),
+      start: () => native.invoke('update_start', { server: near() }),
+      state: () => native.invoke('update_state'),
       install: () =>
         native.invoke('update_install').catch((e) => {
           throw new Error(String(e));
@@ -228,10 +233,9 @@ export const updater = desktop
   : phone
     ? {
         check: async () => (await askPhone((id) => phone.latest(id))).text(),
-        install: async () => {
-          const r = await askPhone((id) => phone.update(id));
-          if (!r.ok) throw new Error(await r.text());
-        },
+        start: async () => phone.updateStart(near()),
+        state: async () => JSON.parse(phone.updateState()),
+        install: async () => phone.updateInstall(),
       }
     : null;
 

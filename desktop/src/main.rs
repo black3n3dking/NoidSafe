@@ -3,6 +3,7 @@
 //! the app's own window, kept in this process while the wallet is open, and never sent anywhere.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod camera;
+mod update;
 use serde_json::{json, Value};
 use std::{
     net::TcpListener,
@@ -15,7 +16,6 @@ use std::{
     time::Duration,
 };
 use tauri::{Manager, RunEvent, State};
-use tauri_plugin_updater::UpdaterExt;
 use zeroize::{Zeroize, Zeroizing};
 
 const PUBLIC: [&str; 2] = ["https://rpc1.no1dwallet.tech", "https://rpc2.no1dwallet.tech"];
@@ -286,32 +286,9 @@ fn restart(app: tauri::AppHandle) {
     app.restart()
 }
 
-/// The newest version on GitHub, or nothing when this is the newest.
-#[tauri::command]
-async fn update_check(app: tauri::AppHandle) -> Result<Option<String>, String> {
-    let updater = app.updater().map_err(|e| e.to_string())?;
-    let found = tokio::time::timeout(Duration::from_secs(20), updater.check()).await;
-    Ok(found.map_err(|_| "No answer.")?.map_err(|e| e.to_string())?.map(|u| u.version))
-}
-
-/// Loads the newest version and installs it. A file that is not signed with our update key is refused before anything else happens.
-#[tauri::command]
-async fn update_install(app: tauri::AppHandle) -> Result<(), String> {
-    use tauri_plugin_updater::Error::*;
-    let away = "The update could not be loaded. Check your internet connection and try again.";
-    let updater = app.updater().map_err(|e| e.to_string())?;
-    let update = updater.check().await.map_err(|_| away)?.ok_or("This is the newest version.")?;
-    let file = update.download(|_, _| {}, || {}).await.map_err(|e| match e {
-        Minisign(_) | SignatureUtf8(_) | Base64(_) | SignedVersionMismatch { .. } | MissingSignedVersion => {
-            "The new version is not signed by NoidSafe, so it was thrown away."
-        }
-        _ => away,
-    })?;
+/// Forgets the open key.
+fn close_wallet(app: &tauri::AppHandle) {
     *app.state::<Key>().0.lock().unwrap() = None;
-    let handle = app.clone();
-    tauri::async_runtime::spawn_blocking(move || stop_node(&handle)).await.map_err(|e| e.to_string())?;
-    update.install(file).map_err(|_| "The update could not be installed. Start NoidSafe again.".into())
-    // closes the app
 }
 
 /// Opens our email address, the network's help page or the exchange. The page can only choose between these.
@@ -334,7 +311,7 @@ fn open_help(page: &str) -> Result<(), String> {
 #[tauri::command]
 fn open_explorer(kind: &str, id: &str) -> Result<(), String> {
     let known = match kind {
-        "tx" => id.len() == 64 && id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')),
+        "tx" | "token" => id.len() == 64 && id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')),
         "address" => {
             id.starts_with("o1")
                 && id.len() <= 102
@@ -565,6 +542,7 @@ fn main() {
             id: AtomicU64::new(1),
             public: AtomicU64::new(0),
         })
+        .manage(update::Updating::default())
         .setup(|app| {
             let node = start_node(app);
             app.manage(node);
@@ -581,8 +559,10 @@ fn main() {
             node_switch,
             node_alone,
             restart,
-            update_check,
-            update_install,
+            update::update_check,
+            update::update_start,
+            update::update_state,
+            update::update_install,
             open_help,
             open_explorer,
             private_screen,

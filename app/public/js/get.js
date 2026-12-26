@@ -1,6 +1,7 @@
 // Where to get the Windows and Android apps, and a check that a download is exactly the file we published.
 import { DOWNLOADS } from './downloads.js';
 import { published } from './fingerprint.js';
+import { openDownload } from './loading.js';
 import { installed } from './platform.js';
 import { action, backTitle, card, copyButton, h, icon } from './ui.js';
 
@@ -43,6 +44,14 @@ function appCard({ id, name, text, note }) {
           href: download(file),
           rel: 'noreferrer',
           'aria-label': `Download for ${name}`,
+          // Browsers on phones sometimes call a broken download finished. So the page loads it in pieces, and checks it.
+          onclick:
+            id !== 'windows' &&
+            !installed &&
+            ((e) => {
+              e.preventDefault();
+              openDownload(file, download(file));
+            }),
         },
         icon('download'),
         'Download',
