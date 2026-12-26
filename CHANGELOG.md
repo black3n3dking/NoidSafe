@@ -1,5 +1,19 @@
 # Changelog
 
+## 2.4.2 (26 December 2026)
+
+### Added
+
+- Tokens you receive appear under Transactions, with the sender and the amount.
+
+### Fixed
+
+- NOID you receive in the wallet links to its exact transaction, and shows who sent it.
+
+### Changed
+
+- Transaction details say “Transaction hash”, as other wallets do.
+
 ## 2.4.1 (26 December 2026)
 
 New rules for new safes. Nobody can change a safe, so safes made before keep their rules, and the app handles both. Update the app on every device before you make a new safe: older versions cannot open safes with the new rules.

@@ -14,7 +14,7 @@ import { download } from './downloads.js';
 const memory = { best: 0, price: null, triedAt: 0, gotAt: 0 }; // lasts as long as Cloudflare keeps this copy of the Worker
 
 const UNIT = 16 * 1024; // what somebody stores is counted in pieces of this size
-const COSTLY = new Set(['walletWatchObject', 'prepareNativeIntent']); // questions that are much work for a node
+const COSTLY = { walletWatchObject: 1, prepareNativeIntent: 1, received: 20 }; // much work for others, and how much
 
 const refuse = (status, message) => {
   throw Object.assign(new Error(message), { status });
@@ -73,7 +73,11 @@ export function worker(module, { repository = REPOSITORY, apps = DOWNLOADS } = {
     const calls = JSON.parse(new TextDecoder().decode(await read(request, MAX_RPC)));
     if (!Array.isArray(calls) || !calls.length || calls.length > MAX_CALLS) refuse(400, 'Bad request.');
     await allowed(env.READS, who, Math.ceil(calls.length / 8) - 1); // the first eight are paid for already
-    await allowed(env.COSTLY, who, calls.filter((c) => COSTLY.has(c?.method)).length);
+    await allowed(
+      env.COSTLY,
+      who,
+      calls.reduce((n, c) => n + (Object.hasOwn(COSTLY, c?.method) ? COSTLY[c.method] : 0), 0),
+    );
     const { call } = createGateway({ nodeUrls: env.NOID_RPC.split(','), shared: false, memory });
     return Promise.all(calls.map((c) => call(c, who)));
   }

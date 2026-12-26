@@ -89,7 +89,8 @@ export function createServer({
   const files = new Map();
   const line = [];
   const plans = limiter(limits.plans ?? 40, limits.plansPerSecond ?? 0.2);
-  const { call } = createGateway({ nodeUrls, timeout, reuse, watches, plans });
+  const received = limiter(limits.received ?? 20, limits.receivedPerSecond ?? 0.1);
+  const { call } = createGateway({ nodeUrls, timeout, reuse, watches, plans, lists: received });
 
   let proving = 0;
 

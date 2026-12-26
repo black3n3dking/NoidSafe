@@ -1768,10 +1768,31 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
   const title = (a) => (a.kind === 'sent' ? `To ${app.isSafe(a.to) ? 'safe ' : ''}${app.nameOf(a.to)}` : 'Received');
   const sum = (a) =>
     a.token
-      ? `-${units(a.token.units)} ${a.token.symbol ? tokenName(a.token) : 'tokens'}`
+      ? `${a.kind === 'sent' ? '-' : '+'}${units(a.token.units)} ${a.token.symbol ? tokenName(a.token) : 'tokens'}`
       : `${a.kind === 'sent' ? '-' : '+'}${noid(a.amount)}`;
 
+  /* Asked at most once a minute for each account, because it is a question to somebody else's website. */
+  const askedAt = new Map();
+  function lookUp() {
+    const { active } = app.status();
+    if (app.demo() || !active || Date.now() - (askedAt.get(active) ?? 0) < 60_000) return;
+    askedAt.set(active, Date.now());
+    const here = location.pathname;
+    const still = () => location.pathname === here && app.status().active === active;
+    // A moment later, so that no other question has to wait for this answer. If it fails, the list stays as it is.
+    setTimeout(async () => {
+      const news =
+        still() &&
+        (await app
+          .net()
+          .rpc('walletReceived')
+          .catch(() => false));
+      if (news && still()) app.route();
+    }, 500);
+  }
+
   function activityCard() {
+    lookUp();
     const list = activity();
     return (
       list.length > 0 &&
@@ -1799,6 +1820,7 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
   }
 
   function transactionsPage() {
+    lookUp();
     const { active } = app.status();
     const days = new Map();
 
@@ -1864,7 +1886,7 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
             block: a.status === 'done' && a.height,
             txid: a.txid,
             name: app.nameOf,
-            // Which transaction brought the money is not known here, but the explorer lists all of an address.
+            // Until it is known which transaction brought the money, the explorer's list of the address has it.
             link: a.txid ? known && explorerLink('tx', a.txid) : explorerLink('address', a.address),
           }),
           h(

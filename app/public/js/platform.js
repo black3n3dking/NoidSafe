@@ -284,7 +284,7 @@ const nodes =
   phone && (insideNode && insideNode.on() ? insideOnly() : phoneNodes(ownNode.get() ? [ownNode.get()] : PUBLIC));
 const phoneGateway = phone && (remote ? withBackup(remote, nodes) : nodes);
 
-export const gateway = !desktop
+const network = !desktop
   ? phoneGateway || remote
   : (method, params = []) =>
       !remote
@@ -300,6 +300,12 @@ export const gateway = !desktop
                 () => remote(method, params),
                 () => local(method, params),
               );
+/** What an address received is a slow question that a node cannot answer. So the built-in node is not asked, and a late answer does not
+ *  count as a server that is gone. */
+export const gateway = (method, params = []) => {
+  if (method !== 'received' || !remote) return network(method, params);
+  return nodes ? remote(method, params).catch(() => nodes(method, params)) : remote(method, params);
+};
 /** Refuses a block number that fits neither the built-in node nor the clock. */
 export const checkHeight = heightCheck(desktop ? () => native.invoke('own_height').catch(() => null) : undefined);
 /** The server that keeps the encrypted lists. None while the app does without our server. */

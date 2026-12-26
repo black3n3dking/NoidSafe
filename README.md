@@ -73,7 +73,7 @@ Open the address it prints, choose **Continue as guest**, then **Try the demo**.
 | Variable | Meaning |
 | --- | --- |
 | `NOID_RPC` | Comma-separated list of Parano1d nodes. By default, a node on the same computer. Public nodes work, but keep no history of safes and list no tokens |
-| `NOIDSAFE_EXPLORER_URL` | Block explorer that is asked for the tokens of an address when the node lists none. `https://noidexplorer.org/api/v1` by default. Empty asks none |
+| `NOIDSAFE_EXPLORER_URL` | Block explorer that is asked which tokens an address holds and what it received. `https://noidexplorer.org/api/v1` by default. Empty asks none |
 | `NOIDSAFE_DATA` | Folder for the encrypted lists, `app/data` by default. `none` keeps none |
 
 ## Build the apps

@@ -1,5 +1,6 @@
 // NoidSafe's own wallet. It picks coins, builds transactions and signs them on this device. The server only relays public
 // blockchain data and runs the heavy proving step on a masked job, so it never learns a key and cannot change a payment.
+import { isAddress } from './address.js';
 import { contractAddress, decodeOpening } from './contract.js';
 import { resetSlots, trailFee, trailSlots } from './safe.js';
 
@@ -43,6 +44,7 @@ const epoch = (height) => Math.floor(height / EPOCH); // a transaction only fits
 
 const BLOCK = 30_000; // milliseconds
 const PLACES = 8; // free places on the blockchain kept for payments without internet
+const MOST_TOKENS = 100; // tokens received that are listed, so that nobody can bury real payments under worthless ones
 const PURSE = 64; // coins remembered for them
 
 export const emptyBook = () => ({ accounts: [], active: 0, pending: [], past: [], news: [], activity: [], known: {} });
@@ -181,7 +183,7 @@ export function walletTransport({ gateway, prove, signer, book, unlock, keep = n
       x.news ??= [];
 
       const write = (p, r) => {
-        x.activity = x.activity.filter((a) => a.txid !== p.txid); // it may have been called expired before
+        x.activity = x.activity.filter((a) => a.txid !== p.txid || a.kind === 'received'); // it may have been called expired before
         x.activity.unshift({
           token: p.token,
           kind: 'sent',
@@ -241,6 +243,60 @@ export function walletTransport({ gateway, prove, signer, book, unlock, keep = n
       coins: coins.filter((c) => !busy.has(keyOf(c))),
       total: coins.reduce((n, c) => n + c.amount, 0) - leaving,
     };
+  }
+
+  /** Which transactions brought the money, and the tokens that arrived. Only a block explorer knows. Its answer is shown, but nothing
+   *  is ever paid because of it. True if there is something new to show. */
+  async function received() {
+    const { address } = me();
+    const list = await gateway('received', [address]);
+    const real = (t) =>
+      /^[0-9a-f]{64}$/.test(t.txid) &&
+      Number.isSafeInteger(t.height) &&
+      t.height > 0 &&
+      t.height <= list.height &&
+      (t.from === null || isAddress(t.from));
+    let news = false;
+
+    change((x) => {
+      const mine = x.activity.filter((a) => a.kind === 'received' && a.address === address);
+      const used = new Set(mine.map((a) => a.txid));
+
+      // The newest payment of the same amount that was there when the money was noticed.
+      for (const a of mine) {
+        if (a.txid || a.height > list.height) continue; // the explorer may not have read that far
+        const [t] = list.noid
+          .filter((t) => real(t) && t.amount === a.amount && t.height <= a.height && !used.has(t.txid))
+          .sort((p, q) => q.height - p.height);
+        if (!t) continue;
+        used.add(t.txid);
+        Object.assign(a, { txid: t.txid, height: t.height, from: t.from });
+        news = true;
+      }
+
+      const tokens = list.token
+        .filter((t) => real(t) && /^[0-9a-f]{64}$/.test(t.asset) && /^[1-9]\d{0,29}$/.test(t.units))
+        .sort((p, q) => q.height - p.height)
+        .slice(0, MOST_TOKENS);
+
+      for (const t of tokens) {
+        if (mine.some((a) => a.txid === t.txid && a.token?.asset === t.asset)) continue;
+        const token = { asset: t.asset, units: t.units, symbol: t.symbol ? String(t.symbol).slice(0, 20) : null };
+        const { txid, height, from } = t;
+        const entry = { kind: 'received', token, amount: 0, address, from, txid, height, status: 'done' };
+        if (x.activity.length >= 300 && x.activity.every((a) => a.height >= height)) continue; // older than all that is kept
+        x.activity.push(entry);
+        mine.push(entry);
+        news = true;
+      }
+      if (!news) return;
+      let room = MOST_TOKENS;
+      x.activity = x.activity
+        .sort((a, b) => b.height - a.height)
+        .filter((a) => a.kind === 'sent' || !a.token || a.address !== address || room-- > 0)
+        .slice(0, 300);
+    });
+    return news;
   }
 
   /** Tokens on the active account. Every record is checked against its own commitment, so a server cannot invent one. */
@@ -817,6 +873,7 @@ export function walletTransport({ gateway, prove, signer, book, unlock, keep = n
     },
     walletIntroduce: introduce,
     walletTokens: tokens,
+    walletReceived: received,
     walletPreviewToken: previewToken,
     walletPayToken: async (txid) => {
       await send(txid);

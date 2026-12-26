@@ -52,11 +52,11 @@ export function txDetails({ status, date, from, to, amount, fee, block, txid, na
       to && ['To', who(to)],
       ['Amount', typeof amount === 'number' ? both(amount, 6) : amount],
       fee != null && ['Network fee', noid(fee, 6)],
-      block && ['Block', block.toLocaleString('en-US')],
       txid && [
-        'Transaction ID',
-        h('span', { class: 'mono' }, `${txid.slice(0, 10)}…${txid.slice(-6)} `, copyButton(txid, 'Transaction ID')),
+        'Transaction hash',
+        h('span', { class: 'mono' }, `${txid.slice(0, 10)}…${txid.slice(-6)} `, copyButton(txid, 'Transaction hash')),
       ],
+      block && ['Block', block.toLocaleString('en-US')],
     ]),
     link,
   );

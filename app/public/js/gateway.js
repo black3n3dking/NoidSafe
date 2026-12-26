@@ -33,6 +33,7 @@ const PRICE =
 const MEDIA = env.NOIDSAFE_MEDIA_URL ?? 'https://tradedata.parano1d.org';
 const EXPLORER = env.NOIDSAFE_EXPLORER_URL ?? 'https://noidexplorer.org/api/v1';
 const HOUR = 3_600_000;
+const TXID = /^[0-9a-f]{64}$/;
 
 const MOST = 8 << 20; // bytes of one answer
 
@@ -56,7 +57,7 @@ async function limited(r) {
 }
 
 /**
- * Answers the app's questions. nodeUrls: tried in order. watches and plans: may this visitor do one more of these?
+ * Answers the app's questions. nodeUrls: tried in order. watches, plans and lists: may this visitor do one more of these?
  * Visitors share answers, so one gateway serves them all. On Cloudflare each request needs its own, because one request may not
  * wait there for what another one started: then `shared` is false, and only finished answers in `memory` are kept.
  */
@@ -66,6 +67,7 @@ export function createGateway({
   reuse = 1000,
   watches = () => true,
   plans = () => true,
+  lists = () => true,
   shared = true,
   explorer = EXPLORER,
   fetcher = (...a) => fetch(...a),
@@ -182,6 +184,52 @@ export function createGateway({
     }
   }
 
+  async function look(path) {
+    const r = await fetcher(`${explorer}${path}`, { signal: AbortSignal.timeout(8000), redirect: 'manual' });
+    return JSON.parse(r.ok ? await limited(r) : '');
+  }
+
+  /** What an address received lately, and in which transactions, from the block explorer. Nodes keep no such list. */
+  async function received([address]) {
+    const none = { error: 'This server cannot list what an address received.', code: 'unsupported' };
+    if (!explorer) return none;
+    if (!isAddress(address)) return { error: 'Bad request.' };
+    try {
+      // First how far the explorer has read, then the lists, so they never lack a payment below `height`.
+      const { as_of_height: height, tokens } = await look(`/native/holdings/${address}`);
+      const held = tokens.filter((t) => TXID.test(t.asset_id)).slice(0, 20);
+
+      const [{ transactions }, ...moves] = await Promise.all([
+        look(`/address/${address}?page_size=100`),
+        // An explorer page about an address leaves its tokens out, so each token is asked for its own transfers.
+        ...held.map((t) => look(`/native/asset/${t.asset_id}/transfers?limit=100`).catch(() => ({ transfers: [] }))),
+      ]);
+
+      const noid = transactions
+        .filter((t) => TXID.test(t.txid) && /^[1-9]\d{0,15}$/.test(t.address_delta_micronoid))
+        .map((t) => ({
+          txid: t.txid,
+          height: t.height,
+          from: t.coinbase ? null : t.input_owner,
+          amount: Number(t.address_delta_micronoid),
+        }));
+
+      const token = held.flatMap((asset, i) =>
+        (moves[i].transfers ?? []).flatMap((t) => {
+          if (t.kind !== 'transfer' || t.from === address || !TXID.test(t.txid)) return [];
+          const units = t.to.filter((x) => x.owner === address).reduce((n, x) => n + BigInt(x.units), 0n);
+          const symbol = String(asset.media?.symbol ?? '').slice(0, 20) || null;
+          return units > 0n
+            ? [{ txid: t.txid, height: t.height, from: t.from, asset: asset.asset_id, units: String(units), symbol }]
+            : [];
+        }),
+      );
+      return { result: { height, noid, token } };
+    } catch {
+      return none;
+    }
+  }
+
   async function plan([owner, request]) {
     if (request?.action !== 'transfer_token' || typeof owner !== 'string')
       return { error: 'NoidSafe does not use that method.' };
@@ -192,6 +240,8 @@ export function createGateway({
     if (c?.method === 'price') return usd();
     if (c?.method === 'tokenInfo' && Array.isArray(c.params)) return tokenInfo(c.params);
     if (c?.method === 'tokenList' && Array.isArray(c.params)) return tokenList(c.params);
+    if (c?.method === 'received' && Array.isArray(c.params))
+      return lists(who) ? received(c.params) : { error: 'Too many questions at once. Wait a minute.' };
     if (c?.method === 'prepareNativeIntent' && Array.isArray(c.params))
       return plans(who) ? plan(c.params) : { error: 'Too many payments at once. Wait a minute.' };
     const each = EACH.has(c?.method);
