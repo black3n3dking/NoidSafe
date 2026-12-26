@@ -1,6 +1,7 @@
 // Which questions about the blockchain NoidSafe asks a node, and how. The server and the Cloudflare Worker use this for their
 // visitors. The Android app uses it itself when it talks to a node directly.
 import { isAddress } from './address.js';
+import { believable } from './clock.js';
 
 // Public blockchain reads, plus sending something that is already signed. Nothing here can reach the node's own wallet.
 // Visitors who ask the same thing at the same moment share one answer. "tip" answers may also be reused for a second.
@@ -35,6 +36,10 @@ const EXPLORER = env.NOIDSAFE_EXPLORER_URL ?? 'https://noidexplorer.org/api/v1';
 const HOUR = 3_600_000;
 const TXID = /^[0-9a-f]{64}$/;
 
+const BEHIND = 3; // blocks. A node that lacks more than that no longer follows the network
+const LOOK = 15_000; // how long it is known which nodes keep up
+const HURRY = 8_000; // for one node, when there is another to ask
+
 const MOST = 8 << 20; // bytes of one answer
 const MOST_PICTURE = 400_000;
 
@@ -61,6 +66,7 @@ async function limited(r) {
  * Answers the app's questions. nodeUrls: tried in order. watches, plans and lists: may this visitor do one more of these?
  * Visitors share answers, so one gateway serves them all. On Cloudflare each request needs its own, because one request may not
  * wait there for what another one started: then `shared` is false, and only finished answers in `memory` are kept.
+ * `memory` also holds the last height of each node.
  */
 export function createGateway({
   nodeUrls,
@@ -78,14 +84,18 @@ export function createGateway({
   const names = new Map();
   const watched = new Set(); // opening a safe again costs nothing
 
+  const several = nodeUrls.length > 1;
+  const patience = several ? Math.min(timeout, HURRY) : timeout;
+
   let id = 0;
   let asking = null;
+  let looking = null;
 
-  async function ask(url, method, params) {
+  async function ask(url, method, params, wait = patience) {
     const r = await fetcher(url, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      signal: AbortSignal.timeout(timeout),
+      signal: AbortSignal.timeout(wait),
       body: JSON.stringify({ jsonrpc: '2.0', id: ++id, method: `paranoid_${method}`, params }),
     });
 
@@ -93,20 +103,80 @@ export function createGateway({
     return JSON.parse((await limited(r)).replace(/"creation_id":\s*(\d+)/g, '"creation_id":"$1"'));
   }
 
+  /* A node can stop following the network and still answer. It then knows nothing of a payment that was confirmed long ago, and a new
+     payment handed to it goes nowhere. So the nodes are compared every few seconds, and one that is behind is not asked. */
+  async function compare() {
+    const tips = nodeUrls.map(() => null);
+    const all = nodeUrls.map(async (url, i) => {
+      const tip = Number((await ask(url, 'getContractProtocol', [], 3000)).result?.tip_height);
+      if (!Number.isSafeInteger(tip)) throw new Error('No height.');
+      tips[i] = tip;
+      if (!believable(tip)) throw new Error('Not the height of now.');
+    });
+    // One that hangs holds up nobody for long.
+    await Promise.any(all).catch(() => {});
+    await Promise.race([Promise.allSettled(all), new Promise((r) => setTimeout(r, 700))]);
+
+    // One that did not answer now may still be known to be behind.
+    const before = memory.tips ?? [];
+    memory.tips = tips.map((tip, i) => tip ?? before[i] ?? null);
+    memory.lookedAt = Date.now();
+  }
+
+  /** The nodes that keep up with the network, the one that answered last first. */
+  async function following() {
+    if (several && Date.now() - (memory.lookedAt ?? 0) >= LOOK)
+      await (looking ??= compare().finally(() => (looking = null)));
+    const tips = memory.tips ?? [];
+    const order = nodeUrls.map((_, i) => (memory.best + i) % nodeUrls.length);
+    const possible = tips.filter((t) => t != null && believable(t));
+    if (!possible.length) return order;
+    const newest = Math.max(...possible);
+    return order.filter((i) => tips[i] == null || (tips[i] <= newest && newest - tips[i] <= BEHIND));
+  }
+
+  const saysNo = (a) => a.error && String(a.error.data ?? a.error.message ?? 'unknown error');
+
+  /** Every node that keeps up gets the payment, so that it does not depend on one of them to pass it on. */
+  async function submit(params) {
+    const nodes = await following();
+    if (nodes.length < 2) return relay('submitTxIntent', params);
+
+    const answers = [];
+    const all = nodes.map(async (at, i) => {
+      answers[i] = await ask(nodeUrls[at], 'submitTxIntent', params);
+      if (answers[i].error) throw new Error('Refused.');
+    });
+    await Promise.any(all).catch(() => {});
+    await Promise.race([Promise.allSettled(all), new Promise((r) => setTimeout(r, 1500))]);
+
+    const heard = answers.filter((a) => a && !/rate limit/i.test(saysNo(a) || ''));
+    const yes = heard.find((a) => !a.error);
+    if (yes) return { result: yes.result };
+    const no = heard.map(saysNo);
+    if (no.length)
+      return { error: `The network said: ${(no.find((t) => /already admitted/i.test(t)) ?? no[0]).slice(0, 300)}` };
+    return relay('submitTxIntent', params);
+  }
+
   async function relay(method, params) {
+    const nodes = await following();
     const tries = nodeUrls.length * 2;
     for (let i = 0; i < tries; i++) {
-      const at = (memory.best + i) % nodeUrls.length;
+      const at = nodes[i % nodes.length];
       let answer;
+      const began = Date.now();
       try {
         answer = await ask(nodeUrls[at], method, params);
       } catch {
-        if (i + 1 >= nodeUrls.length) break;
+        // An idle connection may have been closed just now. That shows at once, and a second try opens a new one.
+        const dropped = i === 0 && Date.now() - began < 1000;
+        if (i + 1 >= nodeUrls.length && !dropped) break;
         continue;
       }
-      const text = answer.error && String(answer.error.data ?? answer.error.message ?? 'unknown error');
+      const text = saysNo(answer);
       if (/rate limit/i.test(text ?? '') && i + 1 < tries) {
-        if (i + 1 >= nodeUrls.length) await new Promise((r) => setTimeout(r, 600)); // the others had no time either
+        if (i + 1 >= nodes.length) await new Promise((r) => setTimeout(r, 600)); // the others had no time either
         continue;
       }
       memory.best = at;
@@ -339,7 +409,7 @@ export function createGateway({
     const safe = c.method === 'walletWatchObject' && key;
     if (safe && !watched.has(safe) && !watches(who))
       return { error: 'Too many safes were opened at once. Try again in a few minutes.' };
-    const answer = relay(c.method, c.params);
+    const answer = c.method === 'submitTxIntent' ? submit(c.params) : relay(c.method, c.params);
     if (safe && shared)
       answer.then((a) => {
         if (a.error) return;

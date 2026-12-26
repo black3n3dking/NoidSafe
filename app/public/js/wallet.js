@@ -138,24 +138,40 @@ export function walletTransport({ gateway, prove, signer, book, unlock, keep = n
     const live = new Set(coins.map(keyOf));
     const slots = new Set(coins.map((c) => c.slot));
     const before = state();
+    // It answers, but no longer follows the network: what it says about money is old.
+    if (before.near && now() - before.near.at < 3_600_000 && height < before.near.height - 3)
+      throw Object.assign(new Error('The server is behind the network. Try again in a minute.'), { offline: true });
     const mine = before.pending.filter((p) => p.from === address);
     const gone = (p) => !p.call && !p.inputs.some((i) => live.has(i));
     const changed = (p) => (p.own ?? []).some((slot) => slots.has(slot));
 
+    /** Without change, for example after sending everything, the money at the place it was sent to proves it. */
+    const landed = async (p) => {
+      if (p.put == null) return false;
+      const there = await gateway('getSlot', [p.put]);
+      return !there.empty && there.owner === p.to && num(there.value) === p.amount;
+    };
+
+    const took = new Map(); // did the network take it, as far as it said
     const outcome = new Map(
       await Promise.all(
         mine.map(async (p) => {
           const found = await gateway('getTx', [p.txid]);
           if (found) return [p.txid, { status: 'done', height: num(found.height), found: true }];
           // Its change in our wallet proves it, even after the node has forgotten old transactions.
-          if (gone(p) && changed(p)) return [p.txid, { status: 'done', height }];
+          if (gone(p) && (changed(p) || (await landed(p)))) return [p.txid, { status: 'done', height }];
           if (gone(p)) return [p.txid, surelyOver(p, height) ? { status: 'unsure', height } : null];
           if (p.doubt) return [p.txid, surelyOver(p, height) ? { status: 'over', height } : null];
           if (over(p, height)) return [p.txid, { status: p.call ? 'unknown' : 'expired', height }];
           if (p.offline && !sent.has(p.txid) && keep?.get(p.txid)) sent.set(p.txid, keep.get(p.txid));
           const due = p.offline || height > p.height + 1;
-          if (sent.has(p.txid) && due && !(await gateway('getMempoolEntry', [p.txid])))
-            await gateway('submitTxIntent', [sent.get(p.txid)]).catch(() => {});
+          if (!due || !sent.has(p.txid)) return [p.txid, null];
+          if (await gateway('getMempoolEntry', [p.txid])) took.set(p.txid, true);
+          else
+            await gateway('submitTxIntent', [sent.get(p.txid)]).then(
+              () => took.set(p.txid, true),
+              (e) => !e.offline && !e.busy && took.set(p.txid, /already admitted/i.test(e.message)),
+            );
           return [p.txid, null];
         }),
       ),
@@ -225,6 +241,13 @@ export function walletTransport({ gateway, prove, signer, book, unlock, keep = n
         if (r.status !== 'over' && (!p.call || p.token)) write(p, r);
       }
       for (const p of x.pending) if (p.from === address) p.lost = gone(p);
+      for (const p of x.pending)
+        if (p.offline && took.has(p.txid)) {
+          // A block may take it between two questions, and then it is refused once. Only a second refusal counts.
+          p.refusals = took.get(p.txid) ? 0 : (p.refusals ?? 0) + 1;
+          if (!p.refusals) p.takenAt ??= now();
+          p.taken = !p.refusals || (!!p.taken && p.refusals < 2);
+        }
       for (const { p, found } of lateNews) {
         x.past = x.past.filter((q) => q.txid !== p.txid);
         if (settledNow.some((q) => shares(p, q))) continue;
@@ -614,6 +637,7 @@ export function walletTransport({ gateway, prove, signer, book, unlock, keep = n
         fee,
         inputs: inputs.map(keyOf),
         own: outputs.slice(1).map((o) => o.slot),
+        put: outputs[0].slot,
         ...extra,
       },
     );
@@ -751,13 +775,22 @@ export function walletTransport({ gateway, prove, signer, book, unlock, keep = n
       else
         await gateway('submitTxIntent', [keep.get(p.txid)]).then(
           () => status.set(p.txid, 'sent'),
-          (e) => !e.offline && status.set(p.txid, /already admitted/i.test(e.message) ? 'sent' : 'refused'),
+          (e) => {
+            if (e.offline) return;
+            if (/already admitted/i.test(e.message)) return status.set(p.txid, 'sent');
+            // A block may take it between two questions, and then it is refused once.
+            status.set(p.txid, p.status === 'sent' && !p.doubted ? 'doubted' : 'refused');
+          },
         );
     }
     if (!status.size) return;
     for (const [txid, is] of status) if (['done', 'failed'].includes(is)) keep.drop(txid);
     change((x) => {
-      x.incoming = x.incoming.map((p) => ({ ...p, status: status.get(p.txid) ?? p.status }));
+      x.incoming = x.incoming.map((p) => {
+        const is = status.get(p.txid) ?? p.status;
+        return { ...p, status: is === 'doubted' ? 'sent' : is, doubted: is === 'doubted' };
+      });
+      for (const p of x.incoming) if (p.status === 'sent') p.takenAt ??= now();
       x.incoming = x.incoming.filter((p) => p.status !== 'done'); // from here on it is ordinary money
     });
   }
@@ -987,6 +1020,14 @@ export function walletTransport({ gateway, prove, signer, book, unlock, keep = n
     },
     walletGetBalance: async () => {
       const r = await refresh();
+      // A payment that was signed without internet goes out as well when another account is in use now.
+      const { address } = me();
+      const others = new Set(
+        state()
+          .pending.filter((p) => p.offline && p.from !== address)
+          .map((p) => p.from),
+      );
+      await Promise.allSettled([...others].map((from) => refresh(from)));
       return { balance_micronoid: r.total, spendable_micronoid: r.coins.reduce((n, c) => n + c.amount, 0) };
     },
     walletIntroduce: introduce,

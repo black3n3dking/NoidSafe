@@ -1288,22 +1288,49 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
       .then((bytes) => bytes && takePayment(bytes))
       .catch((e) => toast(e.message));
 
+  /** One line about a payment that is on the screen. It keeps up while the window is open. `look` returns [text, icon, kind]. */
+  function live(look) {
+    const line = h('p', { class: 'notice' });
+    let shown = '';
+    const draw = () => {
+      const [text, sign, kind = ''] = look();
+      if (text === shown) return;
+      shown = text;
+      line.className = `notice ${kind}`;
+      line.replaceChildren(icon(sign), h('span', {}, text));
+    };
+    const step = () => {
+      draw();
+      setTimeout(() => line.isConnected && step(), 1000);
+    };
+    step();
+    return line;
+  }
+
+  const SOON = 'On its way. Usually confirmed in a minute.';
+
   /** Somebody handed over a signed payment. */
   async function takePayment(bytes) {
     try {
       const p = await app.net().rpc('walletAccept', [readPaymentFile(bytes)]);
-      const [title, text, kind] = {
-        done: ['Payment arrived', 'The money is yours.', ''],
-        sent: ['Payment on its way', 'Confirmed in about a minute.', ''],
-        waiting: ['Not confirmed yet', `Not your money yet. Go online before ${clock(p.until)}.`, 'warn'],
-        refused: ['Payment refused', 'Not paid. Do not hand anything over.', 'warn'],
-      }[p.status];
+      const title = p.status === 'done' ? 'Payment arrived' : 'Incoming payment';
+      const look = () => {
+        // One that has arrived is ordinary money, and no longer on this list.
+        const now = p.status === 'done' ? null : (book.read().incoming ?? []).find((x) => x.txid === p.txid);
+        if (!now) return ['Confirmed. The money is yours.', 'check'];
+        if (now.status === 'sent') return [slow(now) ? SLOW : SOON, 'clock'];
+        if (now.status === 'refused') return ['Refused. Do not hand anything over.', 'clock', 'warn'];
+        if (now.status === 'failed') return ['Expired. Not paid.', 'clock', 'warn'];
+        return app.offline()
+          ? [`Not your money yet. Go online before ${clock(p.until)}.`, 'clock', 'warn']
+          : ['Sending…', 'clock'];
+      };
       openDialog(
         title,
         [
           h('p', { class: 'headline num' }, noid(p.amount)),
           h('p', { class: 'muted' }, `From ${app.payerName(p.from)}`),
-          h('p', { class: `notice ${kind}` }, icon(kind ? 'clock' : 'check'), h('span', {}, text)),
+          live(look),
         ],
         button('Done', closeDialog, 'primary'),
       );
@@ -1338,6 +1365,14 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
         h('div', { class: 'qr moving' }, canvas),
         h('p', { class: 'headline num' }, noid(amount, 6)),
         h('p', { class: 'muted' }, `To ${app.nameOf(to)}`),
+        live(() => {
+          const b = book.read();
+          const now = b.pending.find((p) => p.txid === txid);
+          if (now?.taken) return [slow(now) ? SLOW : SOON, 'clock'];
+          if (now) return [signedText(now), 'clock'];
+          const done = b.activity.find((a) => a.txid === txid)?.status === 'done';
+          return done ? ['Confirmed. Paid.', 'check'] : ['Expired. Not paid.', 'clock', 'warn'];
+        }),
       ),
       action('Share file', () => handOver(FILE, file), { lead: 'share' }),
       button('Done', closeDialog, 'primary'),
@@ -1616,11 +1651,11 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
     const b = app.demo() ? emptyBook() : book.read();
     const some = s.total ?? s.balance;
     const waiting = b.pending.filter(
-      (p) => !p.doubt && !p.offline && p.from === s.active && (!p.call || p.token),
+      (p) => !p.doubt && (!p.offline || p.taken) && p.from === s.active && (!p.call || p.token),
     ).length;
 
     const sum = (list) => list.reduce((n, p) => n + p.amount, 0);
-    const signedOnes = sum(b.pending.filter((p) => p.offline && !p.doubt && p.from === s.active));
+    const signedOnes = sum(b.pending.filter((p) => p.offline && !p.taken && !p.doubt && p.from === s.active));
     const promised = sum((b.incoming ?? []).filter((p) => ['waiting', 'refused'].includes(p.status)));
 
     return [
@@ -1897,14 +1932,28 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
     to.focus();
   }
 
+  /* Blocks come every half a minute on average, and now and then after three. */
+  const SLOW = 'Taking longer than usual. Still on its way.';
+  const slow = (p) => Date.now() - (p.takenAt ?? p.at ?? Date.now()) > 4 * 60_000;
+
+  /** A payment that was signed without internet, and that the network does not have yet. */
+  const signedText = (p) => {
+    if (app.offline()) return 'Signed. Waiting for internet.';
+    return p.taken === false ? 'Not accepted yet. Trying again.' : 'Signed. Sending…';
+  };
+
   const TEXT = {
     confirming: 'Confirming…',
-    signed: 'Signed. Waiting for internet.',
-    waiting: 'Not confirmed. Go online.',
     refused: 'Refused. Not paid.',
     failed: 'Expired. Not paid.',
     expired: 'Not sent.',
     unsure: 'Unclear. Ask them.',
+  };
+  const textOf = (a) => {
+    if (a.status === 'signed') return signedText(a);
+    if (a.status === 'waiting') return app.offline() ? 'Not confirmed. Go online.' : 'Sending…';
+    if (a.status === 'confirming' && slow(a)) return 'Taking longer than usual';
+    return TEXT[a.status];
   };
   const BAD = ['expired', 'unsure', 'refused', 'failed'];
   const opened = new Set(); // transactions that stay open when the page is drawn again
@@ -1927,7 +1976,7 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
           ...p,
           kind: 'sent',
           height: null, // the block it was made after, not the one it is in
-          status: p.lost && p.doubt ? 'unsure' : p.offline ? 'signed' : 'confirming',
+          status: p.lost && p.doubt ? 'unsure' : p.offline && !p.taken ? 'signed' : 'confirming',
         })),
       ...b.activity.filter((a) => a.address === s.active),
     ];
@@ -1988,7 +2037,7 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
                 h(
                   'small',
                   { class: BAD.includes(a.status) ? 'bad' : null },
-                  TEXT[a.status] ?? [other(a), app.dayText(a.height)].filter(Boolean).join(' · '),
+                  textOf(a) ?? [other(a), app.dayText(a.height)].filter(Boolean).join(' · '),
                 ),
               ),
               h('strong', { class: 'num' }, sum(a)),
@@ -2044,7 +2093,7 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
         h('span', { class: 'num' }, sum(a)),
         h('span', { class: 'muted hide-small' }, a.status === 'done' && a.height ? app.timeText(a.height) : ''),
         h('span', { class: 'hide-small' }),
-        h('span', { class: `state ${a.status === 'done' ? 'good' : 'warn'}` }, TEXT[a.status] ?? 'Success'),
+        h('span', { class: `state ${a.status === 'done' ? 'good' : 'warn'}` }, textOf(a) ?? 'Success'),
         icon('down'),
       ),
       h(
@@ -2054,7 +2103,7 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
           'div',
           { class: 'stack' },
           txDetails({
-            status: TEXT[a.status] ?? 'Success',
+            status: textOf(a) ?? 'Success',
             date: a.height
               ? `${app.dayText(a.height)}, ${app.timeText(a.height)}`
               : a.at && new Date(a.at).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }),

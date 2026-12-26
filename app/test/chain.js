@@ -188,6 +188,7 @@ export function createChain({ height = 423_000 } = {}) {
     server,
     verify,
     forget,
+    txs,
     mine,
     coins,
     mempool,

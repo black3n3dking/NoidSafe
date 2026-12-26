@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.5.2 (26 December 2026)
+
+### Fixed
+
+- A confirmed payment could look unconfirmed for hours. One of the public nodes had stopped following the network but still answered, and the server kept asking it. Nodes are now compared every 15 seconds, and one that is behind is not asked.
+- A payment of the whole balance is recognised as confirmed, even after the nodes have forgotten it.
+- A payment is handed to every node that keeps up, not only to one.
+- A payment signed without internet goes out as soon as there is a connection, also while its code is on the screen, after a change of accounts, or when the wallet is locked.
+- After such a payment was sent, the payer still read “Waiting for internet”. Both sides now see “On its way” and then “Confirmed”, without closing the window.
+
 ## 2.5.1 (26 December 2026)
 
 ### Changed

@@ -67,6 +67,7 @@ The key is encrypted with your password (AES-256-GCM, with a key from Argon2id: 
 - A signed payment fits only the current stretch of 144 blocks, so it is worthless after 72 minutes at most.
 - A request can contain false network data. Then the payment is invalid and no money moves. The payer's device compares the block number with its clock and with what it saw last, and shows the fee before signing.
 - The payer's own device does not use the same coins again until the payment is settled or over.
+- A signed payment that waits on the device is sent as soon as NoidSafe is open and online, also while the wallet is locked. That needs no key.
 - The payment, as a moving code or a file, holds no key. Whoever gets it can only send that one payment, to the person it names.
 - The camera is used only while a code is being scanned. The pictures never leave the device.
 

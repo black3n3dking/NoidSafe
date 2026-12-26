@@ -784,7 +784,7 @@ const viewKey = (v, x) =>
     x.balance,
     x.total,
     x.addresses.length,
-    mode === 'node' && mine.book.read().pending.length,
+    mode === 'node' && paymentKey(),
     mode === 'node' && !guest() && mine.lists.waiting().map((r) => r.id),
   ]);
 const remember = () => {
@@ -4021,11 +4021,40 @@ window.addEventListener('moved', () => {
 $('dialog').addEventListener('click', (e) => {
   if (e.target === $('dialog')) closeDialog();
 });
+$('dialog').addEventListener('close', () => behind && follow()); // a payment got further while the window was open
 
 /** The wallet and the height of the chain. Without a wallet only the height is asked, and only when there are safes to watch. */
 async function walletStatus() {
   if (!guest()) return recent('status', () => net.status());
   return store.list(mode).length ? { ...NOBODY, height: await recent('height', () => net.height()) } : NOBODY;
+}
+
+/** Is there a payment that still has to reach the network, or a block? */
+const onTheWay = () => {
+  if (mode !== 'node' || !mine.exists()) return false;
+  const { pending, incoming } = mine.book.read();
+  return pending.length > 0 || (incoming ?? []).some((p) => !['done', 'failed'].includes(p.status));
+};
+
+/** Changes when a payment gets further. */
+const paymentKey = () => {
+  const { pending, incoming } = mine.book.read();
+  return JSON.stringify([...pending.map((p) => [p.txid, p.taken]), ...(incoming ?? []).map((p) => [p.txid, p.status])]);
+};
+
+/** Sends what was signed without internet, and looks what became of it, behind whatever is on the screen. That needs no key. */
+let settling = false;
+async function settle() {
+  if (settling || !onTheWay()) return;
+  settling = true;
+  const before = paymentKey();
+  await net.rpc('walletGetBalance').catch(() => {});
+  settling = false;
+  if (mine.exists() && guest()) {
+    const { purse, ...rest } = mine.book.read(); // a locked wallet remembers no coins
+    mine.book.write(rest);
+  }
+  if (paymentKey() !== before) behind = true;
 }
 
 async function follow() {
@@ -4044,7 +4073,8 @@ async function follow() {
     document.querySelector('details.menu[open]') ||
     secretShown()
   )
-    return; // the 24 words stay until the person leaves them
+    return settle(); // the 24 words stay until the person leaves them, and so does the code of a payment
+  if (guest()) await settle(); // locked, but what was signed before still goes out
   const turn = ticket;
   reuse = 0;
   try {
@@ -4150,8 +4180,7 @@ pullToRefresh(refreshable, refresh);
 // Look often while something is being confirmed, and less often otherwise.
 let beat = 0;
 setInterval(() => {
-  if (++beat % 4 === 0 || (safe && confirming()) || (!away() && mode === 'node' && mine.book.read().pending.length))
-    follow();
+  if (++beat % 4 === 0 || (safe && confirming()) || (!away() && onTheWay())) follow();
 }, 3000);
 for (const event of ['online', 'focus'])
   window.addEventListener(event, () => {
@@ -4162,7 +4191,7 @@ for (const event of ['online', 'focus'])
     else route();
   });
 if (!installed && isSecureContext) navigator.serviceWorker?.register('/sw.js').catch(() => {}); // the installed apps already carry their files
-route();
+route().then(() => guest() && settle());
 
 // Last, once the page is there: a payment file that was opened with the Android app.
 onHanded((bytes) => {

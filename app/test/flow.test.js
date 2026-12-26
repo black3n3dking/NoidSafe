@@ -266,7 +266,7 @@ test('the server only relays public methods, and other websites cannot use it', 
   // The first node is down, so the second answers. Twenty visitors asking together cost one question.
   const many = await Promise.all(Array.from({ length: 20 }, () => rpc('getContractProtocol')));
   assert.ok(many.every((x) => x.tip_height === 7));
-  assert.equal(seen.length, 1);
+  assert.equal(seen.length, 2, 'one to compare the nodes, and one for everybody');
   assert.equal((await rpc('getSlotsByOwner', ['o1']))[0].creation_id, '18446744073709551615');
   assert.ok(
     seen.every((s) => s.origin === undefined),

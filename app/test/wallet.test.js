@@ -1,4 +1,5 @@
 // NoidSafe's own wallet against a stand-in network that checks every real proof with the official rules.
+import http from 'node:http';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -35,9 +36,12 @@ const only = process.env.ONLY;
 const run = (name, ...a) => (!only || name.includes(only)) && test(name, ...a);
 const skip = !available && 'build core first: cargo build --release';
 
-async function world(t) {
-  const chain = createChain();
-  const app = createServer({ nodeUrls: [await listen(chain.server)], reuse: 0 });
+/** `before` and `after`: more nodes for the server to ask, around the real one. */
+async function world(t, { height, before = async () => [], after = async () => [] } = {}) {
+  const chain = createChain(height && { height });
+  const node = await listen(chain.server);
+  const nodeUrls = [...(await before(node)), node, ...(await after(node))];
+  const app = createServer({ nodeUrls, reuse: 0 });
   const base = await listen(app);
 
   t.after(() => {
@@ -387,6 +391,152 @@ run('without internet: a request, a signed payment, and whoever is online first 
   b.place.offline = true;
   await assert.rejects(b.rpc('walletAccept', [two.bytes]), /already arrived/);
   assert.deepEqual([b.book().incoming.length, b.kept.size], [0, 0]);
+});
+
+/** A way to `target` that can break off, or stop following the network and still answer, like a public node once did. */
+async function way(t, target) {
+  const state = { mode: 'on', tip: 0, swallowed: 0 };
+  const server = http.createServer(async (req, res) => {
+    let body = '';
+    for await (const c of req) body += c;
+    const { id, method } = JSON.parse(body);
+    const say = (result) => res.end(JSON.stringify({ jsonrpc: '2.0', id, result }));
+    if (state.mode === 'gone') return req.socket.destroy();
+    if (state.mode === 'frozen') {
+      if (method.endsWith('getContractProtocol'))
+        return say({ tip_height: state.tip, runtime_available: true, abi_version: 3 });
+      if (method.endsWith('submitTxIntent')) return (state.swallowed++, say('f'.repeat(64)));
+      if (/getTx|getMempoolEntry/.test(method)) return say(null);
+      if (method.endsWith('getSlotsByOwner')) return say([]);
+    }
+    const r = await fetch(target, { method: 'POST', headers: { 'content-type': 'application/json' }, body });
+    res.end(await r.text());
+  });
+  const url = await listen(server);
+  t.after(() => {
+    server.close();
+    server.closeAllConnections();
+  });
+  return { url, state };
+}
+
+run(
+  'without internet: it arrives although one of the server’s nodes is frozen and the other breaks off',
+  { skip },
+  async (t) => {
+    let good;
+    let frozen;
+    const now = Math.floor(424_000 + (Date.now() - Date.UTC(2026, 11, 24, 9, 23, 28)) / 30_000);
+    const { chain, member } = await world(t, {
+      height: Math.floor(now / 144) * 144 + 2,
+      before: async (node) => {
+        good = await way(t, node);
+        frozen = await way(t, node);
+        frozen.state.mode = 'frozen';
+        return [good.url, frozen.url];
+      },
+    });
+    frozen.state.tip = chain.height() - 312;
+
+    const [a, b] = [await member(), await member()];
+    chain.give(a.address, 10 * NOID);
+    await chain.mine(10);
+    for (const m of [a, b]) await m.net.status();
+
+    // Both are offline. The payment is signed, shown and scanned.
+    a.place.offline = b.place.offline = true;
+    const p = await a.rpc('walletPreviewOffline', [b.address, 6 * NOID, (await b.rpc('walletAsk', [true])).net]);
+    const bytes = await a.rpc('walletSignOffline', [p.txid]);
+    assert.equal((await b.rpc('walletAccept', [bytes])).status, 'waiting');
+    assert.equal(a.book().pending[0].taken, undefined, 'nobody has it yet');
+
+    // The good node breaks off for a moment, just when the payer is back.
+    good.state.mode = 'gone';
+    a.place.offline = false;
+    await a.net.status().catch(() => {});
+    good.state.mode = 'on';
+    await a.net.status();
+    assert.equal(frozen.state.swallowed, 0, 'nothing was handed to the frozen node');
+    assert.equal(chain.mempool.size, 1);
+    assert.equal(a.book().pending[0].taken, true, 'the payer sees that it is on its way');
+
+    b.place.offline = false;
+    await b.net.status();
+    assert.equal(b.book().incoming[0].status, 'sent', 'and so does the receiver');
+    await chain.mine();
+    assert.equal((await b.net.status()).balance, 6 * NOID);
+    await a.net.status();
+    assert.deepEqual([a.book().pending.length, b.book().incoming.length], [0, 0]);
+    assert.equal(a.book().activity[0].status, 'done');
+  },
+);
+
+run(
+  'without internet: a signed payment goes out after a change of accounts, and a refusal is told',
+  { skip },
+  async (t) => {
+    const { chain, member } = await world(t);
+    const [a, b] = [await member(), await member()];
+    chain.give(a.address, 10 * NOID);
+    await chain.mine(10);
+    await a.net.status();
+    await b.net.status();
+    a.place.offline = true;
+    const p = await a.rpc('walletPreviewOffline', [b.address, 6 * NOID, (await b.rpc('walletAsk')).net]);
+    await a.rpc('walletSignOffline', [p.txid]);
+
+    a.book().accounts.push({ index: 1, address: b.address, name: 'Another' });
+    await a.rpc('walletSetActiveAddress', [1]);
+    a.place.offline = false;
+    await a.net.status();
+    assert.equal(chain.mempool.size, 1);
+    assert.equal(a.book().pending[0].taken, true);
+
+    // Something else takes the place that the payment needs, so the network throws it out and refuses it from then on.
+    const { inputs } = a.book().pending[0];
+    chain.mempool.clear();
+    const slot = Number(inputs[0].split(':')[0]);
+    const coin = chain.coins.get(slot);
+    chain.coins.set(slot, { ...coin, value: coin.value + 1 });
+    await a.net.status();
+    assert.equal(a.book().pending[0].taken, true, 'one refusal may only be a block that came in between');
+    await a.net.status();
+    assert.equal(a.book().pending[0].taken, false);
+  },
+);
+
+run('a payment of everything is settled although the node has forgotten it', { skip }, async (t) => {
+  const { chain, member } = await world(t);
+  const [a, b] = [await member(), await member()];
+  chain.give(a.address, 10 * NOID);
+  await chain.mine(10);
+  await a.net.status();
+  await b.net.status();
+  a.place.offline = true;
+  const p = await a.rpc('walletPreviewOffline', [b.address, 'max', (await b.rpc('walletAsk')).net]);
+  await b.rpc('walletAccept', [await a.rpc('walletSignOffline', [p.txid])]);
+  await chain.mine();
+  chain.txs.clear(); // public nodes only remember the last payments
+
+  a.place.offline = false;
+  await a.net.status();
+  assert.deepEqual([a.book().pending.length, a.book().activity[0].status], [0, 'done']);
+  await b.net.status();
+  assert.equal(b.book().incoming.length, 0);
+});
+
+run('a server that fell behind changes nothing in the wallet', { skip }, async (t) => {
+  const { chain, member } = await world(t);
+  const a = await member();
+  chain.give(a.address, 10 * NOID);
+  await chain.mine(10);
+  await a.net.status();
+  const before = structuredClone(a.book());
+  a.book().near.height += 300; // what this device saw a few minutes ago
+  await assert.rejects(a.rpc('walletGetBalance'), (e) => e.offline && /behind the network/.test(e.message));
+  assert.deepEqual(a.book().known, before.known);
+  assert.deepEqual(a.book().activity, before.activity);
+  assert.ok(chain.height());
 });
 
 run('without internet: too late, spent elsewhere, or a false request', { skip }, async (t) => {

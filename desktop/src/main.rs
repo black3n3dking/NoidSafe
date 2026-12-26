@@ -61,6 +61,7 @@ struct Net {
     http: reqwest::Client,
     id: AtomicU64,
     public: AtomicU64,
+    tips: tokio::sync::Mutex<(Option<std::time::Instant>, [Option<u64>; PUBLIC.len()])>, // the last height of each public node
 }
 /// The last market price, and when to ask again.
 struct Price(tokio::sync::Mutex<(Option<std::time::Instant>, Value)>);
@@ -95,6 +96,41 @@ async fn ask(net: &Net, url: &str, method: &str, params: &Value) -> Result<Value
     }
     serde_json::from_slice(&all).map_err(|_| ())
 }
+/// Is this block number possible now? The same rule as in clock.js.
+fn believable(height: u64, now: u64) -> bool {
+    let passed = (now as f64 - 1_798_104_208.0) / 30.0;
+    (height as f64 - 424_000.0 - passed).abs() <= 2.0 * 2880.0 + passed.abs() * 0.01
+}
+/// Which public nodes keep up with the network. One can stop following it and still answer. It then knows nothing of a payment that was
+/// confirmed long ago, and a new payment handed to it goes nowhere.
+fn following(tips: &[Option<u64>], now: u64) -> Vec<usize> {
+    let Some(newest) = tips.iter().flatten().copied().filter(|&t| believable(t, now)).max() else {
+        return (0..tips.len()).collect();
+    };
+    (0..tips.len()).filter(|&i| tips[i].is_none_or(|t| t <= newest && newest - t <= 3)).collect()
+}
+/// The public nodes to ask, compared at most every fifteen seconds.
+async fn public(net: &Net) -> Vec<&'static str> {
+    let mut known = net.tips.lock().await;
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    if known.0.is_none_or(|at| at.elapsed() > Duration::from_secs(15)) {
+        let mut all: futures_util::stream::FuturesUnordered<_> = (0..PUBLIC.len())
+            .map(|i| async move { (i, ask(net, PUBLIC[i], "getContractProtocol", &json!([])).await) })
+            .collect();
+        // One that hangs holds up nobody for long.
+        let mut wait = Duration::from_secs(3);
+        while let Ok(Some((i, answer))) = tokio::time::timeout(wait, futures_util::StreamExt::next(&mut all)).await {
+            if let Some(tip) = answer.ok().and_then(|v| v["result"]["tip_height"].as_u64()) {
+                known.1[i] = Some(tip);
+                if believable(tip, now) {
+                    wait = Duration::from_millis(700);
+                }
+            }
+        }
+        known.0 = Some(std::time::Instant::now());
+    }
+    following(&known.1, now).into_iter().map(|i| PUBLIC[i]).collect()
+}
 async fn call(net: &Net, node: &Node, c: &Value) -> Value {
     let (method, params) = (c["method"].as_str().unwrap_or(""), &c["params"]);
     if !(READS.contains(&method) || HISTORY.contains(&method)) || !params.is_array() {
@@ -108,27 +144,29 @@ async fn call(net: &Net, node: &Node, c: &Value) -> Value {
         return json!({ "error": "The built-in node is still catching up.", "code": "unsupported" });
     }
     let first = net.public.load(Relaxed) as usize;
-    let mut urls = vec![]; // one's own node first, then the public ones
-    if own {
-        urls.push(node.url.as_str())
-    }
-    if !HISTORY.contains(&method) && !node.alone.load(Relaxed) {
-        for i in 0..PUBLIC.len() {
-            urls.push(PUBLIC[(first + i) % PUBLIC.len()])
-        }
-    }
+    // One's own node first, then the public ones. Those are not even compared before it is their turn.
+    let others = if HISTORY.contains(&method) || node.alone.load(Relaxed) { 0 } else { PUBLIC.len() };
+    // Without a node of one's own, every public one gets a payment, so that it does not depend on one of them to pass it on.
+    let to_all = method == "submitTxIntent" && !own;
+    let pause = if to_all { 0 } else { 1000 };
+    let mut refused = None;
     // Ask the first at once and each next one a moment later. The first to answer wins, so a slow or broken node costs about a second.
-    let mut race: futures_util::stream::FuturesUnordered<_> = urls
-        .iter()
-        .enumerate()
-        .map(|(i, url)| async move {
-            tokio::time::sleep(Duration::from_millis(1000 * i as u64)).await;
-            (*url, ask(net, url, method, params).await)
+    let mut race: futures_util::stream::FuturesUnordered<_> = (0..own as usize + others)
+        .map(|i| async move {
+            tokio::time::sleep(Duration::from_millis(pause * i as u64)).await;
+            if own && i == 0 {
+                return (true, ask(net, &node.url, method, params).await);
+            }
+            let (nodes, turn) = (public(net).await, i - own as usize);
+            if turn >= nodes.len() {
+                return (false, Err(()));
+            }
+            (false, ask(net, nodes[(first + turn) % nodes.len()], method, params).await)
         })
         .collect();
-    while let Some((url, answer)) = futures_util::StreamExt::next(&mut race).await {
+    while let Some((mine, answer)) = futures_util::StreamExt::next(&mut race).await {
         let Ok(mut answer) = answer else {
-            if url != node.url {
+            if !mine {
                 net.public.fetch_add(1, Relaxed);
             }
             continue;
@@ -141,10 +179,24 @@ async fn call(net: &Net, node: &Node, c: &Value) -> Value {
                 .chars()
                 .take(300)
                 .collect();
-            return json!({ "error": format!("The network said: {text}") });
+            let said = json!({ "error": format!("The network said: {text}") });
+            if !to_all {
+                return said;
+            }
+            if refused.is_none() || text.contains("already admitted") {
+                refused = Some(said);
+            }
+            continue;
+        }
+        if to_all {
+            let others = async { while futures_util::StreamExt::next(&mut race).await.is_some() {} };
+            let _ = tokio::time::timeout(Duration::from_millis(1500), others).await;
         }
         as_text(&mut answer["result"]);
         return json!({ "result": answer["result"].take() });
+    }
+    if let Some(said) = refused {
+        return said;
     }
     if node.alone.load(Relaxed) {
         return json!({ "error": "Your own node is not ready. See Settings, Network.", "code": "offline" });
@@ -551,6 +603,7 @@ fn main() {
             http: reqwest::Client::builder().timeout(Duration::from_secs(20)).build().expect("network"),
             id: AtomicU64::new(1),
             public: AtomicU64::new(0),
+            tips: Default::default(),
         })
         .manage(update::Updating::default())
         .setup(|app| {
@@ -595,4 +648,28 @@ fn main() {
                 stop_node(app)
             }
         });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_public_node_that_stopped_following_the_network_is_not_asked() {
+        let ask = |a, b| following(&[a, b], 1_798_303_200);
+        assert_eq!(ask(Some(430_677), Some(430_365)), [0]);
+        assert_eq!(ask(Some(430_365), Some(430_677)), [1]);
+        assert_eq!(ask(Some(430_677), Some(430_675)), [0, 1]);
+        assert_eq!(ask(Some(430_677), Some(200_000)), [0]); // stopped months ago
+        assert_eq!(ask(Some(430_677), Some(900_000)), [0]); // not possible yet
+        assert_eq!(ask(Some(430_677), None), [0, 1]); // nothing is known about the second one yet
+        assert_eq!(ask(None, None), [0, 1]);
+    }
+
+    #[test]
+    fn a_height_must_fit_the_time() {
+        assert!(believable(430_677, 1_798_303_200));
+        assert!(!believable(900_000, 1_798_303_200));
+        assert!(!believable(0, 1_798_303_200));
+    }
 }
