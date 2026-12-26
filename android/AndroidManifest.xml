@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="app.noidsafe" android:versionCode="249" android:versionName="2.4.9">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="app.noidsafe" android:versionCode="250" android:versionName="2.5.0">
   <uses-sdk android:minSdkVersion="28" android:targetSdkVersion="36"/>
   <uses-permission android:name="android.permission.INTERNET"/>
   <!-- So that the app knows at once that it is offline. Android does not ask the person about this one. -->

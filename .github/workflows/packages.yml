@@ -1,0 +1,33 @@
+# Compares every third-party package with the public lists of known security problems: each week, and whenever a version changes.
+# It fails if one is known to have a hole.
+name: Packages
+on:
+  schedule:
+    - cron: '17 5 * * 1'
+  push:
+    branches: [main]
+    paths: ['**/Cargo.lock', '**/package-lock.json', .github/workflows/packages.yml]
+  pull_request:
+    paths: ['**/Cargo.lock', '**/package-lock.json', .github/workflows/packages.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  known-problems:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Get cargo-audit, the RustSec tool
+        run: cargo install cargo-audit --version 0.23.0 --locked
+      - name: Wallet core
+        run: cargo audit --file core/Cargo.lock
+      - name: Windows app
+        if: always()
+        run: cargo audit --file desktop/Cargo.lock
+      - name: Build tools of the Windows app
+        if: always()
+        run: npm audit --package-lock-only
+        working-directory: desktop

@@ -1,5 +1,16 @@
 # Changelog
 
+## 2.5.0 (26 December 2026)
+
+### Changed
+
+- The password now locks the wallet with Argon2id, which makes guessing far more expensive. Existing wallets change over at the next unlock. The password stays the same.
+- Keyboard patterns and common phrases, such as “1q2w3e4r5t” and “i love my wife”, are refused as new passwords. Random letters are no longer mistaken for a word.
+
+### Added
+
+- All third-party packages are compared with the lists of known security problems every week.
+
 ## 2.4.9 (26 December 2026)
 
 ### Added

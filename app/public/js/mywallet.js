@@ -9,9 +9,10 @@ import {
   sealBackup,
   toHexKey,
   toWords,
+  renewed,
   unlockKey,
-  weakPassword,
 } from './keys.js';
+import { weakPassword } from './password.js';
 import { covered, safesState, wordsState } from './backup.js';
 import { myLists } from './lists.js';
 import { explorerLink, txDetails } from './explorer.js';
@@ -194,6 +195,19 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
     signer.ready(b.accounts[b.active]?.index ?? 0).catch(() => {});
   }
 
+  /** Locks a wallet from an older version the present way, in the background. Until that has worked, the old lock stays. */
+  async function renew(vault, key, pass) {
+    try {
+      const next = await renewed(vault, key, pass, signer.stretch);
+      // Meanwhile there may be a new password or another wallet.
+      if (next && JSON.stringify(store.read('vault', null)) === JSON.stringify(vault)) store.write('vault', next);
+    } catch {
+      // tried again when the wallet is unlocked next time
+    } finally {
+      key.fill(0);
+    }
+  }
+
   /** Ask for the password once. Resolves when the wallet is open, and rejects quietly if the person changes their mind. */
   function unlock() {
     const d = $('unlock');
@@ -206,8 +220,11 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
       const go = action(
         'Unlock',
         async () => {
-          const key = await unlockKey(store.read('vault', null), input.value);
+          const vault = store.read('vault', null);
+          const key = await unlockKey(vault, input.value, signer.stretch);
+          const copy = vault.v === 1 && Uint8Array.from(key);
           await open(key).finally(() => key.fill(0));
+          if (copy) renew(vault, copy, input.value);
           done = true;
           d.close();
           yes();
@@ -584,7 +601,7 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
   };
 
   async function save(key, pass, fresh) {
-    store.write('vault', await lockKey(key, pass));
+    store.write('vault', await lockKey(key, pass, signer.stretch));
     store.drop('out');
     await signer.open(key);
     const found = [
@@ -1153,7 +1170,7 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
     const go = action(
       'Continue',
       async () => {
-        const key = await unlockKey(store.read('vault', null), pass.value);
+        const key = await unlockKey(store.read('vault', null), pass.value, signer.stretch);
         try {
           await use(key);
         } finally {
@@ -1195,7 +1212,7 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
         action(
           'Save',
           async () => {
-            store.write('vault', await lockKey(copy, pass.value));
+            store.write('vault', await lockKey(copy, pass.value, signer.stretch));
             closeDialog();
             toast('Password changed.');
           },

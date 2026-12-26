@@ -106,6 +106,10 @@ function nativeSigner() {
     isOpen: () => call('wallet_is_open')(),
     address: (index) => call('wallet_address')({ index }),
     ready: async () => {},
+    stretch: async (password, salt, memory, passes) =>
+      new Uint8Array(
+        await call('wallet_stretch')({ password: Array.from(password), salt: Array.from(salt), memory, passes }),
+      ),
     describe: async (request) => JSON.parse(await call('wallet_describe')({ request: JSON.stringify(request) })),
     inspect: async (records) => JSON.parse(await call('wallet_inspect')({ records: JSON.stringify(records) })),
     find: async (search) => JSON.parse(await call('wallet_find')({ search: JSON.stringify(search) })),

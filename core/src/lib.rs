@@ -24,7 +24,9 @@ use zeroize::Zeroize;
 
 pub use parano1d_authorization::MAX_JOB_BYTES as MAX_JOB;
 
+mod password;
 mod token;
+pub use password::stretch;
 
 type Result<T> = std::result::Result<T, String>;
 

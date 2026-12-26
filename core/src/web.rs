@@ -56,6 +56,15 @@ pub extern "C" fn wallet_address(index: u32) -> i32 {
     k.zeroize();
     answer(Ok(r.into_bytes()))
 }
+/// Buffer: salt (16 bytes), password.
+#[no_mangle]
+pub extern "C" fn stretch(len: usize, memory: u32, passes: u32) -> i32 {
+    let mut b = input(len);
+    let r = b.split_at_checked(16).ok_or_else(|| "invalid request".into());
+    let r = r.and_then(|(salt, password)| super::stretch(password, salt, memory, passes));
+    b.zeroize();
+    answer(r.map(|k| k.to_vec()))
+}
 /// Buffer: request.
 #[no_mangle]
 pub extern "C" fn describe(len: usize) -> i32 {

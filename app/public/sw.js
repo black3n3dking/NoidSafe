@@ -37,6 +37,7 @@ const FILES = [
     'network',
     'offline',
     'pages',
+    'password',
     'picker',
     'pieces',
     'place',

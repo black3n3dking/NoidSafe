@@ -117,11 +117,12 @@ run('recovery words and passwords protect the same key', async () => {
   await assert.rejects(readBackup(words.slice(1).join(' ')), /24 words/);
   await assert.rejects(readBackup([...words.slice(0, 23), 'zzzz'].join(' ')), /Word 24/);
   await assert.rejects(readBackup([...new Array(24)].map(() => 'zoo').join(' ')), /belong together/);
-  const vault = await lockKey(key, 'correct horse');
+  const { stretch } = await loadCore(wasm);
+  const vault = await lockKey(key, 'correct horse', stretch);
   assert.ok(!JSON.stringify(vault).includes(toHexKey(key)));
-  assert.deepEqual(await unlockKey(vault, 'correct horse'), key);
-  await assert.rejects(unlockKey(vault, 'wrong horse'), /not right/);
-  await assert.rejects(lockKey(key, 'short'), /8 characters/);
+  assert.deepEqual(await unlockKey(vault, 'correct horse', stretch), key);
+  await assert.rejects(unlockKey(vault, 'wrong horse', stretch), /not right/);
+  await assert.rejects(lockKey(key, 'short', stretch), /8 characters/);
 });
 
 run('a family uses a real safe with real proofs', { skip }, async (t) => {

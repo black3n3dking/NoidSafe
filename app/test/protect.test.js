@@ -4,7 +4,9 @@ import { createGateway } from '../public/js/gateway.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { covered, safesState, wordsState } from '../public/js/backup.js';
-import { lockKey, newKey, openBackup, sealBackup, weakPassword } from '../public/js/keys.js';
+import { lockKey, newKey, openBackup, renewed, sealBackup, unlockKey } from '../public/js/keys.js';
+import { weakPassword } from '../public/js/password.js';
+import { loadCore } from '../public/js/signer.js';
 import { Store } from '../public/js/store.js';
 import { createServer } from '../server.js';
 
@@ -97,6 +99,13 @@ test('passwords that a thief tries first are refused', async () => {
     'NoidSafe2026',
     'kenya2026',
     'Bitcoin123',
+    '1q2w3e4r5t6y',
+    'zaq12wsx',
+    'I love my wife',
+    'ilovemywife123',
+    'passwordpasswordpassword',
+    'test password',
+    'CorrectHorseBatteryStaple',
   ]) {
     assert.ok(weakPassword(p), p);
     await assert.rejects(lockKey(newKey(), p));
@@ -106,11 +115,45 @@ test('passwords that a thief tries first are refused', async () => {
     'mango river lamp seven',
     'tR7#kq9Lw2',
     'family practice words',
-    'test password',
+    'xKqRtWbZpLmN',
     'Watoto wangu wawili',
     'masterful giraffe',
   ])
     assert.equal(weakPassword(p), null, p);
+});
+
+/** Made by version 2.4.9. */
+const OLD = {
+  v: 1,
+  rounds: 600000,
+  salt: 'kXibv8HMpa3GETjGSqcAUg==',
+  iv: 'hFS9tHyKdRpOdmVG',
+  box: 'zlMAKtZKAXZfMAsqnvXZ9NkM3EOdTBHy/DAtuwOA0ewAie/D++eWa3OBC51wV+XI',
+};
+
+test('a wallet from an older version opens, and gets the present lock with the same key and password', async () => {
+  const { stretch } = await loadCore(readFileSync(new URL('../public/core.wasm', import.meta.url)));
+  const none = () => assert.fail('the old lock does not need it');
+  const pass = 'mango river lamp';
+
+  await assert.rejects(unlockKey(OLD, 'mango river lamb', none), /not right/);
+  const key = await unlockKey(OLD, pass, none);
+  assert.deepEqual(key, new Uint8Array(32).fill(9));
+
+  const next = await renewed(OLD, key, pass, stretch);
+  assert.deepEqual([next.v, next.kdf, next.memory, next.passes], [2, 'argon2id', 65_536, 2]);
+  assert.notEqual(next.salt, OLD.salt);
+  assert.deepEqual(await unlockKey(next, pass, stretch), key);
+  await assert.rejects(unlockKey(next, 'mango river lamb', stretch), /not right/);
+  assert.equal(await renewed(next, key, pass, stretch), null, 'once is enough');
+
+  // Too little memory is not a wrong password, and leaves the old lock alone.
+  const full = async () => Promise.reject(new Error('Not enough memory'));
+  await assert.rejects(unlockKey(next, pass, full), /memory/);
+  await assert.rejects(renewed(OLD, key, pass, full), /memory/);
+
+  // Also a password that would be refused today keeps working.
+  assert.ok(await renewed(OLD, key, 'Password1!', stretch));
 });
 
 test('the server sends every protection header and counts one home as one visitor', async (t) => {

@@ -70,6 +70,10 @@ export async function loadCore(bytes) {
       put(need());
       return read.decode(take(core.wallet_address(index)));
     },
+    /** The slow step from a password to a key. It needs `memory` KiB. */
+    stretch(password, salt, memory, passes) {
+      return take(core.stretch(put(salt, password), memory, passes));
+    },
     /** What a transaction really does, read back from its finished bytes. */
     describe: (request) => JSON.parse(read.decode(take(core.describe(put(text.encode(JSON.stringify(request))))))),
     /** Token records, checked against their own commitments. */
@@ -154,9 +158,20 @@ export function workerSigner(url = '/js/worker.js') {
     if (keeper === old) keeper = worker(url);
   }
 
+  /** In a worker of its own, because WebAssembly gives memory back only when its worker ends. */
+  async function stretch(...params) {
+    const own = worker(url);
+    try {
+      return await own.call('stretch')(...params);
+    } finally {
+      own.end();
+    }
+  }
+
   return {
     ...Object.fromEntries(['open', 'isOpen', 'address', 'ready', 'begin', 'finish'].map((m) => [m, keep(m)])),
     lock,
+    stretch,
     describe: reader('describe'),
     inspect: reader('inspect'),
     find: reader('find'),

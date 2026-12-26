@@ -335,6 +335,16 @@ fn private_screen(on: bool, window: tauri::WebviewWindow) -> Result<(), String> 
     window.set_content_protected(on).map_err(|e| e.to_string())
 }
 
+/// The slow step from a password to a key. The page cannot wait for it, so it runs beside everything else.
+#[tauri::command]
+async fn wallet_stretch(password: Vec<u8>, salt: Vec<u8>, memory: u32, passes: u32) -> Result<Vec<u8>, String> {
+    let password = Zeroizing::new(password);
+    tauri::async_runtime::spawn_blocking(move || {
+        noidsafe_core::stretch(&password, &salt, memory, passes).map(|k| k.to_vec())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
 #[tauri::command]
 fn wallet_open(mut key: Vec<u8>, state: State<'_, Key>) -> Result<(), String> {
     let copy: Result<[u8; 32], _> = key.as_slice().try_into();
@@ -575,6 +585,7 @@ fn main() {
             wallet_find,
             wallet_signed_by,
             wallet_payment,
+            wallet_stretch,
             wallet_sign
         ])
         .build(tauri::generate_context!())

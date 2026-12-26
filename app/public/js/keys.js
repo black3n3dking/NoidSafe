@@ -1,7 +1,11 @@
 // The wallet key: 32 random bytes, written down as 24 words and stored encrypted with a password.
+import { weakPassword } from './password.js';
 import { WORDS } from './words.js';
 
-const ROUNDS = 600_000;
+/* Guessing a password means doing this much work for every try. Argon2id also needs this much memory each time, which graphics cards, the
+   usual tool for guessing, have too little of. */
+const MEMORY = 65_536; // KiB
+const PASSES = 2;
 
 const b64 = (b) => btoa(String.fromCharCode(...b));
 const un64 = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
@@ -88,17 +92,24 @@ export async function openBackup(key, text) {
   }
 }
 
-async function wrapKey(password, salt, rounds) {
-  const base = await crypto.subtle.importKey(
-    'raw',
-    new TextEncoder().encode(password.normalize('NFKC')),
-    'PBKDF2',
-    false,
-    ['deriveKey'],
-  );
+/** Turns a password into the key that locks the wallet key. `stretch` is the slow step, in the wallet core. */
+async function wrapKey(vault, password, stretch) {
+  const secret = new TextEncoder().encode(password.normalize('NFKC'));
+  const salt = un64(vault.salt);
 
+  if (vault.v === 2) {
+    const raw = await stretch(secret, salt, vault.memory, vault.passes);
+    try {
+      return await crypto.subtle.importKey('raw', raw, 'AES-GCM', false, ['encrypt', 'decrypt']);
+    } finally {
+      raw.fill(0);
+    }
+  }
+
+  // Wallets from before version 2.5.0
+  const base = await crypto.subtle.importKey('raw', secret, 'PBKDF2', false, ['deriveKey']);
   return crypto.subtle.deriveKey(
-    { name: 'PBKDF2', hash: 'SHA-256', salt, iterations: rounds },
+    { name: 'PBKDF2', hash: 'SHA-256', salt, iterations: vault.rounds },
     base,
     { name: 'AES-GCM', length: 256 },
     false,
@@ -106,60 +117,42 @@ async function wrapKey(password, salt, rounds) {
   );
 }
 
-/** Why a password is too easy to guess, or null. Whoever copies this device's files can try passwords for as long as they like. */
-const COMMON_WORDS =
-  'p[a@]ss?w[o0]r[dt] qwert[yz] azerty letmein welcome iloveyou admin administrator monkey dragon ' +
-  'football baseball sunshine princess superman batman master shadow michael jesus ' +
-  'blessed kenya nairobi bitcoin crypto wallet noid noidsafe parano1d parano[i1]d ' +
-  'abc asdf asdfghjkl zxcvbnm qazwsx trustno secret changeme login hello ' +
-  'test family mylove lovely money jordan charlie liverpool arsenal chelsea ' +
-  'manchester';
-
-const COMMON = new RegExp(`^(${COMMON_WORDS.split(' ').join('|')})+[\\W_\\d]*$`, 'i');
-
-/** One word, perhaps with a year or a sign around it. Every guessing program tries these. */
-const ONE_WORD = /^[\d\W_]*\p{L}+[\d\W_]*$/u;
-
-export function weakPassword(password) {
-  const p = password.normalize('NFKC');
-  if (p.length < 8) return 'Use a password with at least 8 characters.';
-
-  const steps = [...p].slice(1).map((c, i) => c.codePointAt(0) - p.codePointAt(i));
-  const runs = steps.filter((s) => s === 0 || Math.abs(s) === 1).length;
-
-  if (
-    new Set(p.toLowerCase()).size < 5 ||
-    runs > p.length * 0.6 ||
-    /^\d{1,11}$/.test(p) ||
-    /^(.{1,4})\1+$/.test(p) ||
-    COMMON.test(p) ||
-    (p.length < 14 && ONE_WORD.test(p))
-  )
-    return 'This password is easy to guess. Three or four random words work well.';
-  return null;
+async function seal(key, password, stretch) {
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const vault = {
+    v: 2,
+    kdf: 'argon2id',
+    memory: MEMORY,
+    passes: PASSES,
+    salt: b64(crypto.getRandomValues(new Uint8Array(16))),
+    iv: b64(iv),
+  };
+  const box = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, await wrapKey(vault, password, stretch), key);
+  return { ...vault, box: b64(new Uint8Array(box)) };
 }
 
-export async function lockKey(key, password) {
+export async function lockKey(key, password, stretch) {
   const weak = weakPassword(password);
   if (weak) throw new Error(weak);
-
-  const salt = crypto.getRandomValues(new Uint8Array(16));
-  const iv = crypto.getRandomValues(new Uint8Array(12));
-
-  const box = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, await wrapKey(password, salt, ROUNDS), key);
-  return { v: 1, rounds: ROUNDS, salt: b64(salt), iv: b64(iv), box: b64(new Uint8Array(box)) };
+  return seal(key, password, stretch);
 }
 
-export async function unlockKey(vault, password) {
+export async function unlockKey(vault, password, stretch) {
+  const wrap = await wrapKey(vault, password, stretch); // fails for want of memory, never for a wrong password
   try {
-    return new Uint8Array(
-      await crypto.subtle.decrypt(
-        { name: 'AES-GCM', iv: un64(vault.iv) },
-        await wrapKey(password, un64(vault.salt), vault.rounds),
-        un64(vault.box),
-      ),
-    );
+    return new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: un64(vault.iv) }, wrap, un64(vault.box)));
   } catch {
     throw new Error('That password is not right.');
   }
+}
+
+/** The same key and password, locked the present way. Null if it is already. The new one is opened once before anybody relies on it. */
+export async function renewed(vault, key, password, stretch) {
+  if (vault.v !== 1) return null;
+  const next = await seal(key, password, stretch);
+  const again = await unlockKey(next, password, stretch);
+  const same = again.length === key.length && again.every((b, i) => b === key[i]);
+  again.fill(0);
+  if (!same) throw new Error('The new lock does not fit.');
+  return next;
 }
