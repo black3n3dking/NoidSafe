@@ -526,11 +526,12 @@ export function walletTransport({ gateway, prove, signer, book, unlock, keep = n
     });
   }
 
-  /** What a request tells the person who pays. Every request gets its own free places. */
-  async function ask() {
-    await refresh().catch((e) => {
-      if (!e.offline) throw e;
-    });
+  /** What a request tells the person who pays. Every request gets its own free places. `offline`: there is nobody to ask first. */
+  async function ask(offline = false) {
+    if (!offline)
+      await refresh().catch((e) => {
+        if (!e.offline) throw e;
+      });
     const { address } = me();
     const { near } = state();
     if (!fits(near) || near.slots.length < 2) return { address, net: null };

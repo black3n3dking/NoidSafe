@@ -37,6 +37,25 @@ export function footer({ settings = true, help = '/help', privacy = '/privacy' }
   );
 }
 
+/** The page where NOID is traded. We earn nothing from it. */
+const buyLink = () =>
+  h(
+    'a',
+    {
+      href: 'https://safetrade.com/exchange/NOID-USDT',
+      target: '_blank',
+      rel: 'noopener noreferrer',
+      onclick:
+        openHelp &&
+        ((e) => {
+          e.preventDefault();
+          openHelp('buy').catch(() => toast('This could not be opened.'));
+        }),
+    },
+    'Get NOID on SafeTrade',
+    icon('out'),
+  );
+
 const TOPICS = [
   [
     'Safes',
@@ -78,7 +97,11 @@ const TOPICS = [
   [
     'Payments',
     [
-      ['How do I get NOID?', 'Share your address (Receive), mine it, or buy it on an exchange. We never sell NOID.'],
+      [
+        'How do I get NOID?',
+        'Buy it on SafeTrade, an independent exchange, mine it, or share your address (Receive). We never sell NOID.',
+        buyLink,
+      ],
       [
         'Can I pay without internet?',
         'Yes, from your wallet. They open Receive, you scan their code and sign, and they scan yours. One of you must go online within about an hour.',
@@ -99,8 +122,14 @@ const DIRECT = { noid: 'How do I get NOID?' };
 
 export function helpPage(wanted) {
   const direct = Object.hasOwn(DIRECT, wanted ?? '') ? DIRECT[wanted] : null;
-  const shown = ([q, a]) => {
-    const item = h('details', { open: q === direct }, h('summary', {}, h('span', {}, q), icon('down')), h('p', {}, a));
+  const shown = ([q, a, link]) => {
+    const item = h(
+      'details',
+      { open: q === direct },
+      h('summary', {}, h('span', {}, q), icon('down')),
+      h('p', {}, a),
+      link && h('p', {}, link()),
+    );
     if (q === direct) setTimeout(() => item.scrollIntoView({ block: 'center' }));
     return item;
   };

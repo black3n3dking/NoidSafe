@@ -1,6 +1,6 @@
 [package]
 name = "noidsafe"
-version = "2.4.5"
+version = "2.4.6"
 edition = "2021"
 license-file = "../LICENSE"
 
@@ -19,6 +19,8 @@ serde_json = "1"
 hex = "0.4"
 zeroize = "1"
 win32job = "2"
+webview2-com = "0.39" # the same as inside tauri
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_UI_Controls", "Win32_UI_WindowsAndMessaging"] }
 
 [profile.release]
 lto = "thin"

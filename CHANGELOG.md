@@ -1,5 +1,20 @@
 # Changelog
 
+## 2.4.6 (26 December 2026)
+
+### Added
+
+- Help, “How do I get NOID?” links to the page where NOID is traded. An empty wallet opens this answer.
+- Without a camera, Scan offers to open a payment file.
+- Windows: a normal Windows dialog asks for the camera. After a no, the next scan asks again.
+
+### Fixed
+
+- Own node: without internet, a payment is signed for scanning at once. It no longer looks sent for up to a minute, on either side.
+- Receive shows the offline code and “Scan payment” within seconds, also when Wi-Fi is on but has no internet.
+- Android notices at once that it is offline.
+- Scanning finds a code faster when the first look fails.
+
 ## 2.4.5 (26 December 2026)
 
 ### Added

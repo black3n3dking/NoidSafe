@@ -32,7 +32,7 @@ flowchart LR
 | **Built-in wallet** | 24 words, also open the official wallet |
 | **Guest and demo** | Look around without a wallet |
 | **Encrypted sync** | Your safes on every device |
-| **Pay without internet** | Phone to phone, with a QR code. [How](#pay-without-internet) |
+| **Pay without internet** | Scan each other's QR code, on phones or computers. [How](#pay-without-internet) |
 | **Own node** | In the Windows app, and in the larger Android app from 2.3.7 |
 
 ## Pay without internet

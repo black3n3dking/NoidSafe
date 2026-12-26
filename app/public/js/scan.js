@@ -1,8 +1,9 @@
 // Reads QR codes with the camera. The pictures are looked at on this device and never kept or sent.
 import { collector } from './moving.js';
+import { desktop, pickFile } from './platform.js';
 import { button, closeDialog, h, openDialog } from './ui.js';
 
-const WIDE = 720; // pixels. More makes it slower and finds less, because the noise of the camera counts too
+const WIDE = [720, 480, 960]; // pixels, one after the other. A code that cannot be read at one size often can at another
 const NEAR = 460; // the same once it is known where the code is
 const MISSES = 3; // before the whole picture is searched again
 const PAUSE = 10; // milliseconds between two looks
@@ -28,10 +29,11 @@ function around(corners, seen, wide) {
 export const canScan = () => !!navigator.mediaDevices?.getUserMedia;
 
 /** Shows the camera until `use` accepts the text of a code, or until the moving code of a payment is complete, which goes to `take`.
- *  `use` returns false to keep looking. */
-export async function scan(use, take, back) {
+ *  `use` returns false to keep looking. Without a camera a payment can still come as a file, unless `files` is false. */
+export async function scan(use, take, back, files = true) {
   const video = h('video', { class: 'camera', playsinline: '', muted: '' });
   const note = h('p', { class: 'hint', role: 'status' }, 'Point the camera at the QR code.');
+  const instead = h('div', { class: 'buttons' });
   const bar = h('progress', { max: 1, value: 0, hidden: true, 'aria-label': 'Payment read' });
   const dialog = document.getElementById('dialog');
   const payment = collector();
@@ -44,9 +46,16 @@ export async function scan(use, take, back) {
     dialog.removeEventListener('close', stop);
   };
 
+  const openFile = async () => {
+    const bytes = await pickFile().catch(() => null);
+    if (!bytes) return;
+    stop();
+    take(bytes);
+  };
+
   openDialog(
     'Scan QR code',
-    [video, bar, note],
+    [video, bar, note, instead],
     button('Back', () => {
       stop();
       if (back) back();
@@ -66,8 +75,12 @@ export async function scan(use, take, back) {
     note.textContent =
       e.name === 'NotFoundError'
         ? 'This device has no camera.'
-        : 'NoidSafe may not use the camera. Allow it in your settings.';
+        : desktop
+          ? 'Camera blocked. Scan again and choose Allow, or check Windows Settings.'
+          : 'NoidSafe may not use the camera. Allow it in your settings.';
     note.className = 'bad';
+    video.hidden = true;
+    if (files) instead.replaceChildren(button('Open payment file', openFile));
     return;
   }
   try {
@@ -94,7 +107,7 @@ export async function scan(use, take, back) {
     if (side) {
       const [left, top] = [(video.videoWidth - side) / 2, (video.videoHeight - side) / 2];
       const part = near ?? { x: 0, y: 0, size: 1 };
-      canvas.width = canvas.height = Math.min(near ? NEAR : WIDE, side * part.size);
+      canvas.width = canvas.height = Math.min(near ? NEAR : WIDE[misses % WIDE.length], side * part.size);
       const size = side * part.size;
       pen.drawImage(video, left + part.x * side, top + part.y * side, size, size, 0, 0, canvas.width, canvas.height);
       const code = readCode(pen.getImageData(0, 0, canvas.width, canvas.height));

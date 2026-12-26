@@ -444,7 +444,7 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
         h(
           'p',
           { class: 'muted' },
-          'Phone to phone, with a QR code. Final once one of you is back online and it is confirmed.',
+          'Scan each other’s QR code, on phones or computers. Final once one of you is back online and it is confirmed.',
         ),
       ),
     );
@@ -1229,7 +1229,7 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
       async () => {
         const asked = parseMoney(value.value);
         if (!asked) throw new Error('Enter an amount, for example 6 or 6.5.');
-        const { address, net, until } = await app.net().rpc('walletAsk');
+        const { address, net, until } = await app.net().rpc('walletAsk', [app.offline()]);
         const said = requestText({ address, amount: asked, net });
         const pass = async () => {
           if (shareText) return shareText(said);
@@ -1343,40 +1343,45 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
 
   async function receive() {
     const { address } = app.status().addresses.find((a) => a.address === app.status().active);
-    // Without internet the code also brings what the payer's device needs to know about the network.
-    const alone = !app.demo() && app.offline();
+    const known = !app.demo() && app.offline();
+    const body = await receiveBody(address, known);
+    openDialog('Receive NOID', body);
+    if (known || app.demo() || (await app.online())) return;
+    const offline = await receiveBody(address, true);
+    if (body.isConnected) body.replaceWith(offline);
+  }
+
+  /** Without internet the code also brings what the payer's device needs to know about the network. */
+  async function receiveBody(address, alone) {
     const net =
       alone &&
       (
         await app
           .net()
-          .rpc('walletAsk')
+          .rpc('walletAsk', [true])
           .catch(() => null)
       )?.net;
-    openDialog(
-      'Receive NOID',
+    return h(
+      'div',
+      { class: 'stack center' },
+      picture(net ? requestText({ address, net }) : address, 'QR code of your address'),
+      h('p', { class: 'mono wrap' }, address),
       h(
         'div',
-        { class: 'stack center' },
-        picture(net ? requestText({ address, net }) : address, 'QR code of your address'),
-        h('p', { class: 'mono wrap' }, address),
-        h(
-          'div',
-          { class: 'buttons receive' },
-          action(
-            'Copy address',
-            async () => {
-              await copyText(address);
-              toast('Address copied.');
-            },
-            { kind: 'primary', lead: 'copy' },
-          ),
-          shareText && action('Share', () => shareText(address), { lead: 'share' }),
-          alone && canScan() && button('Scan payment', () => scanAny()),
-          !app.demo() && button('Request amount', request),
+        { class: 'buttons receive' },
+        action(
+          'Copy address',
+          async () => {
+            await copyText(address);
+            toast('Address copied.');
+          },
+          { kind: 'primary', lead: 'copy' },
         ),
-        h('p', { class: 'hint' }, 'Only NOID or Parano1d tokens.'),
+        shareText && action('Share', () => shareText(address), { lead: 'share' }),
+        alone && canScan() && button('Scan payment', () => scanAny()),
+        !app.demo() && button('Request amount', request),
       ),
+      h('p', { class: 'hint' }, 'Only NOID or Parano1d tokens.'),
     );
   }
 
@@ -1392,12 +1397,17 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
 
   /** Reads an address with the camera and hands it to `use`. */
   const scanAddress = (use) =>
-    scan((text) => {
-      const found = readRequest(text);
-      if (!found) return false;
-      closeDialog();
-      use(found.address);
-    }, takePayment);
+    scan(
+      (text) => {
+        const found = readRequest(text);
+        if (!found) return false;
+        closeDialog();
+        use(found.address);
+      },
+      takePayment,
+      null,
+      false,
+    );
 
   function send(people, scanned = null) {
     const net = app.net();
@@ -1578,7 +1588,7 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
       'button',
       { type: 'button', class: 'get-app', onclick: () => offlineHelp(people) },
       icon('scan'),
-      h('span', {}, h('strong', {}, 'Pay without internet'), h('small', {}, 'Phone to phone, with a QR code')),
+      h('span', {}, h('strong', {}, 'Pay without internet'), h('small', {}, 'Scan each other’s QR code')),
       icon('right'),
     );
 

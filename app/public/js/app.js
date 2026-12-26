@@ -14,6 +14,7 @@ import {
   hideFromScreenshots,
   installed,
   saveFile,
+  noNetwork,
   nodeStatus,
   ownNode,
   nodeSwitch,
@@ -153,8 +154,16 @@ const mine = myWallet({
     status: () => status,
     net: () => net,
     demo: () => mode === 'demo',
-    /** The Android app always believes that it is online, so what counts there is that nothing answered. */
-    offline: () => !navigator.onLine || !!stale,
+    offline: () => noNetwork() || !!stale,
+    /** Does the network answer right now? Nobody waits long for it. */
+    online: () =>
+      Promise.race([
+        gateway('estimateFeeDetailed', [1, 2]).then(
+          () => true,
+          () => false,
+        ),
+        new Promise((r) => setTimeout(r, 3000, false)),
+      ]),
     route: () => route(),
     ensureOpen: () => ready(),
     nameOf: (a) => nameOf(a),

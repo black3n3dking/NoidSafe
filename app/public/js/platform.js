@@ -115,7 +115,18 @@ function nativeSigner() {
   }; // proves on this computer, returns the finished transaction as hex
 }
 
-const local =
+/* A node that has just lost its connection still answers, and takes a payment that then goes nowhere. So without anybody it is connected to,
+   it is not asked what a payment needs, and the app does as it does offline. */
+const NEEDS_OTHERS = new Set(['estimateFeeDetailed', 'submitTxIntent']);
+let peers = 1; // of one's own node
+const cutOff = () => !navigator.onLine || !peers;
+const withOthers = (ask) => async (method, params) => {
+  if (NEEDS_OTHERS.has(method) && cutOff())
+    throw Object.assign(new Error('Your node has no connection right now. Try again in a minute.'), { offline: true });
+  return ask(method, params);
+};
+
+const askWindows =
   desktop &&
   nodeTransport({
     fetcher: async (_, { body }) => ({ status: 200, json: () => native.invoke('rpc', { calls: JSON.parse(body) }) }),
@@ -145,12 +156,15 @@ const remote = ((!desktop && !alone.get()) || (saved() && !alone.get())) && node
 /* The Windows app has two ways to the blockchain. The cloud answers at once, so it leads while the built-in node catches up. From then on the
    node leads. Whichever is slow or gone, the other takes over, so nothing depends on the cloud being there. */
 let caughtUp = false;
+const askOwn = desktop && withOthers(askWindows);
+const local = (method, params) => (caughtUp ? askOwn : askWindows)(method, params);
 if (desktop) {
   const look = () =>
     native
       .invoke('node_status')
       .then((n) => {
         caughtUp = n.synced;
+        peers = n.peers;
       })
       .catch(() => {});
 
@@ -270,13 +284,17 @@ function insideOnly() {
       ? askPhone((id) => phone.askNode(id, body))
       : Promise.reject(new Error('Not from this node.')),
   );
+  const others = withOthers(ask);
   let seen = { at: 0, ready: false };
 
   return async (method, params = []) => {
-    if (Date.now() - seen.at > 2000)
-      seen = { at: Date.now(), ready: (await insideNode.status().catch(() => ({}))).stage === 'synced' };
+    if (Date.now() - seen.at > 2000) {
+      const n = await insideNode.status().catch(() => ({}));
+      seen = { at: Date.now(), ready: n.stage === 'synced' };
+      peers = n.peers ?? 0;
+    }
     if (!seen.ready) throw Object.assign(new Error('Your node is not ready yet.'), { offline: true });
-    return ask(method, params);
+    return others(method, params);
   };
 }
 
@@ -306,6 +324,9 @@ export const gateway = (method, params = []) => {
   if (method !== 'received' || !remote) return network(method, params);
   return nodes ? remote(method, params).catch(() => nodes(method, params)) : remote(method, params);
 };
+/** Is there no way to the network right now, as far as this device can tell? */
+export const noNetwork = () =>
+  !navigator.onLine || (!remote && (desktop ? caughtUp : !!insideNode && insideNode.on()) && !peers);
 /** Refuses a block number that fits neither the built-in node nor the clock. */
 export const checkHeight = heightCheck(desktop ? () => native.invoke('own_height').catch(() => null) : undefined);
 /** The server that keeps the encrypted lists. None while the app does without our server. */

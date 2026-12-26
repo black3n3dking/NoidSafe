@@ -2,6 +2,7 @@
 //! Until the built-in node has caught up, blockchain reads go through public nodes. The key is decrypted by
 //! the app's own window, kept in this process while the wallet is open, and never sent anywhere.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+mod camera;
 use serde_json::{json, Value};
 use std::{
     net::TcpListener,
@@ -54,6 +55,7 @@ struct Node {
     synced: AtomicBool,
     note: Mutex<String>,
     alone: AtomicBool,
+    peers: AtomicU64, // other computers it is connected to right now
 }
 struct Net {
     http: reqwest::Client,
@@ -229,7 +231,7 @@ async fn rpc(
 }
 #[tauri::command]
 fn node_status(node: State<'_, Node>) -> Value {
-    json!({ "alone": node.alone.load(Relaxed), "synced": node.synced.load(Relaxed), "on": !node.off.exists(), "message": *node.note.lock().unwrap() })
+    json!({ "alone": node.alone.load(Relaxed), "synced": node.synced.load(Relaxed), "peers": node.peers.load(Relaxed), "on": !node.off.exists(), "message": *node.note.lock().unwrap() })
 }
 
 /// The newest block of the built-in node, once it has caught up. The app uses it to catch a server that lies about the time.
@@ -312,11 +314,12 @@ async fn update_install(app: tauri::AppHandle) -> Result<(), String> {
     // closes the app
 }
 
-/// Opens our email address or the network's help page. The page can only choose between these two.
+/// Opens our email address, the network's help page or the exchange. The page can only choose between these.
 #[tauri::command]
 fn open_help(page: &str) -> Result<(), String> {
     let address = match page {
         "email" => "mailto:info@noidsafe.com?subject=NoidSafe%20question",
+        "buy" => "https://safetrade.com/exchange/NOID-USDT",
         "docs" => "https://docs.parano1d.org/getting-started/wallet",
         _ => return Err("unknown page".into()),
     };
@@ -445,6 +448,7 @@ fn start_node(app: &tauri::App) -> Node {
             synced: AtomicBool::new(false),
             note: Mutex::new(note.into()),
             alone: AtomicBool::new(alone),
+            peers: AtomicU64::new(0),
         }
     };
     let off = app.path().app_local_data_dir().unwrap_or_default().join("node-off");
@@ -506,7 +510,9 @@ async fn follow_node(app: tauri::AppHandle) {
                 .map(|v| v["result"].clone())
                 .unwrap_or(Value::Null);
         // The node itself goes on saying that it is up to date after it has lost everybody who could tell.
-        alone = if status["p2p_connected_peers"].as_u64().unwrap_or(0) > 0 { 0 } else { alone + 1 };
+        let peers = status["p2p_connected_peers"].as_u64().unwrap_or(0);
+        node.peers.store(peers, Relaxed);
+        alone = if peers > 0 { 0 } else { alone + 1 };
         let synced = status["synced"] == true && alone < 12;
         let note = if synced {
             format!("Up to date, connected to {} other computers. NoidSafe reads the blockchain directly from this computer.", status["p2p_connected_peers"])
@@ -563,6 +569,9 @@ fn main() {
             let node = start_node(app);
             app.manage(node);
             tauri::async_runtime::spawn(follow_node(app.handle().clone()));
+            if let Some(window) = app.get_webview_window("main") {
+                camera::ask_natively(&window)?;
+            }
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![

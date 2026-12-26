@@ -1,7 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="app.noidsafe" android:versionCode="245" android:versionName="2.4.5">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="app.noidsafe" android:versionCode="246" android:versionName="2.4.6">
   <uses-sdk android:minSdkVersion="28" android:targetSdkVersion="36"/>
   <uses-permission android:name="android.permission.INTERNET"/>
+  <!-- So that the app knows at once that it is offline. Android does not ask the person about this one. -->
+  <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
   <uses-permission android:name="android.permission.HIDE_OVERLAY_WINDOWS"/>
   <!-- Only to scan QR codes, and only after the person allows it. -->
   <uses-permission android:name="android.permission.CAMERA"/>
