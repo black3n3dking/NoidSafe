@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.4.4 (26 December 2026)
+
+### Fixed
+
+- The connection can be changed in Settings while your own node is still starting.
+- Android: without internet, Receive again shows a code that the payer can use offline, and “Scan payment”.
+
 ## 2.4.3 (26 December 2026)
 
 ### Added

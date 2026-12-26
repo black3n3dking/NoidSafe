@@ -1337,7 +1337,7 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
   async function receive() {
     const { address } = app.status().addresses.find((a) => a.address === app.status().active);
     // Without internet the code also brings what the payer's device needs to know about the network.
-    const alone = !app.demo() && !navigator.onLine;
+    const alone = !app.demo() && app.offline();
     const net =
       alone &&
       (

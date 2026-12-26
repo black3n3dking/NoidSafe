@@ -153,6 +153,8 @@ const mine = myWallet({
     status: () => status,
     net: () => net,
     demo: () => mode === 'demo',
+    /** The Android app always believes that it is online, so what counts there is that nothing answered. */
+    offline: () => !navigator.onLine || !!stale,
     route: () => route(),
     ensureOpen: () => ready(),
     nameOf: (a) => nameOf(a),
@@ -1012,8 +1014,16 @@ const ownWay = () =>
     ' instead.',
   );
 
+/** The connection can be changed while nothing answers, or an own node that does not start could not be switched off again. */
+let connectionOnly = null;
+
 function offline(e) {
   status = safe = view = null;
+  if (installed && parts()[0] === 'wallet') {
+    if (connectionOnly?.isConnected) return; // trying again must not clear an address being typed
+    connectionOnly = h('div', { class: 'stack' }, backTitle('Network'), networkPart());
+    return frame(connectionOnly);
+  }
   const own = insideNode && insideNode.on();
   const text = own ? insideNodeLine(route) : h('p', { class: 'muted' }, explain(e));
   frame(
@@ -1030,7 +1040,8 @@ function offline(e) {
           action('Try again', route, { kind: 'primary' }),
           button('Try the demo', () => setMode('demo')),
         ),
-        ownWay(),
+        ownWay() ||
+          (installed && h('p', { class: 'hint center' }, h('a', { href: '/wallet/network' }, 'Change connection'))),
       ),
     ),
   );

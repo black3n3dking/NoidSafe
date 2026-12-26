@@ -569,6 +569,9 @@ main {
 .center > .password {
   width: 100%;
 }
+.middle + .hint {
+  margin-top: 1rem;
+}
 .middle {
   justify-content: center;
 }
