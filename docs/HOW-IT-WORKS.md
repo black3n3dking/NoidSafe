@@ -27,8 +27,15 @@ Whichever of them answers can only show something wrong or nothing. It never get
 
 **The list of safes** ([`lists.js`](../app/public/js/lists.js)) is encrypted on the device with a key made from the recovery phrase, and stored in a place that only those words can name. To tell the others in a safe about it, the app seals its code with their public key, which they have signed with their own wallet. The server ([`app/lists.js`](../app/lists.js)) only passes sealed boxes on.
 
-A safe's address changes with every payment. If every record is lost, an app with its own node finds every payment into it again from its rules and the blockchain (in a safe under Data, “Money missing?”). To make that possible, NoidSafe rounds each payment's use of the limit to 0.01 NOID through the network fee, and keeps the change near the slot of the next reset ([`find.js`](../app/public/js/find.js)).
+A safe's address changes with every payment. If every record is lost, an app with its own node finds every payment into it again from its rules and the blockchain (in a safe under Settings, Share, “Money missing?”). To make that possible, NoidSafe rounds each payment's use of the limit to 0.01 NOID through the network fee, and keeps the change near the slot of the next reset ([`find.js`](../app/public/js/find.js)).
 
-**Payments without internet** ([`offline.js`](../app/public/js/offline.js)). When a payment cannot reach the network, the review says so, and Sign signs it on the device, with what it last saw of the network or with what the request of the receiver says. The signed payment, about 90 KB, is shown as a series of QR codes ([`moving.js`](../app/public/js/moving.js)). The receiver's camera collects them in any order, and missed ones do not matter. It can also be handed over as a file. Whoever is online first sends it. It fits only the current stretch of 144 blocks, so at most 72 minutes. No node is involved: a node also needs the internet to do anything.
+**Payments without internet** ([`offline.js`](../app/public/js/offline.js)). For NOID in the wallet, not in a safe. In the app: Home, “Pay without internet”.
+
+1. The receiver opens Receive.
+2. The payer scans the code, enters the amount and signs.
+3. The receiver scans the payer's code.
+4. One of them goes online within about an hour. Once a block has the payment, it is final.
+
+When a payment cannot reach the network, the review says so, and Sign signs it on the device, with what it last saw of the network or with what the request of the receiver says. The signed payment, about 90 KB, is shown as a series of QR codes ([`moving.js`](../app/public/js/moving.js)). The receiver's camera collects them in any order, and missed ones do not matter. It can also be handed over as a file. Whoever is online first sends it. It fits only the current stretch of 144 blocks, so at most 72 minutes. No node is involved: a node also needs the internet to do anything.
 
 **Two addresses** ([`place.js`](../app/public/js/place.js)). noidsafe.com is a single page that explains NoidSafe. Every other page, and every wallet, is on app.noidsafe.com. On any other address, such as a server of your own, both are in one place.

@@ -32,8 +32,19 @@ flowchart LR
 | **Built-in wallet** | 24 words, also open the official wallet |
 | **Guest and demo** | Look around without a wallet |
 | **Encrypted sync** | Your safes on every device |
-| **Offline payments** | Scan their code, sign, let them scan yours. Final once confirmed |
+| **Pay without internet** | Phone to phone, with a QR code. [How](#pay-without-internet) |
 | **Own node** | In the Windows app, and in the larger Android app from 2.3.7 |
+
+## Pay without internet
+
+From your wallet, on the web or in the app:
+
+1. They open **Receive**.
+2. You tap **Scan**, scan their code, and sign.
+3. They tap **Scan** and scan your code.
+4. One of you goes online within about an hour. Once confirmed, it is final.
+
+Until then it is a promise, not money. See [SECURITY.md](SECURITY.md#payments-without-internet).
 
 ## Get NoidSafe
 

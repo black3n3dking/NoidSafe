@@ -2,7 +2,7 @@
 import { DOWNLOADS } from './downloads.js';
 import { published } from './fingerprint.js';
 import { installed } from './platform.js';
-import { action, card, copyButton, h, icon } from './ui.js';
+import { action, backTitle, card, copyButton, h, icon } from './ui.js';
 
 const APPS = [
   { id: 'windows', name: 'Windows', text: 'With its own node.', note: 'Windows 10 and 11' },
@@ -110,7 +110,7 @@ export function getPage() {
   return h(
     'div',
     { class: 'stack' },
-    h('div', { class: 'title-row' }, h('h1', {}, 'Get the app'), h('a', { class: 'button', href: '/' }, 'Back')),
+    backTitle('Get the app'),
     some && h('p', { class: 'verified' }, h('span', { class: 'tag good' }, icon('check'), 'Official release')),
     yoursFirst()
       .filter(({ id }) => id !== 'androidNode' || DOWNLOADS[id])

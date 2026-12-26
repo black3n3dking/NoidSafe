@@ -347,7 +347,7 @@ main:focus-visible {
   display: grid;
   gap: 2px;
 }
-.menu.right .menu-list {
+:is(.menu.right, .menu.below) .menu-list {
   left: auto;
   right: 0;
 }
@@ -647,6 +647,38 @@ main {
   border: 1px solid var(--line);
   border-radius: 0.875rem;
   text-decoration: none;
+}
+button.get-app {
+  width: 100%;
+  height: auto;
+  color: var(--text);
+  text-align: left;
+  background: none;
+}
+.numbered {
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 0.875rem;
+  list-style: none;
+  counter-reset: step;
+}
+.numbered li {
+  counter-increment: step;
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+}
+.numbered li::before {
+  content: counter(step);
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 1.75rem;
+  height: 1.75rem;
+  border-radius: 50%;
+  background: var(--soft);
+  font-weight: 600;
 }
 .get-app span {
   flex: 1;
@@ -1992,6 +2024,38 @@ dialog button.plain:not(.primary, .danger, .icon-button),
 .off-phone:not(.stack, .title-row) {
   display: block;
 }
+.back-title {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+.picked {
+  display: flex;
+  align-items: center;
+  gap: 0.375rem;
+  color: var(--text);
+}
+.picked:empty {
+  display: none;
+}
+.receive {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  width: 100%;
+}
+.receive > :only-child,
+.receive > :last-child:nth-child(odd) {
+  grid-column: 1 / -1;
+}
+.empty .buttons {
+  justify-content: center;
+}
+.more-options h3 {
+  margin: 1rem 0 0.5rem;
+}
+.more-options .pick + .pick {
+  margin-top: 0.75rem;
+}
 .back-row {
   align-items: center;
   gap: 0.5rem;
@@ -2488,4 +2552,9 @@ progress {
   object-fit: cover;
   border-radius: 0.75rem;
   background: #000;
+}
+@media (max-width: 380px) {
+  .pill summary .mono {
+    display: none;
+  }
 }

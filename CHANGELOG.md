@@ -1,5 +1,21 @@
 # Changelog
 
+## 2.4.3 (26 December 2026)
+
+### Added
+
+- “Pay without internet” on Home shows how to pay phone to phone with a QR code.
+- “Enter safe code” right where a safe is not synced.
+- Your contacts under Settings, Address book.
+- Scan an address when you create a safe.
+
+### Changed
+
+- One “Add safe” menu on Home, for new and existing safes.
+- Send shows the name you picked, and the exact amount you can send.
+- Review lists the safe name, what happens above the limit, and who gets the remaining funds.
+- Plainer words, such as “Create safe”, “Add contact” and “Not synced”. Back is at the top left of every page.
+
 ## 2.4.2 (26 December 2026)
 
 ### Added

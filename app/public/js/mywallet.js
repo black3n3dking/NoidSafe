@@ -24,7 +24,7 @@ import { parts } from './pages.js';
 import { STORY, isWallet } from './place.js';
 import { readShareCode, validateRecord, written } from './store.js';
 import { isAddress } from './address.js';
-import { choose, suggest } from './picker.js';
+import { choose, pickedName, suggest } from './picker.js';
 import { qr } from './qr.js';
 import { tokenName } from './safe.js';
 import {
@@ -273,17 +273,16 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
     app.go('');
   }
 
+  /** Locks at once. Only somebody without a backup is asked first. */
   const logOut = () =>
-    openDialog(
-      'Lock your wallet?',
-      [
-        h('p', {}, 'Your key stays on this device, encrypted.'),
-        h('p', { class: 'muted' }, 'Your safes and history stay visible on this device.'),
-        !words().ok && h('p', { class: 'notice warn' }, icon('bell'), 'Back up your recovery phrase first.'),
-      ],
-      button('Cancel', closeDialog),
-      action('Lock wallet', leave, { kind: 'primary', busy: 'Locking…' }),
-    );
+    words().ok
+      ? leave()
+      : openDialog(
+          'Lock your wallet?',
+          h('p', { class: 'notice warn' }, icon('bell'), 'Back up your recovery phrase first.'),
+          button('Cancel', closeDialog),
+          action('Lock wallet', leave, { kind: 'primary', busy: 'Locking…' }),
+        );
 
   /** Is the list of safes meant to be kept online? */
   const syncing = () => askLists && !lists.missing() && !store.read('list.off', false);
@@ -439,6 +438,16 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
       ),
       way,
       example(),
+      h(
+        'div',
+        { class: 'tale stack' },
+        h('h3', {}, 'No internet? You can still pay.'),
+        h(
+          'p',
+          { class: 'muted' },
+          'Phone to phone, with a QR code. Final once one of you is back online and it is confirmed.',
+        ),
+      ),
     );
 
   /** The first page of the wallet. On app.noidsafe.com it is only the way in, because noidsafe.com tells the rest. */
@@ -1267,7 +1276,7 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
         title,
         [
           h('p', { class: 'headline num' }, noid(p.amount)),
-          h('p', { class: 'muted' }, `From ${app.nameOf(p.from)}`),
+          h('p', { class: 'muted' }, `From ${app.payerName(p.from)}`),
           h('p', { class: `notice ${kind}` }, icon(kind ? 'clock' : 'check'), h('span', {}, text)),
         ],
         button('Done', closeDialog, 'primary'),
@@ -1346,7 +1355,7 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
         h('p', { class: 'mono wrap' }, address),
         h(
           'div',
-          { class: 'buttons' },
+          { class: 'buttons receive' },
           action(
             'Copy address',
             async () => {
@@ -1374,6 +1383,15 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
       : `${noid(onItsWay())}, ready in about a minute`;
   };
 
+  /** Reads an address with the camera and hands it to `use`. */
+  const scanAddress = (use) =>
+    scan((text) => {
+      const found = readRequest(text);
+      if (!found) return false;
+      closeDialog();
+      use(found.address);
+    }, takePayment);
+
   function send(people, scanned = null) {
     const net = app.net();
     const problem = problemLine();
@@ -1387,6 +1405,7 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
       autocapitalize: 'none',
     });
     const to = suggest(field, people);
+    const named = pickedName(field, people);
 
     const value = h('input', { inputmode: 'decimal', placeholder: '0', autocomplete: 'off' });
     const worth = h('small', { class: 'usd num' });
@@ -1406,6 +1425,7 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
     const fill = (found) => {
       asked = found;
       field.value = found.address;
+      field.dispatchEvent(new Event('input'));
       if (!found.amount) return;
       max = false;
       value.value = money(found.amount).replace(/,/g, '');
@@ -1433,7 +1453,7 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
       openDialog(
         'Send NOID',
         [
-          h('label', {}, 'To', to),
+          h('label', {}, 'To', to, named),
           canScan() &&
             !app.demo() &&
             h(
@@ -1530,6 +1550,31 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
     to.focus();
   }
 
+  /** Few people expect that a payment works without internet, so the wallet says it and shows how. */
+  const offlineHelp = (people) =>
+    openDialog(
+      'Pay without internet',
+      [
+        h(
+          'ol',
+          { class: 'numbered' },
+          ['They open Receive.', 'You scan their code, then sign.', 'They scan your code.'].map((t) => h('li', {}, t)),
+        ),
+        h('p', { class: 'hint' }, 'It is final once confirmed. One of you must go online within about an hour.'),
+      ],
+      button('Receive', receive),
+      button('Scan', () => scanAny(people), 'primary'),
+    );
+
+  const offlineRow = (people) =>
+    h(
+      'button',
+      { type: 'button', class: 'get-app', onclick: () => offlineHelp(people) },
+      icon('scan'),
+      h('span', {}, h('strong', {}, 'Pay without internet'), h('small', {}, 'Phone to phone, with a QR code')),
+      icon('right'),
+    );
+
   function walletCard(people) {
     const s = app.status();
     const b = app.demo() ? emptyBook() : book.read();
@@ -1558,7 +1603,7 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
             !waiting &&
             !promised &&
             !app.demo() &&
-            h('p', { class: 'hint' }, 'Empty. ', h('a', { href: '/help' }, 'How do I get NOID?')),
+            h('p', { class: 'hint' }, h('a', { href: '/help/noid' }, 'How do I get NOID?')),
         ),
         h(
           'div',
@@ -1575,6 +1620,7 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
             h('button', { type: 'button', onclick: () => scanAny(people) }, icon('scan'), 'Scan'),
         ),
       ),
+      canScan() && !app.demo() && offlineRow(people),
     ];
   }
 
@@ -1639,9 +1685,10 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
               : '';
         })
         .catch(() => {
-          note.textContent = store.read(at, []).length
-            ? 'Tokens as last seen.'
-            : 'Your tokens could not be loaded. Try again.';
+          note.replaceChildren(
+            store.read(at, []).length ? 'Tokens as last seen. ' : 'Tokens could not be loaded. ',
+            h('button', { type: 'button', class: 'small', onclick: () => app.route() }, 'Try again'),
+          );
         });
 
     return h('div', { class: 'stack' }, h('div', { class: 'title-row' }, h('h1', {}, 'Assets')), table, note);
@@ -1765,7 +1812,11 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
   const keyOf = (a) => a.txid ?? `${a.height} ${a.amount}`;
   const face = (a) =>
     a.status === 'confirming' ? spinner(36) : h('span', { class: 'round' }, icon(a.kind === 'sent' ? 'out' : 'in'));
-  const title = (a) => (a.kind === 'sent' ? `To ${app.isSafe(a.to) ? 'safe ' : ''}${app.nameOf(a.to)}` : 'Received');
+  const title = (a) => (a.kind === 'sent' ? 'Sent' : 'Received');
+  const other = (a) => {
+    if (a.kind === 'sent') return `To ${app.nameOf(a.to)}`;
+    return a.from && `From ${app.payerName(a.from)}`;
+  };
   const sum = (a) =>
     a.token
       ? `${a.kind === 'sent' ? '-' : '+'}${units(a.token.units)} ${a.token.symbol ? tokenName(a.token) : 'tokens'}`
@@ -1810,7 +1861,11 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
                 'span',
                 { class: 'two' },
                 h('strong', {}, title(a)),
-                h('small', { class: BAD.includes(a.status) ? 'bad' : null }, TEXT[a.status] ?? app.dayText(a.height)),
+                h(
+                  'small',
+                  { class: BAD.includes(a.status) ? 'bad' : null },
+                  TEXT[a.status] ?? [other(a), app.dayText(a.height)].filter(Boolean).join(' · '),
+                ),
               ),
               h('strong', { class: 'num' }, sum(a)),
             ),
@@ -1861,7 +1916,7 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
         'summary',
         {},
         face(a),
-        h('strong', {}, title(a)),
+        h('span', { class: 'two' }, h('strong', {}, title(a)), other(a) && h('small', {}, other(a))),
         h('span', { class: 'num' }, sum(a)),
         h('span', { class: 'muted hide-small' }, a.status === 'done' && a.height ? app.timeText(a.height) : ''),
         h('span', { class: 'hide-small' }),
@@ -2102,6 +2157,7 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
     assetsPage,
     activityCard,
     transactionsPage,
+    scanAddress,
     settingsParts,
     tasks,
     lists,

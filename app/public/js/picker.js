@@ -165,6 +165,19 @@ export function choose(options, value, onchange) {
   return field;
 }
 
+/** The name that belongs to the address in this field, shown below it, so that whoever was picked stays recognizable. `people` are
+ *  [address, name, remark], and a remark such as “name from the safe code” stays visible too. */
+export function pickedName(input, people) {
+  const line = h('small', { class: 'picked', role: 'status' });
+  const show = () => {
+    const [address, name, remark] = people.find(([a]) => a === input.value.trim()) ?? [];
+    line.replaceChildren(...(name ? [avatar(address, 20), remark ? `${name} · ${remark}` : name] : []));
+  };
+  input.addEventListener('input', show);
+  show();
+  return line;
+}
+
 /** Suggests saved people under an address field. `people` are [address, name, remark]. */
 export function suggest(input, people) {
   let list = null;

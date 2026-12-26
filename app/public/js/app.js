@@ -33,6 +33,7 @@ import { appUpdates } from './updates.js';
 import { VERSION } from './version.js';
 import { getPage } from './get.js';
 import { footer, helpPage } from './help.js';
+import { canScan } from './scan.js';
 import { byShortId, followLinks, open as openPage, parts, replace, shortId } from './pages.js';
 import { elsewhere, inApp, isFront } from './place.js';
 import { explorerLink, txDetails } from './explorer.js';
@@ -56,13 +57,14 @@ import { dateField, dayFrom, daysUntil } from './calendar.js';
 import { findSafe } from './find.js';
 import { isSafesBackup } from './keys.js';
 import { isAddress } from './address.js';
-import { choose, closeList, suggest } from './picker.js';
+import { choose, closeList, pickedName, suggest } from './picker.js';
 import {
   $,
   PERIODS,
   action,
   amount,
   avatar,
+  backTitle,
   both,
   button,
   card,
@@ -154,6 +156,8 @@ const mine = myWallet({
     route: () => route(),
     ensureOpen: () => ready(),
     nameOf: (a) => nameOf(a),
+    /** Who paid. A name that only came with somebody's safe code could be a stranger's idea, so then it is the address. */
+    payerName: (a) => (vouched(a) || store.read(`funding.${mode}.${a}`, null) ? nameOf(a) : short(a)),
     nameNote: (a) => [!store.read(`funding.${mode}.${a}`, null) && nameNote(a), safeNote(a)], // a safe made here needs no doubt
     dayText: (x) => dayText(x),
     timeText: (x) => timeText(x),
@@ -528,7 +532,7 @@ function topbar() {
               menuButton('close', 'Exit demo', () => setMode('node')),
             ]
           : [
-              h('a', { href: '/wallet' }, icon('settings'), 'Wallet settings'),
+              h('a', { href: '/wallet' }, icon('settings'), 'Settings'),
               !installed && h('a', { href: '/get' }, icon('download'), 'Get the app'),
               h('a', { href: '/help' }, icon('help'), 'Help'),
               menuButton('eye', 'Demo mode', () => setMode('demo')),
@@ -728,7 +732,7 @@ function draw(content) {
             'p',
             { class: 'offline', role: 'status' },
             icon('clock'),
-            `Offline. Showing what was saved ${moment(stale)}.`,
+            h('span', {}, `Offline. Showing what was saved ${moment(stale)}.`),
           ),
         stale && ownWay(),
         h('main', { id: 'main', tabindex: '-1' }, content),
@@ -868,7 +872,7 @@ async function route(moving = false) {
 
   if (page === 'help') {
     safe = view = null;
-    return frame(helpPage());
+    return frame(helpPage(parts()[1]));
   }
   if (page === 'get' && !installed) {
     safe = view = null;
@@ -968,7 +972,7 @@ const SAFE_SETTINGS = [
   ['security', 'Security', 'lock'],
   ['notifications', 'Notifications', 'bell'],
   ['look', 'Appearance', 'sun'],
-  ['data', 'Data', 'share'],
+  ['data', 'Share', 'share'],
   ['network', 'Network', 'globe'],
 ];
 
@@ -1058,17 +1062,22 @@ const appearance = () => [
     ),
     h('p', { class: 'hint' }, priceNote()),
   ),
-  setting(
-    'Addresses',
-    h(
-      'label',
-      { class: 'choice' },
-      h('input', {
-        type: 'checkbox',
-        checked: store.read('addresses.full', true),
-        onchange: (e) => store.write('addresses.full', e.target.checked),
-      }),
-      'Show full addresses in lists',
+  // A phone always shows them short.
+  h(
+    'div',
+    { class: 'off-phone' },
+    setting(
+      'Addresses',
+      h(
+        'label',
+        { class: 'choice' },
+        h('input', {
+          type: 'checkbox',
+          checked: store.read('addresses.full', true),
+          onchange: (e) => store.write('addresses.full', e.target.checked),
+        }),
+        'Show full addresses in lists',
+      ),
     ),
   ),
 ];
@@ -1212,9 +1221,12 @@ function connectionSetting() {
 function networkSettings() {
   if (!installed)
     return setting(
-      'Connection',
-      h('p', {}, 'NoidSafe server. It never sees your key.'),
-      h('p', { class: 'muted' }, 'More choices in the app.'),
+      'Network',
+      rows([
+        ['Network', 'Parano1d'],
+        ['Connection', 'NoidSafe server'],
+      ]),
+      h('p', { class: 'hint' }, 'To use your own node, get the app.'),
       h('div', { class: 'buttons' }, h('a', { class: 'button', href: '/get' }, icon('download'), 'Get the app')),
     );
 
@@ -1458,7 +1470,7 @@ function walletPage() {
 
   const page = pages.find(([id]) => id === parts()[1]);
   return settingsFrame({
-    title: walletless() ? 'Settings' : 'Wallet settings',
+    title: 'Settings',
     root: '/wallet',
     pages,
     open: page?.[0],
@@ -1494,8 +1506,8 @@ function attention() {
   const named = guest() ? [] : mine.lists.waiting();
   if (named.length > 3)
     list.push({
-      title: `${named.length} new safes found`,
-      text: 'Unknown sender? Dismiss.',
+      title: `${named.length} safes shared with you`,
+      text: 'Dismiss any you do not recognize.',
       actions: () =>
         button('Dismiss all', () => {
           named.forEach(mine.lists.decline);
@@ -1504,8 +1516,8 @@ function attention() {
     });
   for (const r of named)
     list.push({
-      title: 'New safe found',
-      text: `“${r.name}”. Unknown sender? Dismiss.`,
+      title: 'Safe shared with you',
+      text: `“${r.name}”. Not expecting it? Dismiss.`,
       actions: () => [
         button('View', () => checkImport(r), 'primary'),
         button('Dismiss', () => {
@@ -1547,7 +1559,7 @@ function todoPage() {
   return h(
     'div',
     { class: 'stack' },
-    h('div', { class: 'title-row' }, h('h1', {}, 'Notifications'), h('a', { class: 'button', href: '/' }, 'Back')),
+    backTitle('Notifications'),
     list.length
       ? list.map(({ title, text, actions }, i) =>
           h(
@@ -1597,7 +1609,7 @@ async function accountsPage() {
 
     const mark = (v) => {
       const count = v.queue.filter((t) => t.coin.signer === status.active).length;
-      if (v.place === 'lost') total.textContent = desktop ? 'Not synced' : 'Code needed';
+      if (v.place === 'lost') total.textContent = 'Not synced';
       else if (v.place === 'failed') total.textContent = 'Failed';
       else if (v.place === 'arriving' && !v.total) total.textContent = 'Pending';
       else total.replaceChildren(both(v.total));
@@ -1643,12 +1655,16 @@ async function accountsPage() {
       'div',
       { class: 'title-row' },
       h('h2', {}, 'Safes'),
-      h(
-        'div',
-        { class: 'buttons' },
-        button('Add existing safe', importDialog),
-        h('a', { class: 'button', href: '/new' }, icon('plus'), 'Create safe'),
-      ),
+      lines.length + shared.length > 0 &&
+        menu(
+          [icon('plus'), 'Add safe'],
+          'Add safe',
+          [
+            h('a', { href: '/new' }, icon('plus'), 'Create safe'),
+            menuButton('download', 'Add existing safe', importDialog),
+          ],
+          'below',
+        ),
     ),
     shared.map((r) =>
       h(
@@ -1657,7 +1673,7 @@ async function accountsPage() {
         h(
           'div',
           { class: 'title-row' },
-          h('p', {}, h('strong', {}, `“${r.name}”`), ' was shared with you.'),
+          h('span', { class: 'two' }, h('strong', {}, r.name), h('small', {}, 'Shared with you')),
           button('View', () => checkImport(r)),
         ),
       ),
@@ -1672,13 +1688,20 @@ async function accountsPage() {
               'wallet',
               'No safes yet',
               h('p', { class: 'muted' }, 'For someone you love, or for yourself later.'),
-              demo && action('Create demo safe', sampleSafe, { kind: 'primary', busy: 'Setting up…' }),
+              h(
+                'div',
+                { class: 'buttons' },
+                demo
+                  ? action('Create demo safe', sampleSafe, { kind: 'primary', busy: 'Setting up…' })
+                  : h('a', { class: 'button', href: '/new' }, 'Create safe'),
+                button('Add existing safe', importDialog),
+              ),
             ),
           ),
   );
 
-  const side = (!demo && !guest() && mine.activityCard()) || howItWorks();
-  return h('div', { class: 'columns' }, main, side);
+  const side = (!demo && !guest() && mine.activityCard()) || (!lines.length && howItWorks());
+  return h('div', { class: side ? 'columns' : 'stack' }, main, side);
 }
 
 function saveNew(record, deposit, by, result) {
@@ -1732,6 +1755,7 @@ async function sampleSafe() {
   if (store.get('demo', record.id)) return go(at(record.id));
   saveNew(record, 3650 * NOID, giver, await net.fund(buildSafe(record.terms).definition, 3650 * NOID));
   await net.rpc('walletSetActiveAddress', [1]);
+  toast(`You are now ${status.addresses[1].name}, the recipient.`);
   go(at(record.id));
 }
 
@@ -1934,8 +1958,9 @@ function lostCard() {
     return h(
       'section',
       { class: 'card hand-over stack' },
-      h('h2', {}, 'Safe out of sync'),
-      h('p', {}, 'Your money is safe. Ask a member for the safe code, or open it in the Windows app.'),
+      h('h2', {}, 'Not synced'),
+      h('p', {}, 'Your money is safe. This device needs the latest safe code. Any member can share it.'),
+      h('div', { class: 'buttons' }, button('Enter safe code', importDialog, 'primary')),
     );
 
   const bar = h('i', { style: 'width:0' });
@@ -2121,8 +2146,8 @@ function overview() {
               h(
                 'span',
                 {},
-                h('strong', { class: 'num' }, `${money(left, 2)} NOID`),
-                h('small', {}, `left of ${money(t.limit)}${view.coins.length > 1 ? ', in one payment' : ''}`),
+                h('strong', { class: 'num' }, `${money(left, 2)} NOID left`),
+                h('small', {}, `of ${noid(t.limit)}${view.coins.length > 1 ? ', in one payment' : ''}`),
                 h('small', {}, resets()),
               ),
             ),
@@ -2238,17 +2263,8 @@ function pendingLine(t) {
     !done &&
       owns(t.coin.signer) &&
       action(
-        'Approve',
-        () =>
-          guest()
-            ? needWallet()
-            : yours
-              ? confirmRequest(t)
-              : needPerson(
-                  t.coin.signer,
-                  'Approve',
-                  `${nameOf(t.coin.signer)} approves next. Guardians approve in order.`,
-                ),
+        yours || guest() ? 'Approve' : `Continue as ${nameOf(t.coin.signer)}`,
+        () => (guest() ? needWallet() : yours ? confirmRequest(t) : actAs(t.coin.signer)),
         { kind: yours ? 'primary' : '', busy: 'Checking…' },
       ),
   );
@@ -2257,7 +2273,7 @@ function pendingLine(t) {
 const KIND = {
   deposit: ['in', 'Received'],
   payment: ['out', 'Sent'],
-  request: ['out', 'Sent above limit'],
+  request: ['out', 'Sent'],
   collect: ['out', 'Collected'],
 };
 
@@ -2595,18 +2611,9 @@ function transaction(t, queued, open) {
             'div',
             { class: 'buttons' },
             action(
-              'Approve',
-              () =>
-                guest()
-                  ? needWallet()
-                  : mine
-                    ? confirmRequest(t)
-                    : needPerson(
-                        t.coin.signer,
-                        'Approve',
-                        `${nameOf(t.coin.signer)} approves next. Guardians approve in order.`,
-                      ),
-              { kind: 'primary', busy: 'Checking…' },
+              mine || guest() ? 'Approve' : `Continue as ${nameOf(t.coin.signer)}`,
+              () => (guest() ? needWallet() : mine ? confirmRequest(t) : actAs(t.coin.signer)),
+              { kind: mine || guest() ? 'primary' : '', busy: 'Checking…' },
             ),
           ),
       ),
@@ -2651,7 +2658,7 @@ async function confirmRequest(t) {
       ['Then', next ? `${nameOf(next)} approves` : 'It is paid at once'],
       ['Network fee', noid(seen.fee, 6)],
     ],
-    `Call ${nameOf(safe.terms.beneficiary)} first. Not sure? Do nothing. No undo.`,
+    `Check with ${nameOf(safe.terms.beneficiary)} before you approve. This cannot be undone.`,
     next ? 'Approved.' : 'Approved and paid.',
     'Approve',
   );
@@ -2724,7 +2731,9 @@ function sendPage() {
         empty(
           'out',
           !coin
-            ? 'There is no money in this safe to send.'
+            ? lost()
+              ? 'Not synced yet, so nothing can be sent.'
+              : 'There is no money in this safe to send.'
             : ended()
               ? 'This safe has ended.'
               : `Only ${nameOf(t.beneficiary)} can start a transaction.`,
@@ -2740,6 +2749,7 @@ function sendPage() {
   const side = h('aside', { class: 'card flow' });
   const problem = h('p', { class: 'bad', role: 'alert' });
   const recipient = h('div', { class: 'stack tight' });
+  const withName = (input, list) => [suggest(input, list), pickedName(input, list)];
   const value = () => parseMoney(d.amount);
   const large = () => t.signers.length > 0 && value() > t.limit;
   /** One payment takes its money from one deposit: the fullest for a large amount, otherwise the one that can pay most now. */
@@ -2784,7 +2794,7 @@ function sendPage() {
             `Only ${noid(coin.available)} is left. It resets ${coin.resetsAt ? `in ${span(coin.resetsAt - status.height)}` : 'soon'}.`,
           )
         : rows([
-            ['Available limit', noid(Math.min(coin.available, coin.amount))],
+            ['Available', noid(mostFrom(coin, requestNeedsLimit(t)))],
             ['Total balance', noid(view.total)],
           ]),
     );
@@ -2800,19 +2810,24 @@ function sendPage() {
                 'span',
                 {},
                 h('strong', {}, `${nameOf(status.active)} (you)`),
-                h('small', {}, 'Above the limit: only to you'),
+                h('small', {}, `Above ${noid(t.limit)}, only to yourself`),
               ),
             ),
             d.to &&
               d.to !== status.active &&
-              h('p', { class: 'notice warn' }, icon('help'), `Goes to you, not to ${nameOf(d.to)}.`),
+              h(
+                'p',
+                { class: 'notice warn' },
+                icon('help'),
+                `Above ${noid(t.limit)} you cannot send to ${nameOf(d.to)}.`,
+              ),
           ]
         : [
             h(
               'label',
               {},
               'To',
-              suggest(
+              ...withName(
                 h('input', {
                   value: d.to,
                   placeholder: 'o1… or choose from your address book',
@@ -2826,7 +2841,8 @@ function sendPage() {
                 people,
               ),
             ),
-          ]),
+          ]
+      ).filter(Boolean),
     );
   }
 
@@ -2875,7 +2891,7 @@ function sendPage() {
       throw new Error(
         over
           ? `The limit also pays the fee of a request, and it is used up. Try again ${coin.resetsAt ? `in ${span(coin.resetsAt - status.height)}` : 'soon'}.`
-          : 'The network fee counts too. Try a slightly smaller amount.',
+          : `You can send up to ${noid(mostFrom(coin, requestNeedsLimit(t)))}. The rest covers the network fee.`,
       );
     });
     // Without anything left for a fee, not even all guardians together could release money before the next reset.
@@ -2930,11 +2946,7 @@ function sendPage() {
         h(
           'div',
           { class: 'title-row' },
-          h(
-            'span',
-            { class: 'hint' },
-            `Up to ${noid(mostFrom(view.coins[0], requestNeedsLimit(t)))}${t.signers.length ? ' without approval' : ''}`,
-          ),
+          h('span', { class: 'hint' }, `Available ${noid(mostFrom(view.coins[0], requestNeedsLimit(t)))}`),
           button(
             'Max',
             () => {
@@ -3005,24 +3017,26 @@ function sendPage() {
 
 /* ---------- address book ---------- */
 function bookPage() {
-  const entries = Object.entries({ ...safe.names, ...book() })
-    .filter(([a]) => isAddress(a))
+  const entries = Object.entries({ ...(safe ? safe.names : store.ownNames(mode)), ...book() })
+    .filter(([a]) => isAddress(a) && (safe || !canActAs(a))) // one's own accounts have a page of their own
     .sort((a, b) => a[1].localeCompare(b[1]));
 
   const saved = book();
-  const t = safe.terms;
+  const t = safe?.terms;
 
   const role = (a) =>
-    a === t.beneficiary
-      ? 'Recipient'
-      : t.signers.includes(a)
-        ? 'Guardian'
-        : a === t.recovery
-          ? 'Remaining funds go to'
-          : 'Contact';
+    !t
+      ? null
+      : a === t.beneficiary
+        ? 'Recipient'
+        : t.signers.includes(a)
+          ? 'Guardian'
+          : a === t.recovery
+            ? 'Remaining funds go to'
+            : 'Contact';
   const save = (all) => {
     store.write(`book.${mode}`, all);
-    drawSafe('book');
+    route();
   };
 
   function edit(address = '', name = '') {
@@ -3031,7 +3045,7 @@ function bookPage() {
     const problem = h('p', { class: 'bad', role: 'alert' });
 
     openDialog(
-      address ? 'Edit entry' : 'Create entry',
+      address ? 'Edit contact' : 'Add contact',
       [h('label', {}, 'Name', n), h('label', {}, 'Address', a), problem],
       button('Cancel', closeDialog),
       action(
@@ -3051,6 +3065,7 @@ function bookPage() {
   return h(
     'div',
     { class: 'stack' },
+    safe && h('h1', {}, 'Address book'),
     h(
       'div',
       { class: 'buttons book-tools' },
@@ -3061,7 +3076,7 @@ function bookPage() {
           onclick: () => (guest() ? needWallet() : edit()),
         },
         icon('plus'),
-        'New entry',
+        'Add contact',
       ),
     ),
     h(
@@ -3084,7 +3099,7 @@ function bookPage() {
                   !vouched(a) && h('small', {}, 'Name from the safe code'),
                 ),
               ),
-              h('span', { class: 'tag' }, role(a)),
+              role(a) && h('span', { class: 'tag' }, role(a)),
               h(
                 'span',
                 { class: 'tools' },
@@ -3100,7 +3115,7 @@ function bookPage() {
               ),
             ),
           )
-        : empty('book', 'No entries yet'),
+        : empty('book', 'No contacts yet'),
     ),
   );
 }
@@ -3154,7 +3169,7 @@ function importContacts() {
     openDialog(
       'Import address book',
       [
-        h('p', {}, count === 1 ? '1 new entry.' : `${count} new entries.`),
+        h('p', {}, count === 1 ? '1 new contact.' : `${count} new contacts.`),
         known > 0 && h('p', { class: 'muted' }, `${known} already in your address book. Their names stay.`),
         count > 0 && h('p', { class: 'notice warn' }, icon('help'), 'Only import a file that you made yourself.'),
         count > 0 &&
@@ -3208,12 +3223,14 @@ const contactTools = (
   action('Export', () => exportContacts(list), { lead: 'download', disabled: !Object.keys(list).length }),
 ];
 
-const contactsSetting = () =>
+const contactsSetting = () => [
+  bookPage(),
   setting(
-    'Address book',
+    'Import and export',
     h('p', { class: 'muted' }, 'Spreadsheet file, not encrypted.'),
     h('div', { class: 'buttons' }, contactTools()),
-  );
+  ),
+];
 
 /* ---------- settings ---------- */
 const setting = (title, ...body) =>
@@ -3379,7 +3396,8 @@ const lockedPage = (record, deposit) =>
   h(
     'section',
     { class: 'card focus locked-page' },
-    h('h1', {}, `${record.name} is locked`),
+    h('h1', {}, 'Safe created'),
+    h('p', { class: 'muted' }, record.name),
     lockedSum(record, deposit),
     record.network === 'node' && h('p', { class: 'hint' }, 'Confirming, about a minute.'),
     onChain('tx', store.read(`funding.${record.network}.${record.id}`, [])[0]?.txid),
@@ -3464,7 +3482,7 @@ function createPage() {
           h('input', {
             value: p.address,
             'aria-label': `${title} address`,
-            placeholder: 'o1…',
+            placeholder: 'Address, o1…',
             spellcheck: 'false',
             autocomplete: 'off',
             autocapitalize: 'none',
@@ -3481,6 +3499,27 @@ function createPage() {
           Object.entries(knownNames),
         ),
       ),
+      canScan() &&
+        h(
+          'div',
+          { class: 'buttons' },
+          h(
+            'button',
+            {
+              type: 'button',
+              class: 'small',
+              onclick: () =>
+                mine.scanAddress((address) => {
+                  const typed = p.address ? '' : p.name; // a name that belonged to another address does not stay
+                  p.address = address;
+                  p.name = ownAccount(address) || knownNames[address] || typed;
+                  draw();
+                }),
+            },
+            icon('scan'),
+            'Scan QR code',
+          ),
+        ),
     );
   }
 
@@ -3533,7 +3572,9 @@ function createPage() {
     const names = {};
     const limit = limitNow();
 
-    for (const p of [d.spender, rest, ...signers]) if (p.name) names[p.address] ??= p.name;
+    // “Account 1” means nothing to the others, who have an Account 1 of their own.
+    for (const p of [d.spender, rest, ...signers])
+      if (p.name && !(ownAccount(p.address) && /^Account \d+$/.test(p.name))) names[p.address] ??= p.name;
     return validateRecord({
       name: title(),
       network: mode,
@@ -3611,7 +3652,7 @@ function createPage() {
 
   const STEPS = [
     [
-      'How much to lock?',
+      'How much?',
       () => {
         showPlan();
         return [
@@ -3830,7 +3871,12 @@ function createPage() {
             t.signers.map((s) => member(s, 'Guardian')),
             t.recovery !== t.beneficiary && member(t.recovery, 'Remaining funds'),
           ),
-          t.signers.length > 0 && t.maxRequest !== NO_CAP && rows([['Maximum per transaction', noid(t.maxRequest, 6)]]),
+          rows([
+            ['Safe name', r.name],
+            ['Above the limit', t.signers.length ? 'Every guardian approves' : 'Not allowed'],
+            t.signers.length > 0 && t.maxRequest !== NO_CAP && ['Maximum per transaction', noid(t.maxRequest, 6)],
+            t.recovery === t.beneficiary && ['Remaining funds go to', nameOf(t.recovery, r)],
+          ]),
           h(
             'p',
             { class: 'notice' },
@@ -3874,7 +3920,7 @@ function createPage() {
               draw();
             }),
         action(
-          last ? 'Lock' : 'Next',
+          last ? 'Create safe' : 'Next',
           async () => {
             check();
             if (d.step === 3) await ready(); // the password is asked for before the last look, not after
@@ -3904,7 +3950,7 @@ function createPage() {
             delete drafts.create;
             frame(lockedPage(record, deposit));
           },
-          { kind: 'primary', problem, busy: last ? 'Locking…' : 'Checking…' },
+          { kind: 'primary', problem, busy: last ? 'Creating…' : 'Checking…' },
         ),
       ),
     );

@@ -1,5 +1,6 @@
 // Small building blocks: elements, icons, avatars, menus, dialogs and number formats.
 import { copyText } from './platform.js';
+import { replace } from './pages.js';
 import { BLOCK_SECONDS, DAY_BLOCKS, NOID } from './safe.js';
 
 export const $ = (id) => document.getElementById(id);
@@ -325,6 +326,14 @@ export const rows = (list) =>
     'dl',
     {},
     list.filter(Boolean).map(([k, v]) => h('div', {}, h('dt', {}, k), h('dd', { class: 'num' }, v))),
+  );
+/** The title of a page that is opened from another one, with the way back where every app has it. */
+export const backTitle = (title) =>
+  h(
+    'div',
+    { class: 'back-title' },
+    iconButton('left', 'Back', () => (history.length > 1 ? history.back() : replace('/'))),
+    h('h1', {}, title),
   );
 export const card = (title, aside, ...body) =>
   h('section', { class: 'card' }, title && h('div', { class: 'card-head' }, h('h2', {}, title), aside), body);

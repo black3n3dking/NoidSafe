@@ -1,9 +1,8 @@
 // Questions people ask, answered in the app itself, so Help also works offline and without NoidSafe's servers.
 import { EXPLORER } from './explorer.js';
 import { copyText, desktop, openHelp } from './platform.js';
-import { replace } from './pages.js';
 import { VERSION } from './version.js';
-import { action, card, h, icon, toast } from './ui.js';
+import { action, backTitle, card, h, icon, toast } from './ui.js';
 
 const EMAIL = 'info@noidsafe.com';
 const MAIL = `mailto:${EMAIL}?subject=NoidSafe%20question`;
@@ -30,7 +29,7 @@ export function footer({ settings = true, help = '/help' } = {}) {
     { class: 'foot' },
     h('span', {}, '© 2026 NoidSafe'),
     !desktop && h('a', { href: EXPLORER, target: '_blank', rel: 'noopener noreferrer' }, 'Block explorer'),
-    settings && h('a', { href: '/wallet/appearance' }, 'Preferences'),
+    settings && h('a', { href: '/wallet' }, 'Settings'),
     h('a', { href: help }, 'Help'),
     mail,
     h('span', {}, `v${VERSION}`),
@@ -80,8 +79,8 @@ const TOPICS = [
     [
       ['How do I get NOID?', 'Share your address (Receive), mine it, or buy it on an exchange. We never sell NOID.'],
       [
-        'Can I pay offline?',
-        'Yes. Scan their Receive code, sign, and let them scan yours. One of you must go online within about an hour.',
+        'Can I pay without internet?',
+        'Yes, from your wallet. They open Receive, you scan their code and sign, and they scan yours. One of you must go online within about an hour.',
       ],
       ['Is an offline payment safe to accept?', 'Only once confirmed. Until then it can be spent elsewhere.'],
       ['Why is my payment pending?', 'It takes a minute or two.'],
@@ -94,7 +93,17 @@ const TOPICS = [
   ],
 ];
 
-export function helpPage() {
+/** Links to one answer: /help/noid opens it. */
+const DIRECT = { noid: 'How do I get NOID?' };
+
+export function helpPage(wanted) {
+  const direct = Object.hasOwn(DIRECT, wanted ?? '') ? DIRECT[wanted] : null;
+  const shown = ([q, a]) => {
+    const item = h('details', { open: q === direct }, h('summary', {}, h('span', {}, q), icon('down')), h('p', {}, a));
+    if (q === direct) setTimeout(() => item.scrollIntoView({ block: 'center' }));
+    return item;
+  };
+
   const outside = (label, href, name, pic, kind = '') =>
     h(
       'a',
@@ -117,20 +126,8 @@ export function helpPage() {
   return h(
     'div',
     { class: 'stack help' },
-    h(
-      'div',
-      { class: 'title-row' },
-      h('h1', {}, 'Help'),
-      h('button', { type: 'button', onclick: () => (history.length > 1 ? history.back() : replace('/')) }, 'Back'),
-    ),
-    TOPICS.map(([title, list]) =>
-      h(
-        'section',
-        { class: 'card flush' },
-        h('h2', {}, title),
-        list.map(([q, a]) => h('details', {}, h('summary', {}, h('span', {}, q), icon('down')), h('p', {}, a))),
-      ),
-    ),
+    backTitle('Help'),
+    TOPICS.map(([title, list]) => h('section', { class: 'card flush' }, h('h2', {}, title), list.map(shown))),
     card(
       'Contact support',
       null,
