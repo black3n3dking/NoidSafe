@@ -405,6 +405,7 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
         ].map(([when, what]) => h('li', {}, h('strong', {}, when), h('span', {}, what))),
       ),
       h('p', { class: 'promise' }, icon('lock'), 'Once a safe is made, nobody can change its rules, including us.'),
+      h('p', { class: 'promise' }, icon('eye'), 'Source available: anyone can read the code.'),
     );
 
   const wayIn = (title, content, get) =>

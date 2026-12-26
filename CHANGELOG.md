@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.4.8 (26 December 2026)
+
+### Added
+
+- Search engines and other readers without JavaScript get the front page in plain words, a list of pages and a few facts.
+- A shared link shows a preview picture.
+- The front page says that the source is available.
+
 ## 2.4.7 (26 December 2026)
 
 ### Changed

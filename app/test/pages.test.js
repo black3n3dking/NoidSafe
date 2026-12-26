@@ -97,3 +97,31 @@ test('the page asks for all its files at once, and only for files that it needs'
   ];
   assert.deepEqual(asked.map((m) => m[1]).sort(), [...needed].sort());
 });
+
+test('whoever reads without JavaScript finds the same words as on the front page', () => {
+  const at = (path) => readFileSync(new URL(`../public/${path}`, import.meta.url), 'utf8');
+  const page = at('index.html');
+  const plain = page.match(/<noscript>([^]*)<\/noscript>/)[1];
+  const front = at('js/mywallet.js');
+  for (const words of [
+    'Look after them, even when you’re gone',
+    'A wallet and safe for NOID, a cryptocurrency',
+    'You put 3,650 NOID aside for Sam.',
+    'Sam can spend up to 30 NOID.',
+    'Maya and Leo, the guardians you trust, can approve it.',
+    'It carries on, just as you left it.',
+    'The person you named can collect what is left.',
+    'Once a safe is made, nobody can change its rules, including us.',
+    'Source available: anyone can read the code.',
+  ])
+    for (const text of [plain, front]) assert.ok(text.includes(words), words);
+
+  const facts = JSON.parse(page.match(/<script type="application\/ld\+json">([^]*?)<\/script>/)[1]);
+  assert.equal(facts.url, 'https://noidsafe.com/');
+  assert.ok(at('robots.txt').includes('Sitemap: https://noidsafe.com/sitemap.xml'));
+  for (const [, link] of at('sitemap.xml').matchAll(/<loc>(.*?)<\/loc>/g)) {
+    const { hostname, pathname } = new URL(link);
+    assert.ok(exists(pathname), link);
+    assert.equal(hostname, pathname === '/' ? 'noidsafe.com' : 'app.noidsafe.com');
+  }
+});

@@ -6,7 +6,7 @@ import { DOWNLOADS } from '../../app/public/js/downloads.js';
 import { requested } from '../../app/public/js/fingerprint.js';
 import { REPOSITORY } from '../../app/repository.js';
 import { exists, isPage } from '../../app/public/js/pages.js';
-import { elsewhere, isFront } from '../../app/public/js/place.js';
+import { STORY, elsewhere, isFront } from '../../app/public/js/place.js';
 import { MAX_ASK, answer, asked, changes } from '../../app/lists.js';
 import { APPS, HEADERS, MAX_CALLS, MAX_RPC, createGateway, visitor } from '../../app/gateway.js';
 import { download } from './downloads.js';
@@ -106,6 +106,8 @@ export function worker(module, { repository = REPOSITORY, apps = DOWNLOADS } = {
     );
     for (const [name, value] of Object.entries(HEADERS)) answer.headers.set(name, value);
     answer.headers.set('cache-control', 'no-cache');
+    // Both addresses begin with the same page, so search engines are told which one to show.
+    if (url.pathname === '/') answer.headers.set('link', `<${STORY}>; rel="canonical"`);
     return answer;
   }
 

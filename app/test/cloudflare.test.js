@@ -121,6 +121,10 @@ test('noidsafe.com is one page, and the rest is at app.noidsafe.com', async () =
   assert.deepEqual(await at('/connect'), [302, '/']);
   assert.deepEqual(await at('/start'), [302, 'https://app.noidsafe.com/start']);
   assert.deepEqual(await at('/help'), [302, 'https://app.noidsafe.com/help']);
+  const main = '<https://noidsafe.com/>; rel="canonical"';
+  for (const site of ['https://noidsafe.com', 'https://app.noidsafe.com'])
+    assert.equal((await ask('/', undefined, site)).headers.get('link'), main); // the one that search engines show
+  assert.equal((await ask('/help', undefined, 'https://app.noidsafe.com')).headers.get('link'), null);
   assert.deepEqual(await at('/wp-login'), [404, null]); // nothing to follow for a program that guesses
   assert.equal((await ask('/start', undefined, 'https://app.noidsafe.com')).status, 200);
   assert.equal((await ask('/rpc', undefined, 'https://noidsafe.com')).status, 405); // released apps still ask here
