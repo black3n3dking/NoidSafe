@@ -283,7 +283,7 @@ export function myLists({ store, ask, signer, introduce, accounts, addAccounts, 
         for (const text of await ask({ do: 'card.get', address })) {
           const card = await readCard(signer, address, text);
           if (!card) continue;
-          const note = await sealNote(card.key, shareCode(record));
+          const note = await sealNote(card.key, shareCode({ ...record, states: store.known(record) }));
           const arrived = await ask({ do: 'inbox.add', box: card.box, note }).catch(() => false); // full: tried again later
           ask.check();
           if (!arrived) break;

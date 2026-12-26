@@ -1,5 +1,5 @@
-// The Windows and Android apps are on GitHub, which sets no limit on downloads. Older links to our own address lead there.
-import { releaseFile } from '../../app/public/js/fingerprint.js';
+// The Windows and Android apps are on GitHub, which sets no limit on downloads. The links on our site lead there.
+import { releaseFile } from '../../app/repository.js';
 
 /** `file` is an entry of app/public/js/downloads.js. */
 export const download = (repository, file) =>

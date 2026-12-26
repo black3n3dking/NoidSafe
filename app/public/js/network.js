@@ -3,6 +3,7 @@ import { applyCall, contractAddress, encodeOpening, toHex } from './contract.js'
 import { DAY_BLOCKS, resetOf } from './safe.js';
 
 const PATIENCE = 20_000; // milliseconds for a question
+const PAGES = 60; // of 256 coins at one address
 const PROVING = 45_000; // and for a proof
 const MAX_PROOF = 1 << 20; // bytes, more than ten times a real one
 
@@ -114,22 +115,6 @@ export function withBackup(server, nodes, { wait = 3000, rest = 60_000, now = Da
   return Object.assign(ask, { resting: () => now() < until });
 }
 
-/** The node inside the app answers only when nothing else does, and then leads for `rest` before the others are tried again. */
-export function lastResort(others, node, { rest = 60_000, now = Date.now } = {}) {
-  let until = 0;
-
-  return async (method, params = []) => {
-    if (now() < until && (await node.ready())) return node.ask(method, params);
-    try {
-      return await others(method, params);
-    } catch (e) {
-      if (!e.offline || !(await node.ready())) throw e;
-      until = now() + rest;
-      return node.ask(method, params);
-    }
-  };
-}
-
 /** A server that can prove is quicker for most phones. One that cannot says so once, and is never sent a job. */
 export function remoteProver({ base = '', fetcher = (...a) => fetch(...a) } = {}) {
   let able = null;
@@ -233,7 +218,8 @@ export class Network {
     const opening = await this.register(definition);
     const found = [];
     const heights = [];
-    for (let from = 0, page = 0; from !== null && page < 20; page++) {
+    let from = 0;
+    for (let page = 0; from !== null && page < PAGES; page++) {
       const r = await this.rpc('getObjectInstances', [opening, from, 256]);
       if (r.height != null) heights.push(safeNumber(r.height));
       for (const c of r.slots)
@@ -246,7 +232,7 @@ export class Network {
           });
       from = r.next_slot ?? null;
     }
-    return Object.assign(found, { heights });
+    return Object.assign(found, { heights, more: from !== null });
   }
 
   async knownStates(definition) {

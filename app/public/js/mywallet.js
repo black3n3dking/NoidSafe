@@ -14,7 +14,7 @@ import {
 } from './keys.js';
 import { covered, safesState, wordsState } from './backup.js';
 import { myLists } from './lists.js';
-import { explorerLink } from './explorer.js';
+import { explorerLink, txDetails } from './explorer.js';
 import { believable } from './clock.js';
 import { FILE, paymentFile, readPaymentFile, readRequest, requestText } from './offline.js';
 import { copyText, handOver, hideFromScreenshots, installed, pickFile, saveFile, shareText } from './platform.js';
@@ -36,6 +36,7 @@ import {
   card,
   closeDialog,
   copyButton,
+  empty,
   explain,
   h,
   icon,
@@ -52,6 +53,7 @@ import {
   toast,
   usd,
   usdText,
+  waiting,
 } from './ui.js';
 
 /** Minutes without a touch before the wallet locks. */
@@ -1592,7 +1594,9 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
         h('span', { class: 'person' }, picture, h('span', {}, h('strong', {}, name), h('small', {}, about))),
         h('span', { class: 'num' }, price),
         h('span', { class: 'both num' }, h('strong', {}, balance), value),
-        h('button', { type: 'button', class: 'small', 'aria-label': `Send ${name}`, onclick: go }, 'Send'),
+        go
+          ? h('button', { type: 'button', class: 'small', 'aria-label': `Send ${name}`, onclick: go }, 'Send')
+          : h('span', {}),
       );
 
     const draw = (list) =>
@@ -1613,12 +1617,14 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
             worth(1_000_000),
             units(t.units),
             worth(Number(t.units)),
-            () => sendToken(t),
+            !t.seen && (() => sendToken(t)),
           );
         }),
       );
 
-    draw(demo ? [] : store.read(at, null));
+    const before = demo ? [] : store.read(at, null);
+    draw(before);
+    if (!before) note.replaceChildren(waiting('Loading tokens…'));
     if (!demo)
       app
         .net()
@@ -1626,11 +1632,16 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
         .then((list) => {
           store.write(at, list);
           draw(list);
-          if (!list.length) note.textContent = 'Parano1d tokens you receive appear here.';
+          note.textContent = !list.length
+            ? 'Parano1d tokens you receive appear here.'
+            : list.some((t) => t.seen)
+              ? 'Tokens from noidexplorer.org. To send them, use the Windows app.'
+              : '';
         })
         .catch(() => {
-          // Public nodes keep no list of tokens.
-          note.textContent = store.read(at, []).length ? 'Tokens as last seen.' : 'Tokens cannot be shown right now.';
+          note.textContent = store.read(at, []).length
+            ? 'Tokens as last seen.'
+            : 'Your tokens could not be loaded. Try again.';
         });
 
     return h('div', { class: 'stack' }, h('div', { class: 'title-row' }, h('h1', {}, 'Assets')), table, note);
@@ -1715,77 +1726,159 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
     to.focus();
   }
 
-  function activityCard() {
+  const TEXT = {
+    confirming: 'Confirming…',
+    signed: 'Signed. Waiting for internet.',
+    waiting: 'Not confirmed. Go online.',
+    refused: 'Refused. Not paid.',
+    failed: 'Expired. Not paid.',
+    expired: 'Not sent.',
+    unsure: 'Unclear. Ask them.',
+  };
+  const BAD = ['expired', 'unsure', 'refused', 'failed'];
+  const opened = new Set(); // transactions that stay open when the page is drawn again
+
+  /** What the active account sent and received, newest first. */
+  function activity() {
     const s = app.status();
     const b = book.read();
-
-    const list = [
-      ...(b.incoming ?? []).map((p) => ({ ...p, kind: 'received' })),
+    if (app.demo()) return [];
+    return [
+      ...(b.incoming ?? []).map((p) => ({
+        ...p,
+        kind: 'received',
+        height: null,
+        status: p.status === 'sent' ? 'confirming' : p.status,
+      })),
       ...b.pending
         .filter((p) => (!p.doubt || p.lost) && (!p.call || p.token) && p.from === s.active)
         .map((p) => ({
           ...p,
           kind: 'sent',
+          height: null, // the block it was made after, not the one it is in
           status: p.lost && p.doubt ? 'unsure' : p.offline ? 'signed' : 'confirming',
         })),
       ...b.activity.filter((a) => a.address === s.active),
-    ].slice(0, 8);
+    ];
+  }
 
-    const text = {
-      confirming: 'Confirming…',
-      sent: 'Confirming…',
-      signed: 'Signed. Waiting for internet.',
-      waiting: 'Not confirmed. Go online.',
-      refused: 'Refused. Not paid.',
-      failed: 'Expired. Not paid.',
-      expired: 'Not sent.',
-      unsure: 'Unclear. Ask them.',
-      done: null,
-    };
+  const keyOf = (a) => a.txid ?? `${a.height} ${a.amount}`;
+  const face = (a) =>
+    a.status === 'confirming' ? spinner(36) : h('span', { class: 'round' }, icon(a.kind === 'sent' ? 'out' : 'in'));
+  const title = (a) => (a.kind === 'sent' ? `To ${app.isSafe(a.to) ? 'safe ' : ''}${app.nameOf(a.to)}` : 'Received');
+  const sum = (a) =>
+    a.token
+      ? `-${units(a.token.units)} ${a.token.symbol ? tokenName(a.token) : 'tokens'}`
+      : `${a.kind === 'sent' ? '-' : '+'}${noid(a.amount)}`;
 
+  function activityCard() {
+    const list = activity();
     return (
       list.length > 0 &&
       card(
         'Recent transactions',
-        null,
-        list.map((a) =>
+        h('a', { class: 'more', href: '/transactions' }, 'View all', icon('right')),
+        list
+          .slice(0, 5)
+          .map((a) =>
+            h(
+              'a',
+              { class: 'line brief', href: '/transactions', onclick: () => opened.add(keyOf(a)) },
+              face(a),
+              h(
+                'span',
+                { class: 'two' },
+                h('strong', {}, title(a)),
+                h('small', { class: BAD.includes(a.status) ? 'bad' : null }, TEXT[a.status] ?? app.dayText(a.height)),
+              ),
+              h('strong', { class: 'num' }, sum(a)),
+            ),
+          ),
+      )
+    );
+  }
+
+  function transactionsPage() {
+    const { active } = app.status();
+    const days = new Map();
+
+    for (const a of activity()) {
+      const day = a.status === 'done' && a.height ? app.dayText(a.height) : 'Not confirmed';
+      days.set(day, [...(days.get(day) ?? []), a]);
+    }
+
+    return h(
+      'div',
+      { class: 'stack' },
+      h(
+        'div',
+        { class: 'title-row' },
+        h('h1', {}, 'Transactions'),
+        !app.demo() && explorerLink('address', active, 'All on explorer'),
+      ),
+      days.size
+        ? [...days].map(([day, list]) =>
+            h('section', { class: 'stack tight' }, h('h2', { class: 'day' }, day), list.map(transaction)),
+          )
+        : empty('swap', 'No transactions yet'),
+    );
+  }
+
+  function transaction(a) {
+    const key = keyOf(a);
+    const known = a.status === 'done' || a.status === 'confirming' || a.status === 'unsure'; // the network may have it
+
+    return h(
+      'details',
+      {
+        class: 'tx',
+        open: opened.has(key),
+        ontoggle: (e) => opened[e.target.open ? 'add' : 'delete'](key),
+      },
+      h(
+        'summary',
+        {},
+        face(a),
+        h('strong', {}, title(a)),
+        h('span', { class: 'num' }, sum(a)),
+        h('span', { class: 'muted hide-small' }, a.status === 'done' && a.height ? app.timeText(a.height) : ''),
+        h('span', { class: 'hide-small' }),
+        h('span', { class: `state ${a.status === 'done' ? 'good' : 'warn'}` }, TEXT[a.status] ?? 'Success'),
+        icon('down'),
+      ),
+      h(
+        'div',
+        { class: 'tx-body one' },
+        h(
+          'div',
+          { class: 'stack' },
+          txDetails({
+            status: TEXT[a.status] ?? 'Success',
+            date: a.height
+              ? `${app.dayText(a.height)}, ${app.timeText(a.height)}`
+              : a.at && new Date(a.at).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }),
+            from: a.kind === 'sent' ? (a.address ?? a.from) : a.from,
+            to: a.kind === 'sent' ? a.to : a.address,
+            amount: a.token ? sum(a).slice(1) : a.amount,
+            fee: a.fee,
+            block: a.status === 'done' && a.height,
+            txid: a.txid,
+            name: app.nameOf,
+            // Which transaction brought the money is not known here, but the explorer lists all of an address.
+            link: a.txid ? known && explorerLink('tx', a.txid) : explorerLink('address', a.address),
+          }),
           h(
             'div',
-            { class: 'line brief' },
-            ['confirming', 'sent'].includes(a.status)
-              ? spinner(36)
-              : h('span', { class: 'round' }, icon(a.kind === 'sent' ? 'out' : 'in')),
-            h(
-              'span',
-              { class: 'two' },
-              h(
-                'strong',
-                {},
-                a.kind === 'sent' ? `To ${app.isSafe(a.to) ? 'safe ' : ''}${app.nameOf(a.to)}` : 'Received',
-              ),
-              h(
-                'small',
-                { class: ['expired', 'unsure', 'refused', 'failed'].includes(a.status) ? 'bad' : null },
-                text[a.status] ?? app.dayText(a.height),
-              ),
-            ),
-            a.status === 'done' && explorerLink('tx', a.txid, ''),
-            a.status === 'signed' && iconButton('share', 'Show payment code', () => giveDialog(a)),
+            { class: 'buttons' },
+            a.status === 'signed' && button('Show payment code', () => giveDialog(a)),
             a.status === 'failed' &&
-              iconButton('close', 'Remove from the list', async () => {
+              action('Remove from the list', async () => {
                 await app.net().rpc('walletForget', [a.txid]);
                 await app.route();
               }),
-            a.token
-              ? h(
-                  'strong',
-                  { class: 'num' },
-                  `-${units(a.token.units)} ${a.token.symbol ? tokenName(a.token) : 'tokens'}`,
-                )
-              : h('strong', { class: 'num' }, `${a.kind === 'sent' ? '-' : '+'}${noid(a.amount)}`),
           ),
         ),
-      )
+      ),
     );
   }
 
@@ -1793,7 +1886,7 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
     const f = file();
     if (lists.state() === 'saved') return 'Up to date.';
     if (f.inFile) return `Backup file verified ${dayOf(f.checked)}.`;
-    if (lists.state() === 'waiting') return 'Being saved…';
+    if (lists.state() === 'waiting') return waiting('Being saved…');
     if (!syncing()) return 'Only on this device. Download a backup file.';
     return 'Starts the next time you unlock your wallet.';
   }
@@ -1986,6 +2079,7 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
     walletCard,
     assetsPage,
     activityCard,
+    transactionsPage,
     settingsParts,
     tasks,
     lists,

@@ -1,5 +1,5 @@
 // Saved safes and settings on this device. Safes hold public terms only. The wallet key is stored encrypted, by keys.js.
-import { allowance, buildSafe, withState } from './safe.js';
+import { DAY_BLOCKS, allowance, buildSafe, withState } from './safe.js';
 import { buildTransactions } from './history.js';
 
 const KEEP_STATES = 40;
@@ -10,6 +10,10 @@ export const text = (v, max = 40) =>
     .replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}\u2800]/gu, '')
     .trim()
     .slice(0, max);
+
+/** Can these be the counters of a safe with these rules? */
+const possible = (s, terms) =>
+  Array.isArray(s) && s.length === 2 && s.every((x) => /^(0|[1-9]\d{0,15})$/.test(x)) && Number(s[0]) <= terms.limit;
 
 export function validateRecord(raw) {
   const t = raw?.terms ?? {};
@@ -25,13 +29,7 @@ export function validateRecord(raw) {
 
   const states = (Array.isArray(raw.states) ? raw.states : [])
     .slice(-KEEP_STATES)
-    .filter(
-      (s) =>
-        Array.isArray(s) &&
-        s.length === 2 &&
-        s.every((x) => /^(0|[1-9]\d{0,15})$/.test(x)) &&
-        Number(s[0]) <= terms.limit,
-    )
+    .filter((s) => possible(s, terms))
     .map((s) => [...s]);
 
   const names = {};
@@ -70,6 +68,7 @@ export class Store {
   constructor(storage, onChange = () => {}) {
     this.storage = storage;
     this.onChange = onChange;
+    this.swept = new Map(); // when every known address of a safe was last looked at
   }
 
   read(key, fallback) {
@@ -175,10 +174,44 @@ export class Store {
     this.write('safes', [...others, record]);
   }
 
+  /** Where this device last saw money of a safe: its counters, and the block at which it did. */
+  held(record) {
+    return this.read(`coins.${record.id}`, {});
+  }
+
   addState(record, state) {
     const key = state.join();
-    record.states = [...record.states.filter((s) => s.join() !== key), state.map(String)].slice(-KEEP_STATES);
+    const held = this.held(record);
+    const states = [...record.states.filter((s) => s.join() !== key), state.map(String)];
+    // Counters that still have money are the last to go, however old they are. Without them the money could not be found.
+    while (states.length > KEEP_STATES) {
+      const spent = states.slice(0, -1).findIndex((s) => !(s.join() in held));
+      states.splice(Math.max(spent, 0), 1);
+    }
+    record.states = states;
     this.save(record);
+  }
+
+  /** Notes where money was seen. An address counts for a day after its money is gone, in case an answer was wrong. */
+  noteCoins(record, seen, height) {
+    const held = this.held(record);
+    const next = Object.fromEntries(Object.entries(held).filter(([, at]) => height - at < DAY_BLOCKS));
+    for (const key of seen) if (!(height - next[key] < 100)) next[key] = height; // not written again with every block
+    const keep = Object.entries(next)
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, KEEP_STATES);
+    if (JSON.stringify(keep.sort()) !== JSON.stringify(Object.entries(held).sort()))
+      this.write(`coins.${record.id}`, Object.fromEntries(keep));
+  }
+
+  /** The counters worth passing on. A code keeps only the last ones, so those where money was seen come last, and after them those
+   *  of the coins on the screen. */
+  known(record, coins = []) {
+    const noted = Object.entries(this.held(record))
+      .sort((a, b) => a[1] - b[1])
+      .map(([key]) => key);
+    const keys = [...record.states.map((s) => s.join()), ...noted, ...coins.map((c) => c.definition.state.join())];
+    return keys.filter((key, i) => keys.lastIndexOf(key) === i).map((key) => key.split(','));
   }
 
   /** Add a safe from a code or backup, keeping what this device already knows. */
@@ -209,7 +242,7 @@ export class Store {
 
   /** What this device noted about a safe besides its rules: amounts, names of payments and where it was last seen. */
   forget({ id, network }) {
-    for (const k of ['handed', 'last', 'place', 'sent', `funding.${network}`]) this.drop(`${k}.${id}`);
+    for (const k of ['handed', 'last', 'place', 'coins', 'sent', `funding.${network}`]) this.drop(`${k}.${id}`);
   }
 
   remove(record) {
@@ -231,7 +264,7 @@ export class Store {
 }
 
 const CODE = 'noidsafe1:';
-const SHARED = 3; // states in a code
+const SHARED = 6; // states in a code
 
 export function shareCode({ name, network, terms, names, states }) {
   const bytes = new TextEncoder().encode(
@@ -275,7 +308,8 @@ export function placeOf(store, record, view, height, book = {}) {
   const known = store.read(key, {});
 
   if (record.network !== 'node' || view.history.some((t) => t.kind === 'collect')) return 'here';
-  if (view.coins.length) {
+  // Anybody can send a speck to a safe. Real money of a safe is never less than its fee ceiling, which the contract keeps back.
+  if (view.coins.some((c) => c.amount >= record.terms.maxFee)) {
     if (!known.seen || known.missing != null) store.write(key, { seen: true });
     return 'here';
   }
@@ -314,14 +348,18 @@ async function atOneHeight(ask) {
   }
 }
 
+const NEWEST = 8; // counters looked at every time
+const SWEEP = 3_600_000; // and how often all of them are, in milliseconds
+
 /** Read the live position of a safe: money still inside, and requests waiting at each signer. */
 export async function readSafe(network, store, record, height) {
   const built = buildSafe(record.terms);
-  if (record.network === 'node') {
-    for (const s of await network.knownStates(built.definition))
-      if (!record.states.some((x) => x.join() === s.join())) store.addState(record, s);
-  }
-  const candidates = [built.definition.state, ...record.states.slice(-8)];
+  // A server may know more counters. They are looked at, but they only count once there is money, and push nothing out.
+  const told = record.network === 'node' ? await network.knownStates(built.definition) : [];
+  const named = told.filter((s) => possible(s, record.terms)).slice(0, 64);
+  const all = !(Date.now() - store.swept.get(record.id) < SWEEP);
+  const noted = Object.keys(store.held(record)).map((k) => k.split(','));
+  const candidates = [built.definition.state, ...record.states.slice(all ? 0 : -NEWEST), ...noted, ...named];
   const unique = [...new Map(candidates.map((s) => [s.join(), s])).values()];
 
   const places = [...unique.map((s) => withState(built.definition, s)), ...built.gates.map((g) => g.definition)];
@@ -332,19 +370,36 @@ export async function readSafe(network, store, record, height) {
   ]);
   const pockets = money.slice(0, unique.length);
   const requests = money.slice(unique.length);
+  const real = (c) => c.amount >= record.terms.maxFee;
+  if (record.network === 'node') {
+    const full = unique.filter((_, i) => i > 0 && pockets[i].some(real)); // the first address is known from the rules
+    store.noteCoins(
+      record,
+      full.map((s) => s.join()),
+      height,
+    );
+    const fresh = full.filter((s) => !record.states.some((x) => x.join() === s.join()));
+    const room = Math.max(0, KEEP_STATES / 2 - record.states.length);
+    if (fresh.length && room) {
+      record.states = [...fresh.slice(0, room), ...record.states]; // what this device knows itself stays the newest
+      store.save(record);
+    }
+    if (all) store.swept.set(record.id, Date.now());
+  }
   const coins = pockets
     .flat()
     .map((c) => ({ ...c, ...allowance(record.terms, c.definition.state, height + 1) }))
     .sort((a, b) => Math.min(b.available, b.amount) - Math.min(a.available, a.amount) || b.amount - a.amount); // first the one that can pay most now
   const waiting = requests.flatMap((list, stage) =>
-    list.map((c) => ({ ...c, stage, signer: built.gates[stage].signer })),
-  );
+    list.filter((c) => c.amount > record.terms.maxFee).map((c) => ({ ...c, stage, signer: built.gates[stage].signer })),
+  ); // less than that could not even pay its own fee, so it is no request
 
   return {
     built,
     coins,
     total: coins.reduce((n, c) => n + c.amount, 0),
     requests: waiting,
+    more: money.some((l) => l.more), // too many small payments to look at them all
     ...buildTransactions(
       record,
       built,

@@ -7,14 +7,10 @@ import { action, card, h, icon, toast } from './ui.js';
 
 const EMAIL = 'info@noidsafe.com';
 const MAIL = `mailto:${EMAIL}?subject=NoidSafe%20question`;
-const SOURCE = 'https://github.com/black3n3dking/NoidSafe';
 const DOCS = 'https://docs.parano1d.org/getting-started/wallet';
 
 /** Below every page. The Windows app opens no websites, so it shows only what works there. */
 export function footer({ settings = true, help = '/help' } = {}) {
-  const web = (label, path, ...lead) =>
-    h('a', { href: SOURCE + path, target: '_blank', rel: 'noopener' }, ...lead, label);
-
   const mail = h(
     'a',
     {
@@ -33,13 +29,11 @@ export function footer({ settings = true, help = '/help' } = {}) {
     'footer',
     { class: 'foot' },
     h('span', {}, '© 2026 NoidSafe'),
-    !desktop && web('Security and privacy', '/blob/main/SECURITY.md'),
-    !desktop && web('License', '/blob/main/LICENSE'),
     !desktop && h('a', { href: EXPLORER, target: '_blank', rel: 'noopener noreferrer' }, 'Block explorer'),
     settings && h('a', { href: '/wallet/appearance' }, 'Preferences'),
     h('a', { href: help }, 'Help'),
     mail,
-    desktop ? h('span', {}, `v${VERSION}`) : web(`v${VERSION}`, '', icon('github')),
+    h('span', {}, `v${VERSION}`),
   );
 }
 
@@ -93,7 +87,7 @@ const TOPICS = [
       ['Why is my payment pending?', 'It takes a minute or two.'],
       [
         'Can I run my own node?',
-        'Windows: built in. Android: in the app with its own node, under Settings, Network. It needs about 2 GB of free memory.',
+        'Yes. Windows: built in. Android: in the larger app. Choose it in Settings, Network. The phone needs 4 GB of memory.',
       ],
       ['Where can I check a payment?', 'Open it, then View on explorer.'],
     ],

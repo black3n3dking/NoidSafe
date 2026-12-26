@@ -95,3 +95,17 @@
          sync_directory(directory)?;
          Ok(())
      })();
+--- a/noid_chain/src/storage/mdbx_store.rs
++++ b/noid_chain/src/storage/mdbx_store.rs
+@@ -1841,7 +1841,11 @@
+         let rw = ReadWriteOptions {
+             sync_mode: SyncMode::Durable,
+             min_size: Some(4 * 1024 * 1024),                // 4 MiB
++            #[cfg(not(target_os = "android"))]
+             max_size: Some(1024isize * 1024 * 1024 * 1024), // 1 TiB virtual ceiling
++            // Most Android phones give a program 512 GiB of addresses. Opening would fail with more.
++            #[cfg(target_os = "android")]
++            max_size: Some(64isize * 1024 * 1024 * 1024),
+             growth_step: Some(64 * 1024 * 1024),            // 64 MiB steps
+             ..Default::default()
+         };

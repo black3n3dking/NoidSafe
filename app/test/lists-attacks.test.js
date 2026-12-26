@@ -185,7 +185,7 @@ test('a note changes nothing in a safe that is already here', { skip }, async (t
   await answer(server, { do: 'inbox.add', box: card.box, note });
   assert.ok(await zuri.lists.sync());
   assert.deepEqual(zuri.store.get('node', record.id).states, record.states);
-  assert.equal(readShareCode(`noidsafe1:${raw}`).states.length, 3);
+  assert.equal(readShareCode(`noidsafe1:${raw}`).states.length, 6);
   assert.equal(readShareCode(shareCode(record)).id, record.id);
 });
 

@@ -35,12 +35,14 @@ import { getPage } from './get.js';
 import { footer, helpPage } from './help.js';
 import { byShortId, followLinks, open as openPage, parts, replace, shortId } from './pages.js';
 import { elsewhere, inApp, isFront } from './place.js';
-import { explorerLink } from './explorer.js';
+import { explorerLink, txDetails } from './explorer.js';
 import { buildTransactions, spreadsheet } from './history.js';
 import { Store, readSafe, settled, readShareCode, shareCode, validateRecord } from './store.js';
-import { BLOCK_SECONDS, DAY_BLOCKS, NOID, NO_CAP, buildSafe, withState } from './safe.js';
+import { BLOCK_SECONDS, DAY_BLOCKS, LAST_HEIGHT, NOID, NO_CAP, buildSafe, withState } from './safe.js';
 import { contractAddress } from './contract.js';
 import { windowFrame } from './frame.js';
+import { pullToRefresh } from './pull.js';
+import { dateField, dayFrom, daysUntil } from './calendar.js';
 import { findSafe } from './find.js';
 import { isSafesBackup } from './keys.js';
 import { isAddress } from './address.js';
@@ -80,6 +82,7 @@ import {
   toast,
   usd,
   usdText,
+  waiting,
 } from './ui.js';
 
 const store = new Store(localStorage, () => mine?.lists.soon());
@@ -95,6 +98,18 @@ const demoRpc = demoTransport(
 );
 
 const MAX_FEE = NOID / 10;
+const FEES = 3 * (NOID / 100); // more than the network asks for one payment out of a safe
+
+/** Is this an address of a safe on this device, or of its guardians' approvals? */
+const isSafe = (a) =>
+  store.list('node').some((r) => {
+    const { definition, gates, address } = buildSafe(r.terms);
+    return [
+      address,
+      ...gates.map((g) => g.address),
+      ...store.known(r).map((s) => contractAddress(withState(definition, s))),
+    ].includes(a);
+  });
 
 let mode = store.read('mode', 'node');
 
@@ -131,16 +146,8 @@ const mine = myWallet({
     nameOf: (a) => nameOf(a),
     nameNote: (a) => [!store.read(`funding.${mode}.${a}`, null) && nameNote(a), safeNote(a)], // a safe made here needs no doubt
     dayText: (x) => dayText(x),
-    isSafe: (a) =>
-      store
-        .list('node')
-        .some((r) =>
-          [
-            r.id,
-            ...buildSafe(r.terms).gates.map((g) => g.address),
-            ...r.states.map((s) => contractAddress(withState(buildSafe(r.terms).definition, s))),
-          ].includes(a),
-        ),
+    timeText: (x) => timeText(x),
+    isSafe: (a) => isSafe(a),
   },
 });
 
@@ -302,7 +309,6 @@ const dateAt = (height) => new Date(Date.now() - (status.height - height) * BLOC
 const dayText = (height) =>
   dateAt(height).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
 
-const monthText = (height) => dateAt(height).toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
 const timeText = (height) => dateAt(height).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
 
 /* ---------- frame ---------- */
@@ -353,10 +359,12 @@ function walletNav(page) {
   const places = [
     ['', 'overview', 'Home'],
     ['assets', 'coins', 'Assets'],
+    ['transactions', 'swap', 'Transactions'],
     ['wallet', 'settings', 'Settings'],
     ...(installed ? [] : [['get', 'download', 'Get the app']]),
     ['help', 'help', 'Help'],
   ];
+  const few = places.slice(0, 5); // the last one of a longer list is at the foot of every page
 
   return [
     h(
@@ -370,7 +378,7 @@ function walletNav(page) {
       ),
       h('nav', { 'aria-label': 'Wallet' }, places.map(item)),
     ),
-    h('nav', { class: installed ? 'bottom four' : 'bottom', 'aria-label': 'Wallet' }, places.map(item)),
+    h('nav', { class: 'bottom', 'aria-label': 'Wallet' }, few.map(item)),
   ];
 }
 
@@ -819,6 +827,12 @@ const look = (record, height) =>
 /** The screen shows less than is known, because a dialog was open when the answer came. */
 let behind = false;
 
+/** The pages about the wallet itself. */
+const WALLET_PAGES = {
+  assets: () => (guest() ? mine.welcome() : mine.assetsPage(knownPeople())),
+  transactions: () => (guest() ? mine.welcome() : mine.transactionsPage()),
+};
+
 /** `moving` is true when somebody only went to another page. */
 async function route(moving = false) {
   const turn = ++ticket;
@@ -868,7 +882,7 @@ async function route(moving = false) {
     if (page === 'new') return createPage();
     if (page === 'todo') return frame(todoPage());
     if (page === 'wallet') return frame(walletPage());
-    if (page === 'assets') return frame(guest() ? mine.welcome() : mine.assetsPage(knownPeople()));
+    if (WALLET_PAGES[page]) return frame(WALLET_PAGES[page]());
     const list = await accountsPage();
     if (turn === ticket) frame(list);
   };
@@ -980,13 +994,14 @@ const ownWay = () =>
     'p',
     { class: 'hint' },
     'No server answers. ',
-    h('a', { href: '/wallet/network' }, 'Run your own node'),
+    h('a', { href: '/wallet/network' }, 'Use your own node'),
     ' instead.',
   );
 
 function offline(e) {
   status = safe = view = null;
-  const text = h('p', { class: 'muted' }, explain(e));
+  const own = insideNode && insideNode.on();
+  const text = own ? insideNodeLine(route) : h('p', { class: 'muted' }, explain(e));
   frame(
     h(
       'div',
@@ -994,7 +1009,7 @@ function offline(e) {
       card(
         null,
         null,
-        empty(nodeStatus ? 'loading' : 'clock', 'Not connected yet', text),
+        empty(nodeStatus || own ? 'loading' : 'clock', own ? 'Starting your node' : 'Not connected yet', text),
         h(
           'div',
           { class: 'buttons middle' },
@@ -1054,11 +1069,13 @@ const SECURE = /^https:\/\/[^\s/@]+(\/[^\s@]*)?$/;
 function connectionSetting() {
   const locked = serverLocked();
   const ownServer = !locked && server.get() !== server.fixed;
-  const now = locked ? 'ours' : alone.get() ? (ownNode?.get() ? 'node' : 'only') : ownServer ? 'server' : 'ours';
+  const nodeOnly = insideNode && insideNode.on() ? 'inside' : ownNode?.get() ? 'node' : 'only';
+  const now = locked ? 'ours' : alone.get() ? nodeOnly : ownServer ? 'server' : 'ours';
 
-  const use = async ({ only = false, node = '', at = '' }) => {
+  const use = async ({ only = false, node = '', at = '', inside = false }) => {
     if (!only || ownNode) server.set(at);
     ownNode?.set(node);
+    if (insideNode) insideNode.choose(inside);
     await alone.set(only); // starts the app again
   };
 
@@ -1103,10 +1120,30 @@ function connectionSetting() {
     : [
         ['ours', 'NoidSafe server (recommended)', 'Fast. Safes list synced.', () => use({})],
         ['only', 'Public Parano1d nodes', 'Without our server. No online sync.', () => use({ only: true })],
+        insideNode && [
+          'inside',
+          'My own node',
+          'Runs on this phone. Needs 4 GB memory, 1 GB storage. No online sync.',
+          () => use({ only: true, inside: true }),
+          () => h('div', { class: 'stack under' }, now === 'inside' ? insideNodeLine() : waiting('Starting…')),
+        ],
+        otherApp && [
+          'other',
+          'My own node',
+          'Runs on this phone, in the larger app.',
+          null,
+          () =>
+            h(
+              'div',
+              { class: 'stack under' },
+              h('p', { class: 'muted' }, 'Your wallet stays when you change.'),
+              h('div', { class: 'buttons' }, h('a', { class: 'button', href: otherApp }, icon('download'), 'Get it')),
+            ),
+        ],
         [
           'node',
-          'My own Parano1d node',
-          'Your node’s RPC address. No online sync.',
+          'A node on another computer',
+          'You enter its address. No online sync.',
           null,
           () =>
             field(
@@ -1117,7 +1154,7 @@ function connectionSetting() {
               (v) => use({ only: true, node: v }),
             ),
         ],
-      ];
+      ].filter(Boolean);
   ways.push([
     'server',
     'My own NoidSafe server',
@@ -1129,14 +1166,17 @@ function connectionSetting() {
       ),
   ]);
 
-  const place = h('div', {});
-  const open = (id) => place.replaceChildren(...[ways.find(([x]) => x === id)?.[4]?.()].filter(Boolean));
+  // What belongs to a choice opens right below it.
+  const places = Object.fromEntries(ways.map(([id]) => [id, h('div', {})]));
+  const open = (chosen) => {
+    for (const [id, , , , more] of ways) places[id].replaceChildren(...(id === chosen && more ? [more()] : []));
+  };
   open(now);
 
   return setting(
     'Connection',
     h('p', { class: 'muted' }, 'None of these can see your key.'),
-    ways.map(([id, name, note, choose]) =>
+    ways.map(([id, name, note, choose]) => [
       h(
         'label',
         { class: 'choice' },
@@ -1154,8 +1194,8 @@ function connectionSetting() {
         }),
         h('span', {}, name, h('small', {}, note)),
       ),
-    ),
-    place,
+      places[id],
+    ]),
   );
 }
 
@@ -1168,7 +1208,7 @@ function networkSettings() {
       h('div', { class: 'buttons' }, h('a', { class: 'button', href: '/get' }, icon('download'), 'Get the app')),
     );
 
-  const node = h('p', { class: 'muted' }, 'Checking…');
+  const node = h('p', { class: 'muted' }, waiting('Checking…'));
   const toggle = h('div', { class: 'buttons' });
 
   if (nodeStatus)
@@ -1193,13 +1233,6 @@ function networkSettings() {
         h('p', { class: 'hint' }, 'Works without our servers. About 2 GB memory, 1 GB disk.'),
         toggle,
       ),
-    insideNode && insideNodeSetting(),
-    otherApp &&
-      setting(
-        'Your own node',
-        h('p', { class: 'muted' }, 'In the larger Android app. Your wallet stays when you change.'),
-        h('a', { class: 'button', href: otherApp }, icon('download'), 'Get it'),
-      ),
   ];
 }
 
@@ -1213,34 +1246,36 @@ const STAGES = {
   synced: 'Up to date',
 };
 
-/** The node inside the Android app. */
-function insideNodeSetting() {
-  const line = h('p', { class: 'hint', role: 'status' });
+/** How far the node on this phone is. `ready` is called once it has caught up. */
+function insideNodeLine(ready) {
+  const box = h('div', { class: 'stack', role: 'status' }, waiting('Starting…'));
+  let shown = '';
 
   const draw = async () => {
     const n = await insideNode.status();
     const peers = n.peers ? `, ${n.peers} connections` : '';
-    if (!insideNode.on()) line.textContent = '';
-    else line.textContent = n.problem || `${STAGES[n.stage] ?? STAGES.starting}${peers}. Uses ${SIZE(n.bytes)}.`;
+    const text = n.problem || `${STAGES[n.stage] ?? STAGES.starting}${peers}. Uses ${SIZE(n.bytes)}.`;
+    if (n.stage === 'synced' && ready) return ready();
+    if (text === shown) return;
+    shown = text;
+    if (n.problem)
+      box.replaceChildren(
+        h('p', { class: 'bad' }, text),
+        h(
+          'div',
+          { class: 'buttons' },
+          button('Start again', () => insideNode.again()),
+        ),
+      );
+    else box.replaceChildren(n.stage === 'synced' ? h('p', { class: 'hint' }, text) : waiting(text));
   };
 
   const follow = async () => {
     await draw().catch(() => {});
-    setTimeout(() => line.isConnected && follow(), 2000);
+    setTimeout(() => box.isConnected && follow(), 2000);
   };
-  follow();
-
-  return setting(
-    'Your own node',
-    h('p', { class: 'muted' }, 'Takes over when all servers are down. About 2 GB memory, 1 GB storage.'),
-    h(
-      'label',
-      { class: 'choice' },
-      h('input', { type: 'checkbox', checked: insideNode.on(), onchange: (e) => insideNode.run(e.target.checked) }),
-      'Run my own node',
-    ),
-    line,
-  );
+  setTimeout(follow, 0);
+  return box;
 }
 
 /** Shows a part of the settings as it is. Whatever is pressed in it first leads to the page that adds a wallet. */
@@ -1345,7 +1380,7 @@ function updatesPart() {
         'Check for updates',
         async () => {
           const found = await updates.check().catch(() => {
-            throw new Error('GitHub could not be reached. Try again later.');
+            throw new Error('No answer. Check your connection and try again.');
           });
           if (!found) toast('This is the newest version.');
           route();
@@ -1360,7 +1395,7 @@ function updatesPart() {
       h('input', { type: 'checkbox', checked: updates.auto(), onchange: (e) => updates.setAuto(e.target.checked) }),
       'Check automatically',
     ),
-    h('p', { class: 'hint' }, 'Twice a day, on GitHub. Only an update signed by NoidSafe can be installed.'),
+    h('p', { class: 'hint' }, 'Twice a day. Only an update signed by NoidSafe can be installed.'),
   );
 }
 
@@ -1776,7 +1811,7 @@ function checkImport(r) {
           ),
       rows([
         ['Limit', `${noid(t.limit)} ${periodText(t.period)}`],
-        ['Ends', monthText(t.endHeight)],
+        ['Ends', dayText(t.endHeight)],
       ]),
       h(
         'div',
@@ -1855,7 +1890,7 @@ function lookFor(record, bar, note) {
 
   (async () => {
     try {
-      const state = await findSafe({
+      const states = await findSafe({
         gateway,
         signer,
         record,
@@ -1866,11 +1901,13 @@ function lookFor(record, bar, note) {
         },
       });
 
-      if (state) {
-        store.addState(store.get('node', record.id) ?? record, state);
-        toast(`${record.name} was found.`);
-      }
-      s.text = state ? 'Found.' : 'Nothing found. New safe? Try again in a minute.';
+      const kept = store.get('node', record.id) ?? record;
+      // The largest last, because the last ones stay longest.
+      const added = states.reverse().filter((x) => !kept.states.some((y) => y.join() === x.join()));
+      for (const state of added) store.addState(kept, state);
+      store.swept.delete(record.id); // look at all of them now
+      if (added.length) toast(`${record.name}: found on the blockchain.`);
+      s.text = states.length ? 'Done. Everything is shown.' : 'Nothing found. New safe? Try again in a minute.';
     } catch (e) {
       s.text = explain(e);
     }
@@ -1882,7 +1919,7 @@ function lookFor(record, bar, note) {
 
 function lostCard() {
   if (!lost()) return null;
-  if (!desktop)
+  if (!canSearch())
     return h(
       'section',
       { class: 'card hand-over stack' },
@@ -1920,17 +1957,60 @@ function lostCard() {
   }
   again.hidden = true;
   if (s) {
-    note.textContent = 'Searching the blockchain…';
+    note.replaceChildren(waiting('Searching the blockchain…'));
     bar.style.width = `${s.share * 100}%`;
     return box;
   }
-  note.textContent = 'Waiting for the built-in node to catch up…';
-  nodeStatus()
-    .then((n) => {
-      if (n.synced) lookFor(r, bar, note);
+  note.replaceChildren(waiting('Waiting for the built-in node to catch up…'));
+  ownNodeReady()
+    .then((yes) => {
+      if (yes) lookFor(r, bar, note);
     })
     .catch(() => {});
   return box;
+}
+
+/** Following the trail takes a full node, and that is one's own. */
+const canSearch = () => mode === 'node' && (desktop || (insideNode && insideNode.on()));
+const ownNodeReady = async () =>
+  desktop ? (await nodeStatus()).synced : (await insideNode.status()).stage === 'synced';
+
+/** A safe can hold several payments. If this device missed one, only its own search tells. */
+function searchSetting() {
+  if (mode !== 'node') return null;
+  if (!canSearch())
+    return setting(
+      'Money missing?',
+      h(
+        'p',
+        { class: 'muted' },
+        installed
+          ? 'Choose your own node in Settings, Network, to search.'
+          : 'Search for it in the app, with its own node.',
+      ),
+    );
+  const r = safe;
+  const bar = h('i', { style: 'width:0' });
+  const meter = h('div', { class: 'meter', hidden: true }, bar);
+  const note = h(
+    'p',
+    { class: 'muted', role: 'status' },
+    searches.get(r.id)?.text ?? 'Searches the blockchain for every payment into this safe.',
+  );
+  return setting(
+    'Money missing?',
+    note,
+    meter,
+    h(
+      'div',
+      { class: 'buttons' },
+      action('Search', async () => {
+        if (!(await ownNodeReady())) throw new Error('Your node is still catching up. Try again in a few minutes.');
+        meter.hidden = false;
+        lookFor(r, bar, note);
+      }),
+    ),
+  );
 }
 
 /** The payment into a new safe never made it into a block, so there is no safe and the money never left. */
@@ -1974,8 +2054,9 @@ const availableNow = () => {
   const [coin] = view.coins; // the one that can pay most now
   return coin ? Math.min(coin.available, coin.amount) : arriving() ? safe.terms.limit : 0;
 };
-/** The most that one payment can take from this deposit. Some stays for network fees. */
-const mostFrom = (coin) => Math.max(0, Math.min(coin.available, coin.amount - MAX_FEE));
+/** The most that one payment can take from this deposit. Its fee uses up the limit too, and with guardians something stays for theirs. */
+const mostFrom = (coin, guarded) =>
+  Math.max(0, Math.min(coin.available - (guarded ? 2 * FEES : FEES), coin.amount - MAX_FEE));
 
 function overview() {
   if (view.place === 'failed') return failedCard();
@@ -2005,6 +2086,12 @@ function overview() {
         h(
           'div',
           { class: 'widgets' },
+          view.more &&
+            h(
+              'p',
+              { class: 'hint' },
+              'Somebody sent this safe thousands of tiny payments. Some money may not be shown.',
+            ),
           h(
             'section',
             { class: 'card' },
@@ -2036,7 +2123,7 @@ function overview() {
                 ['Above the limit', t.signers.length ? 'Guardians approve' : 'Not allowed'],
                 view.coins.length > 1 && ['Deposits', `${view.coins.length}, one limit each`],
                 !ended() && view.total > left && ['Locked now', noid(view.total - left)],
-                ['Ends', ended() ? 'Ended' : monthText(t.endHeight)],
+                ['Ends', ended() ? 'Ended' : dayText(t.endHeight)],
               ]),
             ),
           ),
@@ -2074,6 +2161,7 @@ function overview() {
 const codeOf = (record = safe) =>
   shareCode({
     ...record,
+    states: store.known(record, record.id === safe?.id ? view?.coins : []),
     names: {
       ...record.names,
       ...Object.fromEntries(Object.entries(book()).filter(([a]) => JSON.stringify(record.terms).includes(a))),
@@ -2474,21 +2562,18 @@ function transaction(t, queued, open) {
       h(
         'div',
         { class: 'stack' },
-        h(
-          'p',
-          {},
-          t.kind === 'deposit' ? 'Received ' : 'Send ',
-          h('strong', { class: 'num' }, noid(t.amount, 6)),
-          t.kind === 'deposit' ? ' into the safe' : ' to',
-        ),
-        t.kind !== 'deposit' &&
-          h(
-            'div',
-            { class: 'person boxed' },
-            avatar(t.to, 36),
-            h('span', {}, h('strong', {}, nameOf(t.to)), h('small', { class: 'mono wrap' }, t.to)),
-            copyButton(t.to),
-          ),
+        txDetails({
+          status: state,
+          date: t.height && `${dayText(t.height)}, ${timeText(t.height)}`,
+          from: t.kind === 'deposit' ? t.steps[0].by : safe.name,
+          to: t.kind === 'deposit' ? safe.name : t.to,
+          amount: t.amount,
+          fee: t.fee,
+          block: t.height,
+          txid: t.txid,
+          name: nameOf,
+          link: onChain('tx', t.txid),
+        }),
         queued && h('p', { class: 'hint' }, 'Cannot be cancelled.'),
         queued &&
           !ended() &&
@@ -2512,25 +2597,6 @@ function transaction(t, queued, open) {
               { kind: 'primary', busy: 'Checking…' },
             ),
           ),
-        h(
-          'details',
-          { class: 'more' },
-          h('summary', {}, 'Details'),
-          rows([
-            t.fee != null && ['Network fee', noid(t.fee, 6)],
-            t.height && ['Block', t.height.toLocaleString('en-US')],
-            t.txid && [
-              'Transaction',
-              h(
-                'span',
-                { class: 'mono' },
-                `${t.txid.slice(0, 10)}…${t.txid.slice(-6)} `,
-                copyButton(t.txid, 'Transaction ID'),
-              ),
-            ],
-          ]),
-          onChain('tx', t.txid),
-        ),
       ),
       h(
         'div',
@@ -2787,14 +2853,24 @@ function sendPage() {
       );
     if (!over && v > coin.available)
       throw new Error(
-        `Only ${noid(coin.available)} is available within the limit. ${t.signers.length ? `Wait for the reset, or ask your guardians for more than ${noid(t.limit)}.` : 'Wait for the reset.'}`,
+        `Only ${noid(coin.available)} is available within the limit. ${t.signers.length && coin.available >= FEES ? `Wait for the reset, or ask your guardians for more than ${noid(t.limit)}.` : 'Wait for the reset.'}`,
       );
     const act = { payout: { address: to, amount: v } };
 
     const seen = await net.preview(coin, act).catch((e) => {
       if (e.offline) throw new Error('Sending from a safe needs internet. Try again when you are back online.');
-      throw e.kind === 'underflow' ? new Error('The network fee counts too. Try a slightly smaller amount.') : e;
+      if (e.kind !== 'underflow') throw e;
+      throw new Error(
+        over
+          ? `The limit also pays the fee of a request, and it is used up. Try again ${coin.resetsAt ? `in ${span(coin.resetsAt - status.height)}` : 'soon'}.`
+          : 'The network fee counts too. Try a slightly smaller amount.',
+      );
     });
+    // Without anything left for a fee, not even all guardians together could release money before the next reset.
+    if (!over && t.signers.length && Number(seen.successor.state[0]) < FEES)
+      throw new Error(
+        `Send up to ${noid(mostFrom(coin, true))}. The rest pays the fees if guardians have to approve more.`,
+      );
 
     await ready();
     drawSide();
@@ -2845,12 +2921,12 @@ function sendPage() {
           h(
             'span',
             { class: 'hint' },
-            `Up to ${noid(mostFrom(view.coins[0]))}${t.signers.length ? ' without approval' : ''}`,
+            `Up to ${noid(mostFrom(view.coins[0], t.signers.length > 0))}${t.signers.length ? ' without approval' : ''}`,
           ),
           button(
             'Max',
             () => {
-              d.amount = money(Math.max(0, mostFrom(view.coins[0]) - 20_000)).replace(/,/g, '');
+              d.amount = money(mostFrom(view.coins[0], t.signers.length > 0)).replace(/,/g, '');
               first();
               redraw();
             },
@@ -3162,6 +3238,7 @@ function setupParts() {
         ['Ends', ended() ? 'Ended' : dayText(t.endHeight)],
       ]),
       h('p', { class: 'hint' }, 'Nobody can change these rules.'),
+      onChain('address', view.built.address),
       h(
         'details',
         { class: 'more' },
@@ -3177,7 +3254,6 @@ function setupParts() {
           ['Ends at block', t.endHeight.toLocaleString('en-US')],
           ['Contract type', 'Parano1d ABI 3'],
         ]),
-        onChain('address', view.built.address),
       ),
     ),
   ];
@@ -3210,6 +3286,7 @@ function dataParts() {
       ),
     ),
     contactsSetting(),
+    searchSetting(),
     needsWallet(
       away(),
       setting(
@@ -3245,23 +3322,17 @@ function dataParts() {
 
 /* ---------- how long the money lasts ---------- */
 const LENGTHS = [
-  ['', 'Select'],
-  ['3', '3 months'],
-  ['6', '6 months'],
   ['12', '1 year'],
-  ['24', '2 years'],
   ['60', '5 years'],
   ['120', '10 years'],
-  ['180', '15 years'],
-  ['240', '20 years'],
-  ['360', '30 years'],
-  ['600', '50 years'],
 ];
 
 const monthBlocks = (m) => Math.round(Number(m) * 30.4375 * DAY_BLOCKS);
 
-/** The answers offered first. Everything else is behind the last one. */
-const FEW = ['12', '60', '120'];
+/** The limit resets at least once a day, and has to reset once before the end. */
+const SHORTEST = 2;
+/** In days: 50 years, or less once the network is old. */
+const longest = () => Math.min(18_262, Math.floor((LAST_HEIGHT - status.height) / DAY_BLOCKS) - 366);
 
 /* ---------- create ---------- */
 /** What a safe comes down to: how much, how much at a time, and until when. */
@@ -3285,7 +3356,7 @@ const lockedSum = (record, deposit) =>
         'span',
         {},
         h('small', {}, 'Locked until'),
-        h('strong', {}, monthText(record.terms.endHeight)),
+        h('strong', {}, dayText(record.terms.endHeight)),
         h('small', {}, span(record.terms.endHeight - record.terms.start)),
       ),
     ),
@@ -3299,6 +3370,7 @@ const lockedPage = (record, deposit) =>
     h('h1', {}, `${record.name} is locked`),
     lockedSum(record, deposit),
     record.network === 'node' && h('p', { class: 'hint' }, 'Confirming, about a minute.'),
+    onChain('tx', store.read(`funding.${record.network}.${record.id}`, [])[0]?.txid),
     h('a', { class: 'button primary wide', href: `/${at(record.id)}` }, 'Open safe'),
   );
 
@@ -3320,7 +3392,7 @@ function createPage() {
     cap: '',
     guards: null,
     rest: 'them',
-    other: false, // a duration from the full list
+    until: 0, // the end date, if the length is Custom
   });
 
   const people = status.addresses.filter((a) => a.name);
@@ -3409,6 +3481,8 @@ function createPage() {
   };
 
   const personOk = (p, label) => {
+    // Nobody can sign for a contract, so its share would be locked for ever.
+    need(!isSafe(p.address), `Choose a person as ${label}. This address belongs to a safe.`);
     if (mode === 'demo') return need(isAddress(p.address), `Choose ${label}.`);
     p.name = ownAccount(p.address) || p.name;
     need(p.name.trim(), `Enter a name for ${label}.`);
@@ -3418,7 +3492,7 @@ function createPage() {
   const share = () => {
     const total = parseMoney(d.deposit);
     if (!d.period) return null;
-    const times = Math.floor(monthBlocks(d.months) / d.period);
+    const times = Math.floor(lockBlocks() / d.period);
 
     if (!total || times < 1) return null;
 
@@ -3427,6 +3501,10 @@ function createPage() {
 
     return Math.floor(v / unit) * unit;
   };
+
+  /** How long it is locked, in blocks. Zero until it is chosen. */
+  const lockBlocks = () =>
+    d.months === 'own' ? (d.until ? Math.max(0, daysUntil(d.until)) * DAY_BLOCKS : 0) : monthBlocks(d.months);
 
   const ownPeriod = () => (/^\d{1,5}$/.test(d.days.trim()) ? Number(d.days) * DAY_BLOCKS : 0);
 
@@ -3455,7 +3533,7 @@ function createPage() {
         recovery: rest.address,
         start: status.height,
         period: d.period,
-        endHeight: status.height + monthBlocks(d.months),
+        endHeight: status.height + lockBlocks(),
         limit,
         maxFee: MAX_FEE,
         maxRequest: !d.guards ? limit : d.cap.trim() ? parseMoney(d.cap) : NO_CAP,
@@ -3504,7 +3582,7 @@ function createPage() {
     clear();
     worth.textContent = usdText(parseMoney(d.deposit) ?? undefined) || '';
     if (!d.limit.trim()) limitBox.value = auto();
-    const [deposit, limit, total] = [parseMoney(d.deposit), limitNow(), d.months && monthBlocks(d.months)];
+    const [deposit, limit, total] = [parseMoney(d.deposit), limitNow(), lockBlocks()];
     plan.hidden = !(deposit && d.period && total);
     if (plan.hidden) return;
 
@@ -3545,23 +3623,22 @@ function createPage() {
             ),
             h('small', { class: 'limit-foot' }, worth, h('span', {}, `Balance ${mine.haveText()}`)),
           ),
-          choices(
-            'Lock for',
-            'months',
-            [...LENGTHS.filter(([v]) => FEW.includes(v)), ['other', 'Other']],
-            d.other ? 'other' : d.months,
-            (v) => {
-              const redraw = d.other || v === 'other';
-              d.other = v === 'other';
-              if (!d.other) d.months = v;
-              if (redraw) draw();
-              else showPlan();
-            },
-          ),
-          d.other &&
-            choose(LENGTHS, d.months, (v) => {
-              d.months = v;
-              showPlan();
+          choices('Lock for', 'months', [...LENGTHS, ['own', 'Custom']], d.months, (v) => {
+            const redraw = d.months === 'own' || v === 'own';
+            d.months = v;
+            if (redraw) draw();
+            else showPlan();
+          }),
+          d.months === 'own' &&
+            dateField({
+              label: 'End date',
+              value: d.until,
+              min: dayFrom(SHORTEST),
+              max: dayFrom(longest()),
+              pick: (day) => {
+                d.until = day;
+                showPlan();
+              },
             }),
           choices(
             'Spend every',
@@ -3571,7 +3648,7 @@ function createPage() {
                 blocks,
                 name.replace(/^d/, 'D').replace(/^w/, 'W').replace(/^y/, 'Y'),
               ]),
-              ['own', 'Other'],
+              ['own', 'Custom'],
             ],
             d.reset,
             (v) => {
@@ -3608,9 +3685,11 @@ function createPage() {
 
         need(deposit, 'Enter an amount.');
         need(d.months, 'Choose how long to lock it.');
+        need(d.months !== 'own' || d.until, 'Select an end date.');
+        need(lockBlocks() >= SHORTEST * DAY_BLOCKS, 'Select a later end date.');
         need(d.reset, 'Choose how often to spend.');
         need(d.period, 'Enter a whole number of days.');
-        need(d.period < monthBlocks(d.months), 'Spend more often, or lock it for longer.');
+        need(d.period < lockBlocks(), 'Spend more often, or lock it for longer.');
         need(limit, 'Enter a spending limit, for example 10.');
         need(limit > MAX_FEE, `The limit must be more than the network fee of ${noid(MAX_FEE)}.`);
         need(deposit > limit, 'The amount must be more than one limit.');
@@ -3902,7 +3981,8 @@ async function follow() {
       if (id) drawSafe(tab);
       else if (page === 'todo') {
         if (todoKey() !== todoShown) frame(todoPage());
-      } else {
+      } else if (WALLET_PAGES[page]) frame(WALLET_PAGES[page]());
+      else {
         const list = await accountsPage();
         if (turn === ticket) frame(list);
       }
@@ -3911,6 +3991,21 @@ async function follow() {
     if (e.offline && !stale && turn === ticket && !TYPING.has(tab)) route();
   }
 }
+
+const typedHere = () =>
+  [...$('main').querySelectorAll('input, textarea')].some((x) => !/^(checkbox|radio)$/.test(x.type) && x.value);
+
+/** Somebody pulled the page down. What they have typed stays. */
+async function refresh() {
+  if (isFront(location)) return location.reload();
+  await Promise.all([followPrice(), typedHere() ? follow() : route()]);
+}
+
+/** Not over a question, and not where words, a password or a new safe are being filled in. */
+const refreshable = () =>
+  !document.querySelector('dialog[open], details.menu[open], main button .spinner') &&
+  !secretShown() &&
+  !['new', 'start', 'restore'].includes(parts()[0]);
 
 /** What there is to announce now, by safe. Texts carry no amounts, because others may see the screen. */
 async function news() {
@@ -3964,6 +4059,8 @@ const alerts = browserAlerts({
     if (/^\/(todo|safe\/[^/]+\/(queue|history))$/.test(path)) openPage(path);
   },
 });
+
+pullToRefresh(refreshable, refresh);
 
 // Look often while something is being confirmed, and less often otherwise.
 let beat = 0;

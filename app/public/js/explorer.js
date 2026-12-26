@@ -1,6 +1,6 @@
 // Links to the public block explorer, so anyone can check a transaction without trusting NoidSafe.
 import { desktop, openExplorer } from './platform.js';
-import { h, icon, toast } from './ui.js';
+import { both, copyButton, h, icon, noid, rows, short, toast } from './ui.js';
 
 export const EXPLORER = 'https://noidexplorer.org';
 
@@ -27,5 +27,37 @@ export function explorerLink(kind, id, label = 'View on explorer') {
     },
     label,
     icon('out'),
+  );
+}
+
+/** Everything there is to know about one transaction. `name` turns an address into a name, and `link` leads to the explorer. */
+export function txDetails({ status, date, from, to, amount, fee, block, txid, name, link }) {
+  const who = (a) =>
+    !VALID.address.test(a)
+      ? a
+      : h(
+          'span',
+          { class: 'who' },
+          name(a) !== short(a) && name(a),
+          h('small', { class: 'mono wrap' }, a, copyButton(a)),
+        );
+
+  return h(
+    'div',
+    { class: 'stack tight' },
+    rows([
+      ['Status', status],
+      date && ['Date', date],
+      from && ['From', who(from)],
+      to && ['To', who(to)],
+      ['Amount', typeof amount === 'number' ? both(amount, 6) : amount],
+      fee != null && ['Network fee', noid(fee, 6)],
+      block && ['Block', block.toLocaleString('en-US')],
+      txid && [
+        'Transaction ID',
+        h('span', { class: 'mono' }, `${txid.slice(0, 10)}…${txid.slice(-6)} `, copyButton(txid, 'Transaction ID')),
+      ],
+    ]),
+    link,
   );
 }

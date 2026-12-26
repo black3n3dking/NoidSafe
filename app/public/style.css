@@ -43,6 +43,9 @@
 * {
   box-sizing: border-box;
 }
+html {
+  overscroll-behavior-y: none; /* pull.js refreshes the page instead */
+}
 body {
   margin: 0;
   font:
@@ -1357,10 +1360,36 @@ dd .icon-button {
   transform-origin: 256px 256px; /* in the units of the picture */
   animation: turn 1.4s linear infinite;
 }
+/* Comes down from above the screen while the page is pulled. */
+.pull {
+  position: fixed;
+  top: -3rem;
+  left: 50%;
+  z-index: 25;
+  padding: 0.4375rem;
+  border-radius: 50%;
+  background: var(--card);
+  border: 1px solid var(--line);
+  pointer-events: none;
+  transition:
+    transform 0.2s ease,
+    opacity 0.2s ease;
+}
+.pull.held {
+  transition: none;
+}
+.pull:not(.far) .turn {
+  animation: none;
+}
 @keyframes turn {
   to {
     transform: rotate(360deg);
   }
+}
+.waiting {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
 }
 .loading {
   display: grid;
@@ -1462,6 +1491,12 @@ td[colspan] {
   font-weight: 600;
   font-size: 0.8125rem;
   text-align: right;
+}
+.who {
+  display: grid;
+}
+.tx-body.one {
+  grid-template-columns: minmax(0, 1fr);
 }
 .state.good {
   color: var(--muted);
@@ -1672,9 +1707,6 @@ dialog footer {
   }
   .bottom {
     display: grid;
-  }
-  .bottom.four {
-    grid-template-columns: repeat(4, 1fr);
   }
   .with-side main {
     padding-bottom: 6.875rem;
@@ -2098,6 +2130,47 @@ dialog button.plain:not(.primary, .danger, .icon-button),
 .choices input:focus-visible + span {
   outline: 3px solid var(--ring);
   outline-offset: 2px;
+}
+.calendar {
+  margin-top: 0.5rem;
+  padding: 0.75rem;
+  border: 1px solid var(--line);
+  border-radius: 0.875rem;
+}
+.calendar-head {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin-bottom: 0.5rem;
+}
+.calendar-head .select {
+  flex: 1 1 0;
+  min-width: 0;
+  padding-inline: 0.75rem;
+}
+.days {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 0.125rem;
+  text-align: center;
+}
+.days small {
+  padding-block: 0.25rem;
+  color: var(--muted);
+}
+.calendar .days button {
+  min-height: 2.5rem;
+  padding: 0;
+  border: 1px solid transparent;
+  background: none;
+  font-variant-numeric: tabular-nums;
+}
+.calendar .days button:hover:not(:disabled) {
+  background: var(--soft);
+}
+.calendar .days button[aria-pressed='true'] {
+  border-color: var(--text);
+  background: var(--soft);
 }
 .plan {
   display: flex;

@@ -1,8 +1,10 @@
 // The download page only ever points at the files that were recorded, and recognises nothing else.
 import test from 'node:test';
+import { readFileSync, readdirSync, statSync } from 'node:fs';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { DOWNLOADS, REPOSITORY } from '../public/js/downloads.js';
+import { DOWNLOADS } from '../public/js/downloads.js';
+import { REPOSITORY } from '../repository.js';
 import { published } from '../public/js/fingerprint.js';
 
 test('only the exact published file is recognised', async () => {
@@ -28,5 +30,13 @@ test('what is recorded is complete', () => {
     );
     assert.match(file.sha256, /^[0-9a-f]{64}$/);
     assert.ok(file.size > 100_000);
+  }
+});
+
+test('nothing sent to visitors names the repository', () => {
+  const root = new URL('../public/', import.meta.url);
+  for (const name of readdirSync(root, { recursive: true })) {
+    const file = new URL(name.replaceAll('\\', '/'), root);
+    if (statSync(file).isFile()) assert.ok(!/github|black3n3dking/i.test(readFileSync(file, 'latin1')), name);
   }
 });

@@ -12,8 +12,8 @@ import { brotliCompressSync, constants, gzipSync } from 'node:zlib';
 import { fileStore } from './list-files.js';
 import { MAX_ASK, answer, asked, changes } from './lists.js';
 import { cardChecker } from './card-check.js';
-import { REPOSITORY } from './public/js/downloads.js';
-import { releaseFile, requested } from './public/js/fingerprint.js';
+import { requested } from './public/js/fingerprint.js';
+import { REPOSITORY, releaseFile } from './repository.js';
 import { exists, isPage } from './public/js/pages.js';
 import { APPS, HEADERS, MAX_CALLS, MAX_JOB, MAX_RPC, createGateway, limiter, visitor } from './gateway.js';
 

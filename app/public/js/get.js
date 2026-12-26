@@ -1,6 +1,7 @@
 // Where to get the Windows and Android apps, and a check that a download is exactly the file we published.
-import { DOWNLOADS, REPOSITORY } from './downloads.js';
-import { published, releaseFile } from './fingerprint.js';
+import { DOWNLOADS } from './downloads.js';
+import { published } from './fingerprint.js';
+import { installed } from './platform.js';
 import { action, card, copyButton, h, icon } from './ui.js';
 
 const APPS = [
@@ -10,15 +11,15 @@ const APPS = [
     id: 'androidNode',
     name: 'Android with node',
     text: 'Also works when every server is down.',
-    note: 'Android 9 and newer, 2 GB of free memory',
+    note: 'Android 9 and newer, 4 GB of memory',
   },
 ];
 
-const release = (version) => `https://github.com/${REPOSITORY}/releases/tag/v${version}`;
-const outside = { target: '_blank', rel: 'noopener noreferrer' };
+/** The server knows where the file is. An installed app has no server of its own, so it asks ours. */
+const download = ({ file }) => `${installed ? 'https://app.noidsafe.com' : ''}/download/${file}`;
 
 function appCard({ id, name, text, note }) {
-  const file = REPOSITORY && DOWNLOADS[id];
+  const file = DOWNLOADS[id];
   const about = h(
     'div',
     { class: 'stack tight' },
@@ -39,7 +40,7 @@ function appCard({ id, name, text, note }) {
         'a',
         {
           class: 'button',
-          href: releaseFile(REPOSITORY, file),
+          href: download(file),
           rel: 'noreferrer',
           'aria-label': `Download for ${name}`,
         },
@@ -62,7 +63,6 @@ function appCard({ id, name, text, note }) {
         ),
         copyButton(file.sha256),
       ),
-      h('p', { class: 'hint' }, h('a', { href: release(file.version), ...outside }, 'See it on GitHub')),
     ),
   );
 }
@@ -105,19 +105,13 @@ function checkCard() {
 const yoursFirst = () => (/Android/i.test(navigator.userAgent) ? [...APPS.slice(1), APPS[0]] : APPS);
 
 export function getPage() {
-  const some = REPOSITORY && APPS.some(({ id }) => DOWNLOADS[id]);
+  const some = APPS.some(({ id }) => DOWNLOADS[id]);
 
   return h(
     'div',
     { class: 'stack' },
     h('div', { class: 'title-row' }, h('h1', {}, 'Get the app'), h('a', { class: 'button', href: '/' }, 'Back')),
-    some &&
-      h(
-        'p',
-        { class: 'verified' },
-        h('span', { class: 'tag good' }, icon('check'), 'Official release'),
-        'From our GitHub',
-      ),
+    some && h('p', { class: 'verified' }, h('span', { class: 'tag good' }, icon('check'), 'Official release')),
     yoursFirst()
       .filter(({ id }) => id !== 'androidNode' || DOWNLOADS[id])
       .map(appCard),

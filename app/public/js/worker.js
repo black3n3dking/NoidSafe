@@ -1,7 +1,12 @@
 import { loadCore } from './signer.js';
 
-const core = fetch('/core.wasm')
-  .then((r) => r.arrayBuffer())
+// Prepared while it still arrives, which saves a slow phone the wait.
+const core = WebAssembly.compileStreaming(fetch('/core.wasm'))
+  .catch(() =>
+    fetch('/core.wasm')
+      .then((r) => r.arrayBuffer())
+      .then((bytes) => WebAssembly.compile(bytes)),
+  )
   .then(loadCore);
 
 onmessage = async ({ data: { id, method, params } }) => {

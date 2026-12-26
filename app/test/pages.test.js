@@ -81,3 +81,19 @@ test('the server answers every page with the app, and nothing else', async (t) =
   assert.match(await guess.text(), /<title>NoidSafe<\/title>/); // a person still gets the app
   for (const path of ['/js/none.js', '/package.json', '/.env']) assert.equal((await ask(path)).status, 404, path);
 });
+
+test('the page asks for all its files at once, and only for files that it needs', () => {
+  const at = (path) => readFileSync(new URL(`../public/${path}`, import.meta.url), 'utf8');
+  const needed = new Set();
+  const follow = (name) => {
+    if (needed.has(name)) return;
+    needed.add(name);
+    for (const [, next] of at(`js/${name}.js`).matchAll(/^(?:import|export|\})[^;]*?'\.\/([\w-]+)\.js'/gm))
+      follow(next);
+  };
+  follow('app');
+  const asked = [
+    ...at('index.html').matchAll(/(?:modulepreload" href|script type="module" src)="\/js\/([\w-]+)\.js"/g),
+  ];
+  assert.deepEqual(asked.map((m) => m[1]).sort(), [...needed].sort());
+});

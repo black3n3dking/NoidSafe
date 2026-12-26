@@ -201,18 +201,32 @@ export function decodeOpening(hex) {
 
 export const toHex = (bytes) => Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
 
+const known = new Map();
+
+/** The same rules are looked at again and again, so finished hashes are kept. The key is the whole input. */
+function hash(tag, bytes) {
+  const key = tag + String.fromCharCode(...bytes);
+  let out = known.get(key);
+  if (!out) {
+    out = hashBlocks(tag, bytes);
+    if (known.size >= 1000) known.clear();
+    known.set(key, out);
+  }
+  return out;
+}
+
 /** The contract address, computed locally so a node or a shared file never has to be trusted for it. */
 export function contractAddress(d) {
   const code = new Writer(16 * 32);
   writeProgram(code, d);
   const policy = new Writer(8 * 32);
-  policy.raw(hashBlocks('CNTCODE_', code.bytes)).u128(d.deadline_height);
+  policy.raw(hash('CNTCODE_', code.bytes)).u128(d.deadline_height);
   policy.raw(decodeAddress(d.claim_authority)).raw(decodeAddress(d.recovery_authority));
   policy.raw(decodeAddress(d.claim_recipient)).raw(decodeAddress(d.recovery_recipient));
   policy.u128(3).u128(d.max_fee_micronoid).u128(d.min_retained_micronoid).u128(d.max_payout_micronoid).u128(modes(d));
   const object = new Writer(64);
-  object.raw(hashBlocks('CNTPOL__', policy.bytes)).u64(d.state[0]).u64(d.state[1]).u128(0);
-  return encodeAddress(hashBlocks('CNTOBJ__', object.bytes));
+  object.raw(hash('CNTPOL__', policy.bytes)).u64(d.state[0]).u64(d.state[1]).u128(0);
+  return encodeAddress(hash('CNTOBJ__', object.bytes));
 }
 
 function run(d, c) {

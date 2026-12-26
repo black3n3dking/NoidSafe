@@ -1,5 +1,33 @@
 # Changelog
 
+## 2.4.0 (26 December 2026)
+
+### Added
+
+- Pull down to refresh.
+- A safe can be locked until any day you pick in a calendar, from 2 days on.
+- The wallet has a Transactions page. Every transaction shows its details and links to the block explorer.
+- The Assets page shows your Parano1d tokens on the website and on Android too.
+
+### Fixed
+
+- The node inside the Android app stopped at once on most phones, because it reserved more address space than Android allows.
+- The Assets page no longer jumps to Home when your balance changes.
+- A safe that received money several times could show too little after many payments. The money was always there. Now everything stays visible, and “Money missing?” under Data searches the blockchain for it.
+- Tiny payments from strangers no longer hide that a safe is out of sync, and no longer look like requests.
+- The app keeps 0.03 NOID of the limit back, because guardians can approve nothing once it is used up completely.
+- A safe can no longer be made for the address of another safe.
+- A node without connections no longer counts as up to date.
+
+### Changed
+
+- Android: “My own node” is one choice in Settings, Network. It runs on the phone, needs no address, and then the app asks nothing else.
+- If that node stops, the app says why.
+- The node on the phone stops by itself before Android would close the app for its memory.
+- Faster on cheap phones: a safe opens several times quicker, and the app loads its files at once and heavy parts only when needed.
+- Every loading state shows the NoidSafe icon.
+- Downloads start from our own address.
+
 ## 2.3.9 (26 December 2026)
 
 ### Changed

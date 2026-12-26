@@ -57,8 +57,6 @@ const ICONS = {
   clock: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18M12 7v5l3 2',
   filter: 'M4 7h16M7 12h10M10 17h4',
   download: 'M12 4v11M8 11l4 4 4-4M5 19h14',
-  github:
-    'M9 19c-5 1.500-5-2.500-7-3m14 6v-3.870a3.370 3.370 0 0 0-.940-2.610c3.140-.350 6.440-1.540 6.440-7A5.440 5.440 0 0 0 20 4.770 5.070 5.070 0 0 0 19.910 1S18.730.650 16 2.480a13.380 13.380 0 0 0-7 0C6.270.650 5.090 1 5.090 1A5.070 5.070 0 0 0 5 4.770a5.440 5.440 0 0 0-1.500 3.780c0 5.420 3.300 6.610 6.440 7A3.370 3.370 0 0 0 9 18.130V22',
   upload: 'M12 15V4M8 8l4-4 4 4M5 19h14',
   share: 'M12 15V4M8 8l4-4 4 4M5 13v6h14v-6',
 };
@@ -133,6 +131,8 @@ export const spinner = (size) =>
     }),
   );
 
+/** Words beside the turning logo, for a small part of a page that is still coming. */
+export const waiting = (text) => h('span', { class: 'waiting' }, spinner(20), text);
 export const loading = () => h('div', { class: 'loading', role: 'status', 'aria-label': 'Loading' }, spinner(72));
 
 export function money(micro, places = 6) {

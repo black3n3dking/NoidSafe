@@ -80,9 +80,18 @@ fn as_text(v: &mut Value) {
         _ => {}
     }
 }
-async fn ask(net: &Net, url: &str, method: &str, params: &Value) -> Result<Value, reqwest::Error> {
+const MOST: usize = 8 << 20; // bytes of one answer
+async fn ask(net: &Net, url: &str, method: &str, params: &Value) -> Result<Value, ()> {
     let body = json!({ "jsonrpc": "2.0", "id": net.id.fetch_add(1, Relaxed), "method": format!("paranoid_{method}"), "params": params });
-    net.http.post(url).json(&body).send().await?.json().await
+    let mut answer = net.http.post(url).json(&body).send().await.map_err(|_| ())?;
+    let mut all = vec![];
+    while let Some(part) = answer.chunk().await.map_err(|_| ())? {
+        all.extend_from_slice(&part);
+        if all.len() > MOST {
+            return Err(());
+        }
+    }
+    serde_json::from_slice(&all).map_err(|_| ())
 }
 async fn call(net: &Net, node: &Node, c: &Value) -> Value {
     let (method, params) = (c["method"].as_str().unwrap_or(""), &c["params"]);
@@ -478,6 +487,7 @@ async fn follow_node(app: tauri::AppHandle) {
     {
         return;
     }
+    let mut alone = 0;
     loop {
         if let Some(Ok(Some(code))) = node.child.lock().unwrap().as_mut().map(|c| c.try_wait()) {
             node.synced.store(false, Relaxed);
@@ -495,7 +505,9 @@ async fn follow_node(app: tauri::AppHandle) {
                 .and_then(Result::ok)
                 .map(|v| v["result"].clone())
                 .unwrap_or(Value::Null);
-        let synced = status["synced"] == true;
+        // The node itself goes on saying that it is up to date after it has lost everybody who could tell.
+        alone = if status["p2p_connected_peers"].as_u64().unwrap_or(0) > 0 { 0 } else { alone + 1 };
+        let synced = status["synced"] == true && alone < 12;
         let note = if synced {
             format!("Up to date, connected to {} other computers. NoidSafe reads the blockchain directly from this computer.", status["p2p_connected_peers"])
         } else if status.is_null() {

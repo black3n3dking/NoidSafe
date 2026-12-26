@@ -91,36 +91,41 @@ export async function loadCore(bytes) {
   };
 }
 
+/** Starts with the first call, so somebody who only looks around loads nothing for it. */
 function worker(url) {
-  const w = new Worker(url, { type: 'module' });
   const waiting = new Map();
 
+  let w = null;
   let id = 0;
-  w.onmessage = ({ data }) => {
-    const p = waiting.get(data.id);
-    waiting.delete(data.id);
-    if (data.error) p.no(Object.assign(new Error(data.error), { locked: data.locked }));
-    else p.yes(data.result);
-  };
-  w.onerror = () => {
-    for (const p of waiting.values()) p.no(new Error('The wallet could not start in this browser.'));
-    waiting.clear();
+  const start = () => {
+    w = new Worker(url, { type: 'module' });
+    w.onmessage = ({ data }) => {
+      const p = waiting.get(data.id);
+      waiting.delete(data.id);
+      if (data.error) p.no(Object.assign(new Error(data.error), { locked: data.locked }));
+      else p.yes(data.result);
+    };
+    w.onerror = () => {
+      for (const p of waiting.values()) p.no(new Error('The wallet could not start in this browser.'));
+      waiting.clear();
+    };
   };
   const call =
     (method) =>
     (...params) =>
       new Promise((yes, no) => {
+        if (!w) start();
         waiting.set(++id, { yes, no });
         w.postMessage({ id, method, params });
       });
 
   /** Ends it at once, whatever it is doing, with everything in its memory. */
   const end = () => {
-    w.terminate();
+    w?.terminate();
     for (const p of waiting.values()) p.no(Object.assign(new Error('Your wallet is locked.'), { locked: true }));
     waiting.clear();
   };
-  return { call, end };
+  return { call, end, started: () => !!w };
 }
 
 const PATIENCE = 300; // milliseconds that locking waits for work in progress
@@ -137,6 +142,7 @@ export function workerSigner(url = '/js/worker.js') {
   /** Locking never waits for a proof that is being prepared. */
   async function lock() {
     const old = keeper;
+    if (!old.started()) return; // it never had a key
     const done = old
       .call('lock')()
       .then(

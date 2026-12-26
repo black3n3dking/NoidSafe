@@ -16,6 +16,7 @@ const NAMES = [
   'new',
   'todo',
   'assets',
+  'transactions',
   'wallet',
   'safe',
 ];

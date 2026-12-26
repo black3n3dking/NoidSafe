@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { appUpdates, newer } from '../public/js/updates.js';
-import { REPOSITORY } from '../public/js/downloads.js';
+import { REPOSITORY } from '../repository.js';
 
 const read = (file) => readFileSync(new URL(`../../${file}`, import.meta.url), 'utf8');
 

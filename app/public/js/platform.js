@@ -2,7 +2,7 @@
 import { SERVER } from './config.js';
 import { heightCheck } from './clock.js';
 import { createGateway } from './gateway.js';
-import { either, lastResort, nodeTransport, remoteProver, withBackup } from './network.js';
+import { either, nodeTransport, remoteProver, withBackup } from './network.js';
 import { workerSigner } from './signer.js';
 
 const native = globalThis.__TAURI__?.core;
@@ -183,7 +183,7 @@ async function merged(method, params) {
 /* The Android app can ask Parano1d nodes itself. Nodes do not answer web pages, so the phone's own code carries the question. */
 const PUBLIC = ['https://rpc1.no1dwallet.tech', 'https://rpc2.no1dwallet.tech'];
 const open = new Map();
-let asked = 0;
+let asked = crypto.getRandomValues(new Uint32Array(1))[0] >>> 4; // so that an answer meant for the page before a reload finds nobody
 
 /** `start` hands a question with this number to the phone's own code. */
 function askPhone(start) {
@@ -229,7 +229,9 @@ export const ownNode = phone && {
 
 /** Asks these nodes with the phone's own network code. */
 function phoneNodes(nodeUrls, fetcher = phoneFetch) {
-  const { call } = createGateway({ nodeUrls, shared: false, fetcher });
+  // Whoever has a node of their own did not choose to show their address to the explorer.
+  const own = nodeUrls === PUBLIC ? {} : { explorer: '' };
+  const { call } = createGateway({ nodeUrls, shared: false, fetcher, ...own });
   return nodeTransport({
     fetcher: async (_, { body }) => {
       const answers = await Promise.all(JSON.parse(body).map((c) => call(c)));
@@ -246,37 +248,41 @@ export async function testNode(url) {
 }
 export const testServer = (base) => nodeTransport({ base })('getContractProtocol', []);
 
-/** The node inside the larger of the two Android apps. Off until somebody switches it on, and then it runs while the app is open. */
+/** The node inside the larger of the two Android apps. It sleeps until somebody chooses it. Then the app asks nothing else, and it runs
+ *  while the app is open. */
 const hasNode = !!phone?.hasNode();
 export const insideNode = hasNode && {
-  on: () => localStorage.getItem('noidsafe.inside') === 'yes',
+  on: () => alone.get() && localStorage.getItem('noidsafe.inside') === 'yes',
   status: async () => (await askPhone((id) => phone.nodeStatus(id))).json(),
-  run: (on) => {
-    if (on) localStorage.setItem('noidsafe.inside', 'yes');
-    else localStorage.removeItem('noidsafe.inside');
-    phone.runNode(on);
-  },
+  choose: (on) => (on ? localStorage.setItem('noidsafe.inside', 'yes') : localStorage.removeItem('noidsafe.inside')),
+  again: () => phone.runNode(true),
 };
 if (insideNode) phone.runNode(insideNode.on());
 /** Where the app without a node offers the other one. */
 export const otherApp = phone && !hasNode && `${SERVER}/get`;
 
-function withInside(others) {
+const INSIDE = 'https://node.inside'; // never looked up: the phone's own code knows where its node is
+
+/** Only the node on this phone. Until it has caught up it would show old balances, so it does not answer before. */
+function insideOnly() {
+  const ask = phoneNodes([INSIDE], (url, { body }) =>
+    url.startsWith(INSIDE)
+      ? askPhone((id) => phone.askNode(id, body))
+      : Promise.reject(new Error('Not from this node.')),
+  );
   let seen = { at: 0, ready: false };
-  return lastResort(others, {
-    ask: phoneNodes(['https://node.inside'], (_, { body }) => askPhone((id) => phone.askNode(id, body))),
-    ready: async () => {
-      if (insideNode.on() && Date.now() - seen.at > 2000)
-        seen = { at: Date.now(), ready: (await insideNode.status().catch(() => ({}))).stage === 'synced' };
-      return insideNode.on() && seen.ready;
-    },
-  });
+
+  return async (method, params = []) => {
+    if (Date.now() - seen.at > 2000)
+      seen = { at: Date.now(), ready: (await insideNode.status().catch(() => ({}))).stage === 'synced' };
+    if (!seen.ready) throw Object.assign(new Error('Your node is not ready yet.'), { offline: true });
+    return ask(method, params);
+  };
 }
 
-const nodes = phone && phoneNodes(ownNode.get() ? [ownNode.get()] : PUBLIC);
-const away = phone && (remote ? withBackup(remote, nodes) : nodes);
-const phoneGateway =
-  phone && Object.assign(insideNode ? withInside(away) : (...ask) => away(...ask), { resting: away.resting });
+const nodes =
+  phone && (insideNode && insideNode.on() ? insideOnly() : phoneNodes(ownNode.get() ? [ownNode.get()] : PUBLIC));
+const phoneGateway = phone && (remote ? withBackup(remote, nodes) : nodes);
 
 export const gateway = !desktop
   ? phoneGateway || remote

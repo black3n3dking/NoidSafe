@@ -43,7 +43,7 @@ function openList(anchor, items, { picked, onpick, onclose = () => {} }) {
     const up = below < Math.min(list.scrollHeight, 200) && above > below;
 
     list.style.left = `${box.left}px`;
-    list.style.width = `${box.width}px`;
+    list.style.width = `${Math.max(box.width, 128)}px`;
     list.style.maxHeight = `${Math.min(320, up ? above : below)}px`;
     list.style.top = up ? 'auto' : `${box.bottom + 6}px`;
     list.style.bottom = up ? `${innerHeight - box.top + 6}px` : 'auto';

@@ -1,4 +1,4 @@
-// New versions of the Windows and Android apps, from this project's releases on GitHub. The app only learns the number here. Loading
+// New versions of the Windows and Android apps, from this project's releases. The app only learns the number here. Loading
 // the new version, checking who signed it and installing it are done outside the page: in desktop/src/main.rs and Updates.java.
 import { VERSION } from './version.js';
 

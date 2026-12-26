@@ -190,6 +190,7 @@ export function walletTransport({ gateway, prove, signer, book, unlock, keep = n
           to: p.to,
           fee: p.fee,
           txid: p.txid,
+          at: p.at,
           height: r.height,
           status: r.status,
           own: p.own,
@@ -223,7 +224,7 @@ export function walletTransport({ gateway, prove, signer, book, unlock, keep = n
         x.purse = { ...x.purse, [address]: { coins: largest, at: now() } };
       }
       x.news.splice(0, Math.max(0, x.news.length - 20));
-      x.activity.splice(100);
+      x.activity.splice(300);
     });
 
     if (keep) await Promise.allSettled([learn(height), deliver(height)]);
@@ -264,7 +265,18 @@ export function walletTransport({ gateway, prove, signer, book, unlock, keep = n
     return f;
   }
 
+  /** Only a full node can tell what tokens an address holds. Without one the block explorer is asked, and `seen` marks its answer. */
   async function tokens() {
+    try {
+      return await tokensHeld();
+    } catch (e) {
+      const list = await gateway('tokenList', [me().address]).catch(() => null);
+      if (!Array.isArray(list)) throw e;
+      return list.map((t) => ({ ...t, name: null, price: null, seen: true }));
+    }
+  }
+
+  async function tokensHeld() {
     const { address } = me();
     const held = new Map();
 

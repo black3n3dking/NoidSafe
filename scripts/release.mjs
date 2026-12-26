@@ -66,15 +66,17 @@ if (windows) {
 }
 writeFileSync(
   at('app/public/js/downloads.js'),
-  `// The published apps. Written by scripts/release.mjs, never by hand. The files themselves are on the project's releases page.
-export const REPOSITORY = '${repository}';
-
+  `// The published apps. Written by scripts/release.mjs, never by hand.
 export const DOWNLOADS = {
 ${entry('windows')}
 ${entry('android')}
 ${entry('androidNode')}
 };
 `,
+);
+writeFileSync(
+  at('app/repository.js'),
+  readFileSync(at('app/repository.js'), 'utf8').replace(/REPOSITORY = '.*'/, `REPOSITORY = '${repository}'`),
 );
 for (const { version, file, sha256 } of Object.values(list).filter(Boolean))
   console.log(`v${version}  ${file}  ${sha256}`);

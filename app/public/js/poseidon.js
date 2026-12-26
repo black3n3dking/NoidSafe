@@ -1,8 +1,9 @@
 // Poseidon2b over GF(2^128) in Parano1d's tower basis. Matches noid_poseidon2b.
 // A field element is four uint32 words, least significant first.
 
-const EXP = new Uint8Array(512);
-const LOG = new Uint8Array(256);
+// Products of single bytes, by logarithm. LOG of zero points into the part of EXP that stays zero.
+const EXP = new Uint8Array(1025);
+const LOG = new Uint16Array(256).fill(512);
 
 for (let i = 0, x = 1; i < 255; i++) {
   EXP[i] = EXP[i + 255] = x;
@@ -11,7 +12,8 @@ for (let i = 0, x = 1; i < 255; i++) {
   x &= 0xff;
 }
 
-const mul8 = (a, b) => (a && b ? EXP[LOG[a] + LOG[b]] : 0);
+const mul8 = (a, b) => EXP[LOG[a] + LOG[b]];
+const TOP8 = Uint8Array.from({ length: 256 }, (_, a) => mul8(a, 0x20));
 
 function mul16(a, b) {
   const a0 = a & 255;
@@ -20,8 +22,18 @@ function mul16(a, b) {
   const b1 = b >>> 8;
 
   const v0 = mul8(a0, b0);
-  return ((v0 ^ mul8(a0 ^ a1, b0 ^ b1)) << 8) | (v0 ^ mul8(mul8(a1, b1), 0x20));
+  return ((v0 ^ mul8(a0 ^ a1, b0 ^ b1)) << 8) | (v0 ^ TOP8[mul8(a1, b1)]);
 }
+
+/** What `f` does to each of the four bytes of a word. Enough for everything that is linear: constant factors and squares. */
+function table(f) {
+  const t = new Uint32Array(1024);
+  for (let i = 0; i < 1024; i++) t[i] = f(((i & 255) << (8 * (i >> 8))) >>> 0);
+  return t;
+}
+const look = (t, a) => t[a & 255] ^ t[256 | ((a >>> 8) & 255)] ^ t[512 | ((a >>> 16) & 255)] ^ t[768 | (a >>> 24)];
+
+const TOP16 = table((a) => mul16(a & 65535, 0x2000)); // only the lower half is used
 
 function mul32(a, b) {
   const a0 = a & 65535;
@@ -30,24 +42,49 @@ function mul32(a, b) {
   const b1 = b >>> 16;
 
   const v0 = mul16(a0, b0);
-  return (((v0 ^ mul16(a0 ^ a1, b0 ^ b1)) << 16) | (v0 ^ mul16(mul16(a1, b1), 0x2000))) >>> 0;
+  const v1 = mul16(a1, b1);
+  return ((v0 ^ mul16(a0 ^ a1, b0 ^ b1)) << 16) | (v0 ^ TOP16[v1 & 255] ^ TOP16[256 | (v1 >>> 8)]);
 }
 
-function mul64(a0, a1, b0, b1) {
-  const v0 = mul32(a0, b0);
-  return [(v0 ^ mul32(mul32(a1, b1), 0x20000000)) >>> 0, (v0 ^ mul32(a0 ^ a1, b0 ^ b1)) >>> 0];
+const TOP32 = table((a) => mul32(a, 0x20000000));
+const SQUARE = table((a) => mul32(a, a));
+
+/** out = a * b. `out` may be one of them. */
+function mul(out, a, b) {
+  const [a0, a1, a2, a3] = [a[0], a[1], a[2], a[3]];
+  const [b0, b1, b2, b3] = [b[0], b[1], b[2], b[3]];
+
+  // Three products of 64 bits: the lower halves, the upper halves, and the sums of both.
+  const l = mul32(a0, b0);
+  const low0 = l ^ look(TOP32, mul32(a1, b1));
+  const low1 = l ^ mul32(a0 ^ a1, b0 ^ b1);
+  const u = mul32(a2, b2);
+  const up0 = u ^ look(TOP32, mul32(a3, b3));
+  const up1 = u ^ mul32(a2 ^ a3, b2 ^ b3);
+  const [c0, c1, d0, d1] = [a0 ^ a2, a1 ^ a3, b0 ^ b2, b1 ^ b3];
+  const m = mul32(c0, d0);
+  const mid0 = m ^ look(TOP32, mul32(c1, d1));
+  const mid1 = m ^ mul32(c0 ^ c1, d0 ^ d1);
+
+  reduce(out, low0, low1, up0, up1, mid0, mid1);
 }
 
-function mul(a, b) {
-  const v0 = mul64(a[0], a[1], b[0], b[1]);
-  const v1 = mul64(a[2], a[3], b[2], b[3]);
-  const vs = mul64(a[0] ^ a[2], a[1] ^ a[3], b[0] ^ b[2], b[1] ^ b[3]);
-  const t = mul64(v1[0], v1[1], 0, 0x20000000);
-  return [(v0[0] ^ t[0]) >>> 0, (v0[1] ^ t[1]) >>> 0, (v0[0] ^ vs[0]) >>> 0, (v0[1] ^ vs[1]) >>> 0];
+/** The upper half comes back into the lower one, multiplied by the constant of the field. */
+function reduce(out, low0, low1, up0, up1, mid0, mid1) {
+  const t = look(TOP32, up1);
+  out[0] = low0 ^ look(TOP32, t);
+  out[1] = low1 ^ look(TOP32, up0) ^ t;
+  out[2] = low0 ^ mid0;
+  out[3] = low1 ^ mid1;
 }
 
-// Small constants live in GF(2^32), so they scale each word independently.
-const scale = (a, c) => (c === 1 ? a : a.map((w) => mul32(w, c)));
+/** out = a * a. In this field a square needs no real multiplication. */
+function square(out, a) {
+  const [s0, s1, s2, s3] = [look(SQUARE, a[0]), look(SQUARE, a[1]), look(SQUARE, a[2]), look(SQUARE, a[3])];
+  const [low0, low1] = [s0 ^ look(TOP32, s1), s1];
+  const [up0, up1] = [s2 ^ look(TOP32, s3), s3];
+  reduce(out, low0, low1, up0, up1, low0 ^ up0, low1 ^ up1);
+}
 
 const RC = [
   '010377662172233265750223152614103720124100257204155127310137161662',
@@ -67,35 +104,42 @@ const PARTIAL = [
   [1, 1, 0x200, 1],
   [1, 1, 1, 0x800],
 ];
+// Small constants live in GF(2^32), so they scale each word independently.
+const SCALE = new Map(
+  [...new Set([FULL, PARTIAL].flat(2))].map((c) => [c, c === 1 ? null : table((a) => mul32(a, c))]),
+);
+const [FULL_TABLES, PARTIAL_TABLES] = [FULL, PARTIAL].map((m) => m.map((row) => row.map((c) => SCALE.get(c))));
 
 function mix(state, matrix) {
-  return matrix.map((row) => {
-    const out = [0, 0, 0, 0];
-    row.forEach((c, j) =>
-      scale(state[j], c).forEach((w, k) => {
-        out[k] = (out[k] ^ w) >>> 0;
-      }),
-    );
-    return out;
-  });
+  for (let k = 0; k < 4; k++) {
+    const [a, b, c, d] = [state[0][k], state[1][k], state[2][k], state[3][k]];
+    for (let i = 0; i < 4; i++) {
+      const [p, q, r, s] = matrix[i];
+      state[i][k] = (p ? look(p, a) : a) ^ (q ? look(q, b) : b) ^ (r ? look(r, c) : c) ^ (s ? look(s, d) : d);
+    }
+  }
 }
 
+const [x2, x4] = [new Uint32Array(4), new Uint32Array(4)];
+
+/** x = x to the power of 7 */
 function sbox(x) {
-  const x2 = mul(x, x);
-  return mul(mul(x, x2), mul(x2, x2));
+  square(x2, x);
+  square(x4, x2);
+  mul(x, x, x2);
+  mul(x, x, x4);
 }
 
 function permute(state) {
-  state = mix(state, FULL);
+  mix(state, FULL_TABLES);
   for (let r = 0; r < 66; r++) {
     const full = r < 4 || r >= 62;
     for (let i = 0; i < (full ? 4 : 1); i++) {
-      state[i][0] = (state[i][0] ^ RC[i][r]) >>> 0;
-      state[i] = sbox(state[i]);
+      state[i][0] ^= RC[i][r];
+      sbox(state[i]);
     }
-    state = mix(state, full ? FULL : PARTIAL);
+    mix(state, full ? FULL_TABLES : PARTIAL_TABLES);
   }
-  return state;
 }
 
 /** Hash 32-byte blocks under an 8-character domain tag; no padding (fixed lengths only). */
@@ -107,16 +151,16 @@ export function hashBlocks(tag, bytes) {
   const hi = view.getUint32(0);
   const lo = view.getUint32(4);
 
-  let state = [
+  const state = [
     [0, 0, 0, 0],
     [0, 0, 0, 0],
     [0, 0, lo, hi],
     [lo, hi, 0, 0],
-  ];
+  ].map((words) => Uint32Array.from(words));
   const data = new DataView(bytes.buffer, bytes.byteOffset, bytes.length);
   for (let at = 0; at < bytes.length; at += 32) {
-    for (let i = 0; i < 8; i++) state[i >> 2][i & 3] = (state[i >> 2][i & 3] ^ data.getUint32(at + i * 4, true)) >>> 0;
-    state = permute(state);
+    for (let i = 0; i < 8; i++) state[i >> 2][i & 3] ^= data.getUint32(at + i * 4, true);
+    permute(state);
   }
 
   const out = new Uint8Array(32);

@@ -1,9 +1,13 @@
 package app.noidsafe;
 
+import android.app.ActivityManager;
 import android.content.Context;
+import java.io.BufferedReader;
 import java.io.File;
+import java.io.FileInputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.InputStreamReader;
 import java.net.HttpURLConnection;
 import java.net.InetAddress;
 import java.net.ServerSocket;
@@ -19,6 +23,9 @@ import org.json.JSONObject;
  */
 final class Node {
   private static final long AWAY = 60_000; // how long it goes on after the app has left the screen
+
+  private static final long LEAST = 3_300_000_000L; // memory of a phone sold with 4 GB, as Android counts it
+  private static final int ALONE = 30; // looks, two seconds apart, without a single connection
 
   private final Context context;
   private boolean on;
@@ -133,6 +140,10 @@ final class Node {
   private void live() {
     Process node = null;
     try {
+      if (memory().totalMem < LEAST) {
+        problem = "This phone has too little memory for a node. It takes 4 GB.";
+        return;
+      }
       node = start();
       follow(node);
     } catch (IOException | InterruptedException | RuntimeException e) {
@@ -141,6 +152,12 @@ final class Node {
       end(node);
       ended();
     }
+  }
+
+  private ActivityManager.MemoryInfo memory() {
+    ActivityManager.MemoryInfo now = new ActivityManager.MemoryInfo();
+    context.getSystemService(ActivityManager.class).getMemoryInfo(now);
+    return now;
   }
 
   private Process start() throws IOException {
@@ -164,18 +181,38 @@ final class Node {
   }
 
   private void follow(Process node) throws InterruptedException {
-    while (wanted()) {
-      if (node.waitFor(2, TimeUnit.SECONDS)) {
+    int alone = 0;
+    for (int look = 1; wanted(); look++) {
+      // Android would close the whole app for its memory. Better the node stops alone.
+      if (memory().lowMemory) {
+        problem = "It stopped, because this phone ran out of free memory.";
+        return;
+      }
+      boolean gone = node.waitFor(500, TimeUnit.MILLISECONDS);
+      if (!gone && look % 4 != 0) continue;
+      if (gone) {
         // 137: Android took its memory back.
-        problem = node.exitValue() == 137 ? "This phone has too little free memory." : "It stopped by itself (" + node.exitValue() + ").";
+        problem = node.exitValue() == 137 ? "This phone has too little free memory." : "It stopped: " + lastWords(node.exitValue());
         return;
       }
       try {
         JSONObject s = new JSONObject(ask("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"paranoid_getNodeStatus\",\"params\":[]}")).getJSONObject("result");
         peers = s.optInt("p2p_connected_peers");
-        stage = s.optBoolean("synced") ? "synced" : s.optString("sync_stage");
+        // The node itself goes on saying that it is up to date after it has lost everybody who could tell.
+        alone = peers > 0 ? 0 : alone + 1;
+        stage = !s.optBoolean("synced") ? s.optString("sync_stage") : alone < ALONE ? "synced" : "tip";
       } catch (IOException | JSONException e) { /* it does not answer yet */ }
     }
+  }
+
+  /** The reason it gave itself: the last line it wrote. */
+  private String lastWords(int code) {
+    String last = "";
+    try (BufferedReader r = new BufferedReader(new InputStreamReader(new FileInputStream(new File(folder(), "node.log")), StandardCharsets.UTF_8))) {
+      for (String line; (line = r.readLine()) != null; ) if (!line.trim().isEmpty()) last = line.trim();
+    } catch (IOException e) { /* then only the number */ }
+    last = last.replaceAll("\u001B\\[[0-9;]*m", "");
+    return last.isEmpty() ? "code " + code : last.substring(0, Math.min(last.length(), 160));
   }
 
   /** Asks it politely first, so that it can close its database. */

@@ -1,5 +1,4 @@
 // Reads QR codes with the camera. The pictures are looked at on this device and never kept or sent.
-import './jsqr.js'; // jsQR 1.4.0 by Cosmo Wolfe, Apache License 2.0, unchanged
 import { collector } from './moving.js';
 import { button, closeDialog, h, openDialog } from './ui.js';
 
@@ -7,6 +6,9 @@ const WIDE = 720; // pixels. More makes it slower and finds less, because the no
 const NEAR = 460; // the same once it is known where the code is
 const MISSES = 3; // before the whole picture is searched again
 const PAUSE = 10; // milliseconds between two looks
+
+/** jsQR 1.4.0 by Cosmo Wolfe, Apache License 2.0, unchanged. It is large, so it is only read when somebody scans. */
+const reader = () => import('./jsqr.js');
 
 /** The code in this picture as { data, binaryData }, or null. */
 export const readCode = ({ data, width, height }) =>
@@ -53,6 +55,8 @@ export async function scan(use, take, back) {
   );
   dialog.addEventListener('close', stop);
 
+  const reading = reader();
+  reading.catch(() => {}); // told below
   try {
     stream = await navigator.mediaDevices.getUserMedia({
       video: { facingMode: 'environment', width: { ideal: 1920 }, height: { ideal: 1080 } },
@@ -63,6 +67,14 @@ export async function scan(use, take, back) {
       e.name === 'NotFoundError'
         ? 'This device has no camera.'
         : 'NoidSafe may not use the camera. Allow it in your settings.';
+    note.className = 'bad';
+    return;
+  }
+  try {
+    await reading;
+  } catch {
+    stop();
+    note.textContent = 'The scanner did not load. Check your connection and try again.';
     note.className = 'bad';
     return;
   }

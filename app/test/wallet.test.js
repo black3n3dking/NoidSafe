@@ -269,7 +269,7 @@ run('lost records: the words, the backup and the blockchain are enough', { skip 
 
     store.save(r);
     assert.equal((await readSafe(child.net, store, r, chain.height())).total, 0, 'nothing is known yet');
-    const state = await findSafe({ gateway: direct, signer: child.signer, record: r, height: chain.height() });
+    const [state] = await findSafe({ gateway: direct, signer: child.signer, record: r, height: chain.height() });
     assert.ok(state, 'found on the blockchain alone');
     store.addState(r, state);
     return readSafe(child.net, store, r, chain.height());

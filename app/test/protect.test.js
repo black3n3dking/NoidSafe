@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { createGateway } from '../public/js/gateway.js';
 // The reminder to protect the money goes away only after proof, passwords must be hard to guess, and codes cannot pretend.
 import test from 'node:test';
@@ -158,4 +159,37 @@ test('opening a safe again does not count against the limit, but new ones do', a
   await new Promise((r) => setTimeout(r, 5));
   assert.ok(!(await open('a')).error);
   assert.match((await open('b')).error, /Too many safes/);
+});
+
+test('tokens come from the block explorer only in a clean form, and never when it is switched off', async () => {
+  const vectors = readFileSync(new URL('./vectors.json', import.meta.url), 'utf8');
+  const mine = vectors.match(/o1[a-z0-9]{58}/)[0];
+  const asked = [];
+  let answer = {};
+  const fetcher = async (url) => {
+    asked.push(url);
+    return { ok: true, text: async () => JSON.stringify(answer) };
+  };
+  const make = (explorer) => createGateway({ nodeUrls: ['http://node'], fetcher, explorer });
+  const ask = (g, a) => g.call({ method: 'tokenList', params: [a] });
+
+  answer = {
+    tokens: [
+      { asset_id: 'a'.repeat(64), units: '250', media: { symbol: 'FARM' } },
+      { asset_id: 'b'.repeat(64), units: '7', media: null },
+      { asset_id: '<img>', units: '1' },
+      { asset_id: 'c'.repeat(64), units: '-1' },
+    ],
+  };
+  assert.deepEqual((await ask(make('https://explorer.example'), mine)).result, [
+    { asset: 'a'.repeat(64), units: '250', symbol: 'FARM' },
+    { asset: 'b'.repeat(64), units: '7', symbol: null },
+  ]);
+  assert.deepEqual(asked, [`https://explorer.example/native/holdings/${mine}`]);
+
+  assert.ok((await ask(make('https://explorer.example'), '../../secret')).error);
+  assert.equal((await ask(make(''), mine)).code, 'unsupported');
+  answer = { tokens: 'none' };
+  assert.equal((await ask(make('https://explorer.example'), mine)).code, 'unsupported');
+  assert.equal(asked.length, 2, 'neither a wrong address nor a switched-off explorer is asked');
 });

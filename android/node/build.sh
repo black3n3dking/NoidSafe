@@ -3,7 +3,8 @@
 # somebody switches it on.
 #   SOURCE=<unpacked source of Parano1d v2.1.0> PACKS=<folder with the three unpacked history-step-pack archives of that release> \
 #   NDK=<Android NDK r28c> LIBCLANG_PATH=<folder with libclang> [QUICK=1] ./build.sh [aarch64|x86_64]
-# The source is the official one with android.patch, which only changes how names are looked up and which allocator is used.
+# The source is the official one with android.patch, which only changes what Android does not allow: how names are looked up, which
+# allocator is used, hard links, and how much room the database reserves.
 set -euo pipefail
 cd "$(dirname "$0")"
 native() {

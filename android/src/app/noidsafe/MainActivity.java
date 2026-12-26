@@ -12,6 +12,7 @@ import android.graphics.Color;
 import android.graphics.Insets;
 import android.net.Uri;
 import android.os.Bundle;
+import android.os.SystemClock;
 import android.util.Base64;
 import android.view.View;
 import android.view.WindowInsets;
@@ -25,6 +26,7 @@ import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
+import android.webkit.RenderProcessGoneDetail;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.FileOutputStream;
@@ -385,7 +387,17 @@ public class MainActivity extends Activity {
     return new String(all.toByteArray(), StandardCharsets.UTF_8);
   }
 
+  private final long shown = SystemClock.elapsedRealtime();
+
   private class Client extends WebViewClient {
+    /** Android takes the page away when memory runs out. Then the app starts again, locked, instead of closing. */
+    @Override
+    public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
+      if (SystemClock.elapsedRealtime() - shown > 10_000) recreate();
+      else finish(); // it would only happen again
+      return true;
+    }
+
     @Override
     public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest r) {
       if (HOST.equals(r.getUrl().getHost())) return false;

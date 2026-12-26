@@ -2,8 +2,9 @@
 // accounts. Unlike app/server.js it does not prove: that takes a second or two of computing, during which the same copy of the
 // Worker could answer nobody else. The device does it instead. See wrangler.toml.
 import { loadCore } from '../../app/public/js/signer.js';
-import { DOWNLOADS, REPOSITORY } from '../../app/public/js/downloads.js';
+import { DOWNLOADS } from '../../app/public/js/downloads.js';
 import { requested } from '../../app/public/js/fingerprint.js';
+import { REPOSITORY } from '../../app/repository.js';
 import { exists, isPage } from '../../app/public/js/pages.js';
 import { elsewhere, isFront } from '../../app/public/js/place.js';
 import { MAX_ASK, answer, asked, changes } from '../../app/lists.js';

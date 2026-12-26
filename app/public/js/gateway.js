@@ -1,5 +1,6 @@
 // Which questions about the blockchain NoidSafe asks a node, and how. The server and the Cloudflare Worker use this for their
 // visitors. The Android app uses it itself when it talks to a node directly.
+import { isAddress } from './address.js';
 
 // Public blockchain reads, plus sending something that is already signed. Nothing here can reach the node's own wallet.
 // Visitors who ask the same thing at the same moment share one answer. "tip" answers may also be reused for a second.
@@ -30,7 +31,29 @@ const PRICE =
   'https://api.coingecko.com/api/v3/simple/price?ids=parano1d&vs_currencies=usd&include_last_updated_at=true';
 
 const MEDIA = env.NOIDSAFE_MEDIA_URL ?? 'https://tradedata.parano1d.org';
+const EXPLORER = env.NOIDSAFE_EXPLORER_URL ?? 'https://noidexplorer.org/api/v1';
 const HOUR = 3_600_000;
+
+const MOST = 8 << 20; // bytes of one answer
+
+/** The text of an answer, but never more than a phone or a server can hold. */
+async function limited(r) {
+  if (!r.body?.getReader) return r.text(); // the Android app has already counted
+  const reader = r.body.getReader();
+  const decoder = new TextDecoder();
+  let text = '';
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) return text + decoder.decode();
+    size += value.length;
+    if (size > MOST) {
+      reader.cancel().catch(() => {});
+      throw new Error('This answer is too large to be real.');
+    }
+    text += decoder.decode(value, { stream: true });
+  }
+}
 
 /**
  * Answers the app's questions. nodeUrls: tried in order. watches and plans: may this visitor do one more of these?
@@ -44,6 +67,7 @@ export function createGateway({
   watches = () => true,
   plans = () => true,
   shared = true,
+  explorer = EXPLORER,
   fetcher = (...a) => fetch(...a),
   memory = { best: 0, price: null, triedAt: 0, gotAt: 0 },
 }) {
@@ -63,7 +87,7 @@ export function createGateway({
     });
 
     // Creation numbers can be larger than JavaScript can count, so they travel as text.
-    return JSON.parse((await r.text()).replace(/"creation_id":\s*(\d+)/g, '"creation_id":"$1"'));
+    return JSON.parse((await limited(r)).replace(/"creation_id":\s*(\d+)/g, '"creation_id":"$1"'));
   }
 
   async function relay(method, params) {
@@ -130,6 +154,34 @@ export function createGateway({
     return { result: await names.get(hash) };
   }
 
+  /** What an address holds in tokens, from the block explorer. Public nodes do not say it, and nothing here can be checked. */
+  async function tokenList([address]) {
+    const none = { error: 'This server cannot list tokens.', code: 'unsupported' };
+    if (!explorer) return none;
+    if (!isAddress(address)) return { error: 'Bad request.' };
+    try {
+      const r = await fetcher(`${explorer}/native/holdings/${address}`, {
+        signal: AbortSignal.timeout(8000),
+        redirect: 'manual',
+      });
+      const text = r.ok ? await limited(r) : '';
+      if (text.length > 1_000_000) return none;
+      const { tokens } = JSON.parse(text);
+      return {
+        result: tokens
+          .filter((t) => /^[0-9a-f]{64}$/.test(t.asset_id) && /^\d{1,30}$/.test(t.units))
+          .slice(0, 200)
+          .map((t) => ({
+            asset: t.asset_id,
+            units: t.units,
+            symbol: String(t.media?.symbol ?? '').slice(0, 20) || null,
+          })),
+      };
+    } catch {
+      return none;
+    }
+  }
+
   async function plan([owner, request]) {
     if (request?.action !== 'transfer_token' || typeof owner !== 'string')
       return { error: 'NoidSafe does not use that method.' };
@@ -139,6 +191,7 @@ export function createGateway({
   function call(c, who) {
     if (c?.method === 'price') return usd();
     if (c?.method === 'tokenInfo' && Array.isArray(c.params)) return tokenInfo(c.params);
+    if (c?.method === 'tokenList' && Array.isArray(c.params)) return tokenList(c.params);
     if (c?.method === 'prepareNativeIntent' && Array.isArray(c.params))
       return plans(who) ? plan(c.params) : { error: 'Too many payments at once. Wait a minute.' };
     const each = EACH.has(c?.method);
