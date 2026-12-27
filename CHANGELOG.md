@@ -1,5 +1,19 @@
 # Changelog
 
+## 2.6.7 (28 December 2026)
+
+### Changed
+
+- Without internet NoidSafe opens as always, with the last known balances and one line that says how old they are. Before, a new wallet, another account or an own node that was still starting had to wait for a connection.
+- With a slow connection the last known numbers appear after 3 seconds.
+- A balance this device never saw is shown as “—”, not as zero.
+
+### Fixed
+
+- NoidSafe also reconnects by itself when the device has internet and only the server could not be reached.
+- A connection that does not answer is given up after 20 seconds instead of 40.
+- Android: after the recovery phrase was shown, screenshots stayed blocked while the next page was loading.
+
 ## 2.6.6 (28 December 2026)
 
 ### Changed

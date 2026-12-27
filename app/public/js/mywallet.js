@@ -2084,6 +2084,7 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
           signedOnes > 0 && h('p', { class: 'hint' }, `${noid(signedOnes)} signed, not sent yet`),
           promised > 0 && h('p', { class: 'hint' }, `${noid(promised)} promised to you, not confirmed`),
           !some &&
+            !s.unknown &&
             !waiting &&
             !promised &&
             !app.demo() &&
@@ -2149,10 +2150,10 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
   /** Every account with its NOID, or null while nobody has said, and its tokens. */
   const holdings = () => {
     const s = app.status();
-    const now = s.total ?? s.balance;
+    const now = s.unknown ? null : (s.total ?? s.balance);
     if (app.demo()) return [{ address: s.active, noids: now, tokens: [] }];
     // Still known after switching to another account.
-    if (store.read(`noid.${s.active}`, null) !== now) store.write(`noid.${s.active}`, now);
+    if (now !== null && store.read(`noid.${s.active}`, null) !== now) store.write(`noid.${s.active}`, now);
     return book.read().accounts.map(({ address }) => ({
       address,
       noids: address === s.active ? now : store.read(`noid.${address}`, null),
@@ -2173,7 +2174,11 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
   /** The account in use, for the menu at the top. */
   const accountNow = () => {
     const here = holdings().find((a) => a.address === app.status().active);
-    return h('span', { id: 'account-worth' }, here && dollarsFirst(worthHere(here), heldText([here])));
+    return h(
+      'span',
+      { id: 'account-worth' },
+      here && (here.noids === null ? '—' : dollarsFirst(worthHere(here), heldText([here]))),
+    );
   };
 
   const askedHoldings = new Map();
@@ -2225,6 +2230,12 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
       const held = heldText(list);
       const odd = unpriced(list);
       const real = app.demo() ? held : h('a', { href: '/assets' }, held);
+      if (list.every((a) => a.noids === null))
+        return box.replaceChildren(
+          h('h2', {}, 'Total balance'),
+          h('div', { class: 'worth value' }, h('span', { class: 'amount num' }, '—')),
+          h('p', { class: 'hint' }, 'Shown once you are online.'),
+        );
       box.replaceChildren(
         h('h2', {}, 'Total balance'),
         bigValue(
@@ -2242,7 +2253,7 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
                 { type: 'button', class: 'account-now', onclick: accountValues },
                 avatar(active, 26),
                 h('span', {}, app.nameOf(active)),
-                dollarsFirst(worthHere(here), heldText([here])),
+                here.noids === null ? h('strong', {}, '—') : dollarsFirst(worthHere(here), heldText([here])),
                 icon('right'),
               ),
             ]
@@ -2322,7 +2333,7 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
     const priced = (micro) => () => (micro === null ? '' : usd(micro));
 
     const draw = (list) => {
-      sum.replaceChildren(usd(total + worthOf(list ?? [])));
+      sum.replaceChildren(s.unknown ? '' : usd(total + worthOf(list ?? [])));
       table.replaceChildren(
         h(
           'div',
@@ -2333,9 +2344,9 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
           picture: noidIcon,
           name: 'NOID',
           about: 'Parano1d',
-          balance: money(total),
+          balance: s.unknown ? '—' : money(total),
           price: priced(1_000_000),
-          worth: total,
+          worth: s.unknown ? null : total,
           send: () => send(people),
         }),
         ...(list ?? []).map((t) =>

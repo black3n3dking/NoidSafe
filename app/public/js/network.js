@@ -27,7 +27,11 @@ export function nodeTransport({ base = '', fetcher = (...a) => fetch(...a) } = {
         });
 
       try {
-        response = await post().catch(post); // a connection that went idle fails once; sending the same transaction twice is harmless
+        // A connection that went idle fails once, at once. Sending the same transaction twice is harmless.
+        response = await post().catch((e) => {
+          if (e?.name === 'TimeoutError') throw e; // that was long enough
+          return post();
+        });
       } catch {
         throw Object.assign(new Error('You are offline. NoidSafe will reconnect by itself.'), { offline: true });
       }
@@ -171,7 +175,9 @@ export class Network {
 
   usable(protocol) {
     if (protocol.abi_version !== 3 || !protocol.runtime_available)
-      throw new Error('The network connection is still catching up. Try again in a minute.');
+      throw Object.assign(new Error('The network connection is still catching up. Try again in a minute.'), {
+        offline: true, // it cannot answer yet, so what was saved stays on the screen
+      });
     return safeNumber(protocol.tip_height);
   }
 

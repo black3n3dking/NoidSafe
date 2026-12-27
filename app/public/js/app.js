@@ -166,7 +166,7 @@ const mine = myWallet({
     status: () => status,
     net: () => net,
     demo: () => mode === 'demo',
-    offline: () => noNetwork() || !!stale,
+    offline: () => noNetwork() || !!stale?.offline,
     /** Does the network answer right now? Nobody waits long for it. */
     online: () =>
       Promise.race([
@@ -207,7 +207,7 @@ const ready = () => (mode === 'node' ? mine.ensureOpen() : null);
 let status = null;
 let safe = null;
 let view = null; // wallet, open safe, and its live position
-let stale = null; // when the numbers on screen were saved, if they are not live
+let stale = null; // { at, offline }: when the numbers on screen were saved, if they are not live, and whether we gave up asking
 let ticket = 0; // ignores results from a screen the person has already left
 let drafts = {};
 
@@ -742,14 +742,7 @@ function draw(content) {
             : h('a', { class: 'home only-small', href: '/' }, logo(32), 'NoidSafe'),
           (status || guest()) && topbar(),
         ),
-        stale &&
-          h(
-            'p',
-            { class: 'offline', role: 'status' },
-            icon('clock'),
-            h('span', {}, `Offline. Showing what was saved ${moment(stale)}.`),
-          ),
-        stale && ownWay(),
+        stale && staleLine(),
         h('main', { id: 'main', tabindex: '-1' }, content),
         footer(),
       ),
@@ -758,6 +751,30 @@ function draw(content) {
   );
   // the page itself offers the way to a wallet, and twice is once too often
   if (guest() && $('main').querySelector('.welcome-card')) shell.querySelector('.top .pill')?.remove();
+}
+
+/** One line above every page while its numbers are not live. */
+function staleLine() {
+  const own = navigator.onLine && alone.get(); // it asks nobody but its own node
+  const says = own ? 'Your node is starting.' : stale.offline ? 'Offline.' : 'Connecting…';
+  return h(
+    'div',
+    { id: 'stale' },
+    h(
+      'p',
+      { class: 'offline', role: 'status' },
+      own || !stale.offline ? spinner(18) : icon('clock'),
+      h('span', {}, stale.at ? `${says} Last updated ${moment(stale.at)}.` : says),
+    ),
+    stale.offline && ownWay(),
+  );
+}
+
+/** Changes only that line, so that nothing somebody is typing or reading moves away. */
+function setStale(next) {
+  stale = next;
+  document.getElementById('stale')?.remove();
+  if (stale && !$('main').querySelector('.connecting')) $('main').before(staleLine());
 }
 
 async function skip(blocks) {
@@ -818,6 +835,33 @@ function recall(id) {
   return { at: last.at, status: last.status, record, view: seen && { ...seen, built: buildSafe(record.terms) } };
 }
 
+/** The wallet as this device knows it, for when nothing was saved yet for this account and nobody answers. */
+function saved(id) {
+  if (mode !== 'node') return null;
+  const last = store.read('last.node', null);
+  const record = id && store.get(mode, id);
+  const seen = record && store.read(`last.${id}`, null);
+  const height = last?.status.height ?? 0;
+  const found = { at: last?.at, record, view: seen && { ...seen, built: buildSafe(record.terms) } };
+  if (guest()) return { ...found, status: { ...NOBODY, height } };
+
+  const { accounts, active } = mine.book.read();
+  const { address } = accounts[active];
+  const noids = store.read(`noid.${address}`, null);
+  return {
+    ...found,
+    at: noids === null ? undefined : found.at,
+    status: {
+      height,
+      active: address,
+      addresses: accounts.map((a, i) => ({ address: a.address, key_index: i, is_active: i === active, name: a.name })),
+      balance: noids ?? 0,
+      total: noids ?? 0,
+      unknown: noids === null, // so that nobody reads it as zero
+    },
+  };
+}
+
 const inSafePage = () => {
   const [page, id] = parts();
   return page === 'safe' && byShortId(id, store.list(mode))?.id;
@@ -839,7 +883,7 @@ async function recent(name, ask) {
     pending.map((p) => [p.txid, p.doubt, p.lost]),
   ]);
   const last = answers.get(name);
-  if (last?.key === key && Date.now() - last.at < reuse) return last.answer;
+  if (last?.key === key && Date.now() - last.at < reuse && !noNetwork()) return last.answer;
 
   const next = { key, at: Date.now(), answer: ask() };
   answers.set(name, next);
@@ -922,7 +966,10 @@ async function route(moving = false) {
     return frame(mine.restore());
   }
 
+  const gaveUp = noNetwork() || !!stale?.offline;
+  const cut = gaveUp || !!stale; // the page before this one had no answer either, so do not wait for it again
   const show = async () => {
+    if ((id && !view) || (page === 'new' && !status.height)) return offline(); // never seen, so there is nothing to show
     if (id) return drawSafe(tab);
     if (page === 'new') return createPage();
     if (page === 'todo') return frame(todoPage());
@@ -932,21 +979,43 @@ async function route(moving = false) {
     if (turn === ticket) frame(list);
   };
 
-  const old = recall(id);
+  let old = recall(id) ?? (cut ? saved(id) : null);
   let shown = null;
-  if (old) {
+  const use = () => {
     ({ status } = old);
     safe = old.record || null;
     view = old.view || null;
-    stale = null;
     shown = viewKey(view, status);
-    if (page !== 'new') await show();
+  };
+  if (old) {
+    use();
+    stale = cut ? { at: old.at, offline: gaveUp } : null;
+    if (page !== 'new' || cut) await show();
     if (turn !== ticket) return;
   }
 
   // Nothing to show yet: our own loading picture, but only when the answer is not there at once.
+  // The page that says there is no connection has that picture already, and stays while we try again.
   const slow =
-    (!old || page === 'new') && setTimeout(() => turn === ticket && $('main').replaceChildren(loading()), 200);
+    (!old || page === 'new') &&
+    setTimeout(() => {
+      if (turn !== ticket || $('main').querySelector('.connecting')) return;
+      $('main').replaceChildren(loading(h('span', { class: 'late muted' }, 'Connecting…')));
+      hideFromScreenshots(secretShown());
+    }, 200);
+
+  // Nobody waits longer than this: what was saved comes on the screen, and the answer replaces it.
+  const enough = setTimeout(async () => {
+    if (turn !== ticket || cut) return;
+    const first = !old || page === 'new';
+    old ??= saved(id);
+    if (!old) return;
+    if (first) {
+      use();
+      stale = { at: old.at, offline: false };
+      await show();
+    } else setStale({ at: old.at, offline: false });
+  }, 3000);
 
   try {
     const s = await walletStatus();
@@ -960,6 +1029,11 @@ async function route(moving = false) {
     view = position;
     stale = null;
     remember();
+    if (wasStale && (busyHere() || page === 'new')) {
+      setStale(null);
+      behind = page !== 'new';
+      return;
+    }
     if (
       shown !== null &&
       page !== 'new' &&
@@ -978,12 +1052,17 @@ async function route(moving = false) {
   } catch (e) {
     if (turn !== ticket) return;
     if (old && e.busy) return page === 'new' ? show() : undefined; // what is on the screen stays, and is updated in a moment
-    if (old && e.offline) {
-      stale = old.at;
+    if (e.offline) {
+      const first = !old || (page === 'new' && !stale);
+      old ??= saved(id);
+      if (!old) return offline();
+      const already = !!stale;
+      if (first) use();
+      if (!first && (already || busyHere())) return setStale({ at: old.at, offline: true });
+      stale = { at: old.at, offline: true };
       await show();
       return;
     }
-    if (e.offline || !status) return offline(e);
     frame(
       h(
         'div',
@@ -995,6 +1074,7 @@ async function route(moving = false) {
     );
   } finally {
     clearTimeout(slow);
+    clearTimeout(enough);
   }
 }
 
@@ -1043,43 +1123,22 @@ const ownWay = () =>
     ' instead.',
   );
 
-/** The connection can be changed while nothing answers, or an own node that does not start could not be switched off again. */
-let connectionOnly = null;
-
-function offline(e) {
-  status = safe = view = null;
-  if (installed && parts()[0] === 'wallet') {
-    if (connectionOnly?.isConnected) return; // trying again must not clear an address being typed
-    connectionOnly = h('div', { class: 'stack' }, backTitle('Network'), networkPart());
-    return frame(connectionOnly);
-  }
-  const own = insideNode && insideNode.on();
-  const text = own ? insideNodeLine(route) : h('p', { class: 'muted' }, explain(e));
+/** For the few things that this device never saw, so that there is nothing saved to show. */
+function offline() {
+  if ($('main').querySelector('.connecting')?.dataset.at === location.pathname) return; // it is there already
   frame(
     h(
       'div',
-      { class: 'small-page' },
-      card(
-        null,
-        null,
-        empty(nodeStatus || own ? 'loading' : 'clock', own ? 'Starting your node' : 'Not connected yet', text),
-        h(
-          'div',
-          { class: 'buttons middle' },
-          action('Try again', route, { kind: 'primary' }),
-          button('Try the demo', () => setMode('demo')),
-        ),
-        ownWay() ||
-          (installed && h('p', { class: 'hint center' }, h('a', { href: '/wallet/network' }, 'Change connection'))),
+      { class: 'small-page connecting', 'data-at': location.pathname },
+      loading(
+        h('strong', {}, 'Connecting…'),
+        h('p', { class: 'muted' }, 'This opens once you are online.'),
+        h('div', { class: 'buttons middle' }, h('a', { class: 'button', href: '/' }, 'Home')),
+        ownWay(),
       ),
     ),
   );
-  if (nodeStatus)
-    nodeStatus()
-      .then((n) => {
-        text.textContent = n.synced ? 'Connecting…' : `The built-in node is getting ready. ${n.message}`;
-      })
-      .catch(() => {});
+  document.getElementById('stale')?.remove(); // this page says it already
 }
 
 /** Settings that belong to the wallet rather than to one safe. */
@@ -4117,6 +4176,25 @@ async function settle() {
   if (paymentKey() !== before) behind = true;
 }
 
+/** Somebody is in the middle of something that a new drawing of the page would take away. */
+const busyHere = () =>
+  $('dialog').open ||
+  $('unlock').open ||
+  secretShown() ||
+  !!document.activeElement?.matches('input, textarea') ||
+  typedHere();
+
+/** The same as `follow` for pages that are left alone. Once somebody answers, the line above the page goes. */
+async function recover() {
+  await settle();
+  const turn = ticket;
+  const s = await walletStatus().catch(() => null);
+  if (!s || turn !== ticket || !stale) return;
+  status = s;
+  setStale(null);
+  if (parts()[0] === 'wallet' && !busyHere()) route(true);
+}
+
 async function follow() {
   if (isFront(location)) return;
   // Follow the real network, but never redraw while someone is typing, reading a menu or reviewing.
@@ -4133,7 +4211,7 @@ async function follow() {
     document.querySelector('details.menu[open]') ||
     secretShown()
   )
-    return settle(); // the 24 words stay until the person leaves them, and so does the code of a payment
+    return stale ? recover() : settle(); // the 24 words stay until the person leaves them, and so does the code of a payment
   if (guest()) await settle(); // locked, but what was signed before still goes out
   const turn = ticket;
   reuse = 0;
@@ -4144,12 +4222,14 @@ async function follow() {
 
     if (turn !== ticket || $('dialog').open || secretShown()) return;
     const waited = tab === 'send' && view && !view.coins.length && position?.coins.length > 0; // the Send page was waiting for this
+    const wasStale = stale;
     const changed = stale || behind || viewKey(position, s) !== viewKey(view, status);
     status = s;
     safe = record;
     view = position;
     stale = null;
     remember();
+    if (wasStale) setStale(null);
     if (waited) return drawSafe(tab);
     if (!TYPING.has(tab) && (changed || (id && tab === 'home'))) {
       behind = false;
@@ -4239,7 +4319,16 @@ pullToRefresh(refreshable, refresh);
 
 // Look often while something is being confirmed, and less often otherwise.
 let beat = 0;
+let retrying = false;
+/** Tries again by itself while the page says there is no connection. One try at a time, because one can take long. */
+async function retry() {
+  if (retrying || document.hidden || $('dialog').open || $('unlock').open) return;
+  retrying = true;
+  await route().catch(() => {});
+  retrying = false;
+}
 setInterval(() => {
+  if ($('main').querySelector('.connecting')) return ++beat % 2 === 0 ? retry() : undefined;
   if (++beat % 4 === 0 || (safe && confirming()) || (!away() && onTheWay())) follow();
 }, 3000);
 for (const event of ['online', 'focus'])

@@ -137,7 +137,9 @@ export const spinner = (size) =>
 
 /** Words beside the turning logo, for a small part of a page that is still coming. */
 export const waiting = (text) => h('span', { class: 'waiting' }, spinner(20), text);
-export const loading = () => h('div', { class: 'loading', role: 'status', 'aria-label': 'Loading' }, spinner(72));
+/** The loading picture of a whole page. What is given comes below it, for when it takes long. */
+export const loading = (...below) =>
+  h('div', { class: 'loading', role: 'status', 'aria-label': 'Loading' }, spinner(72), below);
 
 export function money(micro, places = 6) {
   const n = Math.floor(micro / 10 ** (6 - places));

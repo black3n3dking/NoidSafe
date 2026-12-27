@@ -1647,8 +1647,25 @@ dd .icon-button {
 }
 .loading {
   display: grid;
+  position: relative;
   place-items: center;
   min-height: 60vh;
+}
+/* Below the turning logo when it takes longer than usual. It takes no room, so that the logo does not move. */
+.late {
+  position: absolute;
+  transform: translateY(3.75rem);
+  animation: late 0.3s 3s both;
+}
+@keyframes late {
+  from {
+    opacity: 0;
+  }
+}
+.connecting .loading {
+  align-content: center;
+  gap: 0.75rem;
+  text-align: center;
 }
 .busy .icon {
   display: none;
