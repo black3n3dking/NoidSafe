@@ -2243,8 +2243,9 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
           real,
         ),
         ...(odd ? [h('p', { class: 'hint no-price' }, `${odd} token${odd > 1 ? 's have' : ' has'} no price`)] : []),
-        ...(open || missing
-          ? [h('p', { class: 'hint' }, missing ? 'Some accounts could not be loaded.' : 'Adding your other accounts…')]
+        // Without a connection the line above the page says enough.
+        ...((open || missing) && !app.offline()
+          ? [h('p', { class: 'hint' }, missing ? 'Some balances could not be loaded.' : 'Adding your other accounts…')]
           : []),
         ...(list.length > 1 && here
           ? [
@@ -2260,6 +2261,7 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
           : []),
       );
     };
+    missing = false; // whoever did not answer is asked again now
     draw();
     drawTotal = () => {
       if (box.isConnected) draw();

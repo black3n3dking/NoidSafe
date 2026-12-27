@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.6.8 (28 December 2026)
+
+### Fixed
+
+- Without internet the home page no longer says that some accounts could not be loaded. The line at the top says it already.
+
 ## 2.6.7 (28 December 2026)
 
 ### Changed
