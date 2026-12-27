@@ -126,10 +126,15 @@ test('tokens can be sent although no node plans it', { skip }, async (t) => {
   const [held] = await a.rpc('walletTokens');
   assert.deepEqual([held.units, held.symbol, held.price], ['1300', 'FARM', { noid: '2', tokens: '1', pool: true }]);
 
+  // Another account of the wallet is asked in the same way.
+  assert.deepEqual(await b.rpc('walletTokens', [a.address]), [held]);
+  assert.equal(await b.rpc('walletNoidOf', [a.address]), 8_000_000);
+
   // Parts of three balances, with a rest.
   const seen = await a.rpc('walletPreviewToken', [FARM, '1100', b.address]);
   assert.equal(seen.fee_micronoid, 5000 + 100 * 4 + 700 * 3);
   await a.rpc('walletPayToken', [seen.txid]);
+  assert.equal(await a.rpc('walletNoidOf', [a.address]), (await a.rpc('walletGetBalance')).balance_micronoid);
 
   // An ordinary payment right after it does not touch the same coin.
   const pay = await a.rpc('walletPreviewPay', [b.address, 1_000_000]).catch((e) => e);

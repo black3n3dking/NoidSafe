@@ -2,12 +2,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { elsewhere, inApp, isFront, isWallet } from '../public/js/place.js';
+import { elsewhere, inApp, isFront } from '../public/js/place.js';
 import { tokenName } from '../public/js/safe.js';
 
 test('only noidsafe.com is the front page', () => {
   assert.ok(isFront(new URL('https://noidsafe.com/')));
-  assert.ok(isWallet(new URL('https://app.noidsafe.com/')));
   for (const other of ['https://app.noidsafe.com/', 'http://localhost:4747/', 'https://noidsafe.com.example.org/'])
     assert.ok(!isFront(new URL(other)), other);
 });

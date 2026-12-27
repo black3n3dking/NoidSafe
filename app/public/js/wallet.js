@@ -132,6 +132,12 @@ export function walletTransport({ gateway, prove, signer, book, unlock, keep = n
     );
   }
 
+  /** Until a payment is confirmed, its change still sits in the old coins. Count that, and not what is leaving. */
+  const leaving = (s, address, live) =>
+    s.pending
+      .filter((p) => p.from === address && !p.call && !p.doubt && p.inputs.some((i) => live.has(i)))
+      .reduce((n, p) => n + p.amount + p.fee, 0);
+
   /** Settle what was sent earlier and notice new money. */
   async function refresh(address = me().address) {
     const [coins, height] = await Promise.all([coinsOf(address), tip()]);
@@ -266,15 +272,10 @@ export function walletTransport({ gateway, prove, signer, book, unlock, keep = n
 
     const busy = held(s);
 
-    // Until a payment is confirmed, its change still sits in the old coins. Count that, and not what is leaving.
-    const leaving = s.pending
-      .filter((p) => p.from === address && !p.call && !p.doubt && p.inputs.some((i) => live.has(i)))
-      .reduce((n, p) => n + p.amount + p.fee, 0);
-
     return {
       height,
       coins: coins.filter((c) => !busy.has(keyOf(c))),
-      total: coins.reduce((n, c) => n + c.amount, 0) - leaving,
+      total: coins.reduce((n, c) => n + c.amount, 0) - leaving(s, address, live),
     };
   }
 
@@ -332,7 +333,14 @@ export function walletTransport({ gateway, prove, signer, book, unlock, keep = n
     return news;
   }
 
-  /** Tokens on the active account. Every record is checked against its own commitment, so a server cannot invent one. */
+  /** The NOID of any account of this wallet. Unlike `refresh` it changes nothing. */
+  async function noidOf(address) {
+    const coins = await coinsOf(address);
+    const live = new Set(coins.map(keyOf));
+    return coins.reduce((n, c) => n + c.amount, 0) - leaving(state(), address, live);
+  }
+
+  /** Tokens on an account. Every record is checked against its own commitment, so a server cannot invent one. */
   const facts = new Map();
 
   async function about(asset) {
@@ -355,19 +363,18 @@ export function walletTransport({ gateway, prove, signer, book, unlock, keep = n
   }
 
   /** Only a full node can tell what tokens an address holds. Without one the block explorer is asked. */
-  async function tokens() {
+  async function tokens(address = me().address) {
     try {
-      return await tokensHeld();
+      return await tokensHeld(address);
     } catch (e) {
-      const list = await gateway('tokenList', [me().address]).catch(() => null);
+      const list = await gateway('tokenList', [address]).catch(() => null);
       if (!Array.isArray(list)) throw e;
       for (const t of list) facts.set(t.asset, { ...facts.get(t.asset), symbol: t.symbol, at: 0 });
       return list.map((t) => ({ ...t, name: null }));
     }
   }
 
-  async function tokensHeld() {
-    const { address } = me();
+  async function tokensHeld(address) {
     const held = new Map();
 
     for (let cursor = null, page = 0; page < 8; page++) {
@@ -1032,6 +1039,7 @@ export function walletTransport({ gateway, prove, signer, book, unlock, keep = n
     },
     walletIntroduce: introduce,
     walletTokens: tokens,
+    walletNoidOf: noidOf,
     walletReceived: received,
     walletPicture: picture,
     walletPreviewToken: previewToken,

@@ -46,21 +46,33 @@ async function derive(secret, info, usage) {
     : new Uint8Array(await crypto.subtle.deriveBits(how, base, 256));
 }
 
+/** What this browser can do, if its passkeys can hold a secret at all. */
+async function abilities(at) {
+  const Kind = globalThis.PublicKeyCredential;
+  if (!globalThis.isSecureContext || !Kind?.getClientCapabilities || /^[\d.]+$|:/.test(at.hostname)) return null;
+  const can = await Kind.getClientCapabilities();
+  return can['extension:prf'] ? can : null;
+}
+
 /** The browser's own passkeys. The Android app has the same two questions, with the same names, in Passkeys.java. */
 export const browserPasskeys = (at = globalThis.location) => ({
   home: at?.hostname === 'noidsafe.com' || at?.hostname.endsWith('.noidsafe.com') ? HOME : at?.hostname,
 
   /** Only where it is known to work. Whoever is unsure gets the password page, and loses nothing. */
   async likely() {
-    const Kind = globalThis.PublicKeyCredential;
-    if (!globalThis.isSecureContext || !Kind?.getClientCapabilities || /^[\d.]+$|:/.test(at.hostname)) return false;
-    const can = await Kind.getClientCapabilities();
-    if (!can['extension:prf'] || !(await Kind.isUserVerifyingPlatformAuthenticatorAvailable())) return false;
+    const can = await abilities(at);
+    if (!can || !(await PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable())) return false;
     const system = navigator.userAgentData;
     if (!/Windows/.test(navigator.userAgent)) return true;
     // Windows learned it in 2026, and only from Windows 11 24H2 on, which browsers call 19.
     const { platformVersion } = (await system?.getHighEntropyValues(['platformVersion'])) ?? {};
     return parseInt(platformVersion, 10) >= 19;
+  },
+
+  /** Can this computer use the passkey of a phone? The phone scans a code, and both need Bluetooth. */
+  async phone() {
+    if (/Android|iPhone|iPad|Mobile/.test(navigator.userAgent)) return false;
+    return Boolean((await abilities(at))?.hybridTransport);
   },
 
   async create(o) {
@@ -100,13 +112,15 @@ export const browserPasskeys = (at = globalThis.location) => ({
 export function passkeys(device) {
   const question = () => ({ prf: { eval: { first: url64(bytes(QUESTION)) } } });
 
-  async function ask(id) {
+  /** `far`: a passkey on a phone nearby, not on this device. */
+  async function ask(id, far = false) {
     const answer = await device.get({
       challenge: url64(random(32)),
       rpId: device.home,
       allowCredentials: id ? [{ type: 'public-key', id }] : [],
       userVerification: 'required',
       extensions: question(),
+      ...(far && { hints: ['hybrid'] }),
     });
     const secret = answer.secret && new Uint8Array(answer.secret);
     if (secret?.length !== 32) throw unfit();
@@ -131,9 +145,10 @@ export function passkeys(device) {
 
   return {
     likely: () => device.likely().catch(() => false),
+    phone: async () => Boolean(await device.phone?.().catch(() => false)),
 
     /** Makes a passkey and a wallet from it: { key, vault }. The device asks twice. */
-    async create() {
+    async create(far = false) {
       try {
         if (!made) {
           const day = new Date().toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
@@ -144,16 +159,17 @@ export function passkeys(device) {
             user: { id: url64(new Uint8Array([...bytes(MARK), ...random(16)])), name, displayName: name },
             pubKeyCredParams: [-7, -257].map((alg) => ({ type: 'public-key', alg })),
             authenticatorSelection: {
-              authenticatorAttachment: 'platform',
+              authenticatorAttachment: far ? 'cross-platform' : 'platform',
               residentKey: 'required',
               requireResidentKey: true,
               userVerification: 'required',
             },
             extensions: question(),
+            ...(far && { hints: ['hybrid'] }),
           });
           if (made.enabled === false) throw unfit();
         }
-        const answer = await ask(made.id);
+        const answer = await ask(made.id, far);
         if (made.secret && !same(answer.secret, new Uint8Array(made.secret))) throw unfit();
         made = null;
         return await wallet(answer);
@@ -168,9 +184,9 @@ export function passkeys(device) {
     },
 
     /** Opens a wallet that was made with a passkey, on a device that does not have it yet: { key, vault }. */
-    async find() {
+    async find(far = false) {
       try {
-        const answer = await ask(null);
+        const answer = await ask(null, far);
         const mark = new TextDecoder().decode(new Uint8Array(answer.user ?? []).slice(0, MARK.length));
         if (mark !== MARK) throw new Error('This passkey does not belong to a NoidSafe wallet.');
         return await wallet(answer);

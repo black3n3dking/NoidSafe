@@ -150,7 +150,7 @@ export function money(micro, places = 6) {
 }
 
 export const noid = (micro, places = 2) => `${money(micro, micro < NOID / 100 ? 6 : places)} NOID`;
-/* US dollars are only a guide next to the real amount. When no newer price can be reached, the last one stays, with its date. */
+/* Balances show US dollars first, as an estimate, with the real amount below. What is sent, signed or locked shows the real amount first. When no newer price can be reached, the last one stays, with its date. */
 const DAY = 86_400_000;
 let price = null;
 
@@ -174,12 +174,21 @@ export function usdText(micro) {
 }
 
 export const usd = (micro) => h('small', { class: 'usd num', 'data-micro': String(micro ?? 'none') }, usdText(micro));
+/** Dollars as the main figure. It is empty without a price, and then style.css shows the amount below it in its place. */
+const mainUsd = (micro, name) =>
+  h('span', { class: `${name} num main-usd`, 'data-micro': String(micro) }, usdText(micro));
 export function setPrice(p) {
   price = p?.usd > 0 && Date.now() - p.at < 30 * DAY ? p : null;
   for (const e of document.querySelectorAll('[data-micro]')) e.textContent = usdText(Number(e.dataset.micro));
 }
 
 export const both = (micro, places) => h('span', { class: 'both' }, noid(micro, places), usd(micro));
+/** The same for a balance: dollars first. */
+export const dollarsFirst = (micro, real = noid(micro)) =>
+  h('span', { class: 'both value' }, mainUsd(micro, 'usd-first'), h('small', { class: 'num' }, real));
+/** A balance as the largest figure of a card. */
+export const bigValue = (micro, real = noid(micro)) =>
+  h('div', { class: 'worth value' }, mainUsd(micro, 'amount'), h('small', { class: 'num' }, real));
 /** Large amounts with quieter decimals. */
 export function amount(micro) {
   const [whole, part] = money(micro, 2).split('.');

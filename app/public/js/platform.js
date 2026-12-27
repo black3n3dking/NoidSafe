@@ -222,8 +222,25 @@ const phoneFetch = (url, { method = 'GET', body = '' } = {}) =>
   askPhone((id) => phone.ask(id, url, method === 'POST' ? body : null));
 if (phone) globalThis.noidSafeAnswer = (id, status, text) => open.get(id)?.(status, text);
 
-/** What answers for passkeys: the browser, or Android itself. The desktop apps have none yet, so they use a password. */
-export const passkeyDevice = phone ? phonePasskeys() : desktop ? { likely: async () => false } : browserPasskeys();
+/** What answers for passkeys: the browser, or in the apps the system itself. */
+export const passkeyDevice = phone ? phonePasskeys() : desktop ? desktopPasskeys() : browserPasskeys();
+
+function desktopPasskeys() {
+  const can = native.invoke('passkey_can').catch(() => ({}));
+  const ask = (what, options) =>
+    native.invoke(what, { options }).catch((e) => {
+      throw Object.assign(new Error('No passkey.'), { name: String(e) });
+    });
+
+  return {
+    home: 'app.noidsafe.com',
+    likely: async () => (await can).here === true,
+    phone: async () => (await can).phone === true,
+    create: (options) => ask('passkey_create', options),
+    get: (options) => ask('passkey_get', options),
+    forget: (_, id) => native.invoke('passkey_forget', { id }).catch(() => {}),
+  };
+}
 
 function phonePasskeys() {
   const ask = async (start) => {
@@ -237,6 +254,7 @@ function phonePasskeys() {
   return {
     ...browserPasskeys({ hostname: 'app.noidsafe.com' }),
     likely: async () => phone.passkeys(),
+    phone: null,
     create: async (options) => {
       const made = await ask((id) => phone.passkeyCreate(id, JSON.stringify(options)));
       return { id: made.id, enabled: made.clientExtensionResults?.prf?.enabled, secret: raw(secret(made)) };

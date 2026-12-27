@@ -24,9 +24,10 @@ jobs:
         run: cargo install cargo-audit --version 0.23.0 --locked
       - name: Wallet core
         run: cargo audit --file core/Cargo.lock
+      # Left out: zbus is only used on Linux, and there is no app for Linux.
       - name: Desktop app
         if: always()
-        run: cargo audit --file desktop/Cargo.lock
+        run: cargo audit --file desktop/Cargo.lock --ignore RUSTSEC-2026-0724
       - name: Build tools of the desktop app
         if: always()
         run: npm audit --package-lock-only

@@ -4,6 +4,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 #[cfg(windows)]
 mod camera;
+mod passkey;
 mod system;
 mod update;
 use serde_json::{json, Value};
@@ -620,7 +621,11 @@ fn main() {
             wallet_signed_by,
             wallet_payment,
             wallet_stretch,
-            wallet_sign
+            wallet_sign,
+            passkey::passkey_can,
+            passkey::passkey_create,
+            passkey::passkey_get,
+            passkey::passkey_forget
         ])
         .build(tauri::generate_context!())
         .expect("NoidSafe could not start")

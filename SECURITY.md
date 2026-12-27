@@ -60,7 +60,8 @@ The key is encrypted with your password (AES-256-GCM, with a key from Argon2id: 
 - The passkey belongs to `app.noidsafe.com` and answers no other website. Code on that page could still ask for it, but only while you confirm it with your fingerprint, face or PIN.
 - Without the passkey only the recovery phrase opens the wallet. It is an ordinary phrase, can be shown at any time in Settings, and the app keeps reminding you until you have confirmed it.
 - Some devices promise the secret and do not give it. So the passkey has to answer a second time before a wallet is made. Otherwise the app asks for a password.
-- The desktop apps have no passkeys yet and use a password.
+- A computer can also ask the passkey on a phone, by a code and Bluetooth. The wallet key is then kept on that computer, locked with a password.
+- The Windows app asks Windows itself, and only ever for passkeys of `app.noidsafe.com`. The Mac app has no passkeys yet and uses a password.
 
 **An address of its own.** The wallet is on app.noidsafe.com. Browsers keep it apart from noidsafe.com, which is a single page about NoidSafe, so a fault there cannot reach a wallet.
 

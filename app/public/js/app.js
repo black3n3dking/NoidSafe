@@ -69,6 +69,7 @@ import {
   avatar,
   backTitle,
   both,
+  dollarsFirst,
   button,
   card,
   choices,
@@ -95,6 +96,7 @@ import {
   span,
   spinner,
   toast,
+  bigValue,
   usd,
   usdText,
   waiting,
@@ -167,6 +169,7 @@ const mine = myWallet({
         new Promise((r) => setTimeout(r, 3000, false)),
       ]),
     route: () => route(),
+    actAs: (address) => actAs(address),
     ensureOpen: () => ready(),
     nameOf: (a) => nameOf(a),
     /** Who paid. A name that only came with somebody's safe code could be a stranger's idea, so then it is the address. */
@@ -515,12 +518,7 @@ function topbar() {
     menu(
       [
         avatar(status.active, 26),
-        h(
-          'span',
-          { class: 'two' },
-          h('strong', {}, nameOf(status.active)),
-          h('small', { class: 'num' }, noid(status.total ?? status.balance)),
-        ),
+        h('span', { class: 'two' }, h('strong', {}, nameOf(status.active)), mine.accountNow()),
       ],
       'Wallet',
       [
@@ -1632,7 +1630,7 @@ async function accountsPage() {
   // Safes appear at once and fill in as they are read.
   const lines = list.map((r) => {
     const last = demo ? null : store.read(`last.${r.id}`, null);
-    const total = h('strong', { class: 'num' }, last ? both(last.total) : '…');
+    const total = h('strong', { class: 'num' }, last ? dollarsFirst(last.total) : '…');
     const wait = h('span');
 
     const mark = (v) => {
@@ -1640,7 +1638,7 @@ async function accountsPage() {
       if (v.place === 'lost') total.textContent = 'Not synced';
       else if (v.place === 'failed') total.textContent = 'Failed';
       else if (v.place === 'arriving' && !v.total) total.textContent = 'Pending';
-      else total.replaceChildren(both(v.total));
+      else total.replaceChildren(dollarsFirst(v.total));
       wait.className = count ? 'tag warn' : '';
       wait.textContent = count ? `${count} pending` : '';
     };
@@ -1715,11 +1713,6 @@ async function accountsPage() {
             empty(
               'wallet',
               'No safes yet',
-              h(
-                'p',
-                { class: 'muted' },
-                'A timelock safe with periodic releases like a salary makes a lot of sense, especially for long term holders who do not want to sell everything at once.',
-              ),
               h(
                 'div',
                 { class: 'buttons' },
@@ -2165,7 +2158,7 @@ function overview() {
             'section',
             { class: 'card' },
             h('h2', {}, 'Total balance'),
-            arriving() && !view.total ? h('p', { class: 'headline' }, 'Pending') : amount(view.total),
+            arriving() && !view.total ? h('p', { class: 'headline' }, 'Pending') : bigValue(view.total),
           ),
           h(
             'section',

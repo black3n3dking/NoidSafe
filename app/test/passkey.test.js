@@ -78,6 +78,21 @@ test('whoever cancels the second question goes on with the same passkey', async 
   assert.equal(steps(d), 'create get');
 });
 
+test('a computer without passkeys of its own asks a phone', async () => {
+  const d = device({ likely: async () => false, phone: async () => true });
+  const p = passkeys(d);
+  assert.deepEqual([await p.likely(), await p.phone(), await passkeys(device()).phone()], [false, true, false]);
+  const { key } = await p.create(true);
+  assert.equal(d.log[0][1].authenticatorSelection.authenticatorAttachment, 'cross-platform');
+  assert.ok(d.log.every(([, o]) => o.hints[0] === 'hybrid' && o.rpId !== 'localhost'));
+  // The same wallet as from the phone itself.
+  assert.deepEqual((await p.find(true)).key, key);
+  assert.deepEqual((await passkeys(device()).create()).key, key);
+  const near = device();
+  await passkeys(near).create();
+  assert.ok(near.log.every(([, o]) => !o.hints));
+});
+
 test('other passkeys and other vaults open nothing', async () => {
   const d = device();
   const { vault } = await passkeys(d).create();

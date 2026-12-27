@@ -60,7 +60,7 @@ const TOPICS = [
   [
     'Safes',
     [
-      ['What is a safe?', 'A timelock safe with periodic releases like a salary. Nobody can change the rules.'],
+      ['What is a safe?', 'Money with a spending limit. Nobody can change the rules.'],
       ['What is a guardian?', 'Approves larger payments. Can never take money.'],
       ['How do I send more than the limit?', 'Send it. Every guardian must approve.'],
       ['How does the recipient add the safe?', 'It appears by itself: View, then Add safe. Or send them the code.'],

@@ -1,5 +1,18 @@
 # Changelog
 
+## 2.5.9 (27 December 2026)
+
+### Added
+
+- Home shows what all accounts of your recovery phrase are worth together, in dollars, with the NOID and tokens below.
+- A computer without passkeys can use the one on your phone, by scanning a code.
+- Passkeys in the Windows app.
+
+### Changed
+
+- Balances show dollars first and the exact amount below. Payments still show the exact amount first.
+- The first page of the wallet is only the way in. What NoidSafe is stands on noidsafe.com.
+
 ## 2.5.8 (27 December 2026)
 
 ### Changed

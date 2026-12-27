@@ -1,13 +1,10 @@
 // noidsafe.com is one page that says what NoidSafe is. The wallet, and everything else, is on app.noidsafe.com. Browsers keep
 // everything apart for each address, so nothing on the front page can ever reach a wallet. Any other address, such as your own
-// server, is both in one.
+// server, is only the wallet.
 const FRONT = 'noidsafe.com';
 
 /** Is this the front page's address? */
 export const isFront = ({ hostname }) => hostname === FRONT;
-
-/** Is this the address of the wallet alone, which leaves the telling to the front page? */
-export const isWallet = ({ hostname }) => hostname === `app.${FRONT}`;
 
 export const STORY = `https://${FRONT}/`;
 

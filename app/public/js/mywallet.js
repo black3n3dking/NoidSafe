@@ -34,7 +34,7 @@ import {
 import { movingCode } from './moving.js';
 import { canScan, scan } from './scan.js';
 import { parts } from './pages.js';
-import { STORY, isWallet } from './place.js';
+import { STORY } from './place.js';
 import { readShareCode, validateRecord, written } from './store.js';
 import { isAddress } from './address.js';
 import { choose, pickedName, suggest } from './picker.js';
@@ -43,7 +43,6 @@ import { tokenName } from './safe.js';
 import {
   $,
   action,
-  amount,
   avatar,
   button,
   card,
@@ -65,8 +64,10 @@ import {
   spinner,
   svg,
   toast,
+  bigValue,
   usd,
   usdText,
+  dollarsFirst,
   waiting,
 } from './ui.js';
 
@@ -276,6 +277,8 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
   const passkey = passkeys(passkeyDevice);
   /** Whether new wallets are made with a passkey here. It is known long before somebody gets to that page. */
   const usual = passkey.likely();
+  /** Whether a computer without them can ask a phone. */
+  const nearby = usual.then((yes) => !yes && passkey.phone());
   const byPasskey = (vault = store.read('vault', null)) => vault?.v === 3;
 
   /** The key of the wallet on this device. `pass` is only needed where it is locked with a password. */
@@ -420,7 +423,7 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
           if (typed.value.trim().toLowerCase() !== word) throw new Error(`Type ${word}.`);
           await lock();
           await lists.stop(); // or it could still store a list that is already half cleared
-          for (const a of book.read().accounts) store.drop(`tokens.${a.address}`);
+          for (const a of book.read().accounts) for (const k of ['tokens', 'noid']) store.drop(`${k}.${a.address}`);
           lists.forget(); // while it still knows the accounts
           for (const k of [
             'vault',
@@ -527,11 +530,11 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
     );
 
   /** What NoidSafe is, with the way in beside it. */
-  const told = (way, own = true) =>
+  const told = (way) =>
     h(
       'div',
       { class: 'entrance' },
-      h('div', { class: 'opening stack' }, own && brand(), h('h2', {}, HEADLINE), h('p', { class: 'moment' }, SAFE)),
+      h('div', { class: 'opening stack' }, h('h2', {}, HEADLINE), h('p', { class: 'moment' }, SAFE)),
       way,
       example(),
       h(
@@ -541,24 +544,20 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
         h(
           'p',
           { class: 'muted' },
-          'Scan each other’s QR code, on phones or computers. Final once one of you is back online and it is confirmed.',
+          'Scan each other’s QR code, on phones or computers. The payment is confirmed once one of you is back online.',
         ),
       ),
     );
 
-  /** The first page of the wallet. On app.noidsafe.com it is only the way in, because noidsafe.com tells the rest. */
-  const page = (title, content) => {
-    const way = wayIn(title, content, '/get');
-    if (!isWallet(location)) return told(way);
-    return h(
+  /** The first page of the wallet is only the way in, because noidsafe.com tells the rest. */
+  const page = (title, content) =>
+    h(
       'div',
       { class: 'entrance alone' },
       brand(),
-      h('p', { class: 'muted' }, SAFE),
-      way,
+      wayIn(title, content, '/get'),
       h('a', { class: 'muted', href: STORY }, 'What is NoidSafe?'),
     );
-  };
 
   /** The page of noidsafe.com. Every button leads to the wallet at `app`. */
   const story = (app) =>
@@ -572,7 +571,6 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
         ],
         `${app}get`,
       ),
-      false,
     );
 
   /* ---------- more than one wallet ----------
@@ -666,7 +664,6 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
       'section',
       { class: 'card welcome-card stack' },
       h('h1', {}, known ? 'Your wallet is locked' : 'Add a wallet'),
-      h('p', { class: 'muted' }, `${known ? 'Unlock it' : 'You need one'} to send, approve or create a safe.`),
       h(
         'div',
         { class: 'buttons' },
@@ -983,7 +980,7 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
   /** One touch where the device has passkeys. Everybody else, or whoever prefers it, chooses a password. */
   function start() {
     const box = h('div', { class: 'small-page' });
-    usual.then((yes) => box.replaceChildren(yes ? withPasskey(box) : withPassword()));
+    usual.then((yes) => box.replaceChildren(yes ? withPasskey(box) : withPassword(box)));
     return box;
   }
 
@@ -991,7 +988,7 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
 
   function withPasskey(box) {
     const problem = problemLine();
-    const instead = (why) => box.replaceChildren(withPassword(why));
+    const instead = (why) => box.replaceChildren(withPassword(box, why));
     return firstPage(
       h('h1', {}, 'Create your wallet'),
       h('p', { class: 'muted' }, 'Use your fingerprint, face or device PIN. It asks twice.'),
@@ -1018,20 +1015,58 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
     );
   }
 
-  function withPassword(why) {
+  /** The passkey stays on the phone. This computer gets a password, so that nobody needs the phone for every unlock. */
+  function withPhone(box) {
+    const problem = problemLine();
+    const instead = (why) => box.replaceChildren(withPassword(box, why));
+    return firstPage(
+      h('h1', {}, 'Use your phone'),
+      h('p', { class: 'muted' }, 'Scan the code with your phone. It asks twice. Bluetooth has to be on.'),
+      problem,
+      action(
+        'Continue',
+        async () => {
+          if (exists()) throw new Error('This device already has a wallet.');
+          let made;
+          try {
+            made = await passkey.create(true);
+          } catch (e) {
+            if (e.unfit) return instead('Passkeys on that phone cannot hold a wallet. Choose a password instead.');
+            throw e;
+          }
+          box.replaceChildren(withPassword(box, '', made.key));
+        },
+        { kind: 'primary wide', lead: 'finger', problem, busy: 'Waiting for your phone…' },
+      ),
+      button('Use a password instead', () => instead(), 'wide'),
+      h('a', { class: 'button plain', href: '/' }, 'Back'),
+    );
+  }
+
+  /** `made`: the key of a wallet that a phone's passkey already opens. */
+  function withPassword(box, why, made = null) {
     const pass = password({ placeholder: 'At least 8 characters', autocomplete: 'new-password' });
     const problem = problemLine();
     const go = action(
       'Create wallet',
       async () => {
         if (exists()) throw new Error('This device already has a wallet.');
-        const key = newKey();
+        const key = made ?? newKey();
         await save(key, await lockKey(key, pass.value, signer.stretch), true);
-        app.show(await wordsPage(key));
+        if (made) {
+          toast('Your wallet is ready.');
+          app.done();
+        } else app.show(await wordsPage(key));
         key.fill(0);
       },
       { kind: 'primary wide', problem, busy: 'Creating…' },
     );
+
+    const other = h('div', { class: 'stack' });
+    if (!made)
+      nearby.then((yes) => {
+        if (yes) other.append(button('Use a passkey on your phone', () => box.replaceChildren(withPhone(box)), 'wide'));
+      });
 
     onEnter(pass, () => go);
     return firstPage(
@@ -1041,6 +1076,7 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
       passwordField('Password', pass),
       problem,
       go,
+      other,
       h('a', { class: 'button plain', href: '/' }, 'Back'),
     );
   }
@@ -1060,6 +1096,22 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
     toast(here.length ? `Your wallet is ready, with ${here.join(' and ')}.` : 'Your wallet is ready.');
   }
 
+  /** The words were not needed, so nobody knows whether they are written down. */
+  const unsaved = () => {
+    store.write('backedUp', false);
+    store.drop('words.checked');
+  };
+
+  /** The same for a wallet that was on this device already: what it knew about its words stays true. */
+  const keepingBackup = async (work) => {
+    const backedUp = store.read('backedUp', false);
+    const checked = store.read('words.checked', null);
+    await work();
+    store.write('backedUp', backedUp);
+    if (checked === null) store.drop('words.checked');
+    else store.write('words.checked', checked);
+  };
+
   /** For a wallet that was made with a passkey, on another device or in another browser. */
   const usePasskey = async () => {
     if (exists()) throw new Error('This device already has a wallet.');
@@ -1069,19 +1121,11 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
       if (again) {
         await change(again);
         const before = book.read();
-        const { backedUp, checked } = {
-          backedUp: store.read('backedUp', false),
-          checked: store.read('words.checked', null),
-        };
-        await save(key, vault, false);
+        await keepingBackup(() => save(key, vault, false));
         book.write(before);
-        store.write('backedUp', backedUp);
-        if (checked === null) store.drop('words.checked');
-        else store.write('words.checked', checked);
       } else {
         await save(key, vault, false);
-        store.write('backedUp', false); // the words were not needed, so nobody knows whether they are written down
-        store.drop('words.checked');
+        unsaved();
         await gather(key);
       }
     } finally {
@@ -1118,6 +1162,7 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
     const pass = password({ placeholder: 'At least 8 characters', autocomplete: 'new-password' });
     const problem = problemLine();
     let old = exists();
+    let fromPhone = null; // the key of a wallet that a phone's passkey opened
 
     const saved = h('textarea', {
       placeholder: 'noidsafebackup1:…',
@@ -1141,7 +1186,7 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
       async () => {
         const weak = weakPassword(pass.value);
         if (weak) throw new Error(weak);
-        const key = await readBackup(words.value);
+        const key = fromPhone ? Uint8Array.from(fromPhone) : await readBackup(words.value);
         try {
           if (exists() !== old) throw new Error('The wallet on this device has changed. Open this page again.');
           const again = old ? null : await putAside(key);
@@ -1154,15 +1199,25 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
           else if (saved.value.trim()) saved.value.trim().split(/\s+/).forEach(readShareCode); // say so before anything is stored
 
           const before = book.read();
-          await save(key, await lockKey(key, pass.value, signer.stretch), false);
-          if (old) {
+          const vault = await lockKey(key, pass.value, signer.stretch);
+          if (old && fromPhone) {
+            await keepingBackup(() => save(key, vault, false));
+            book.write(before);
+          } else if (old) {
+            await save(key, vault, false);
             book.write(before);
             store.write('backedUp', true);
-          } else await gather(key, saved.value);
+          } else {
+            await save(key, vault, false);
+            if (fromPhone) unsaved();
+            await gather(key, saved.value);
+          }
         } finally {
           key.fill(0);
         }
         words.value = '';
+        fromPhone?.fill(0);
+        fromPhone = null;
         if (old) toast('Your wallet is ready.');
         else sayReady();
         app.done();
@@ -1187,6 +1242,33 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
         h('p', { class: 'or' }, 'or'),
       );
     });
+    nearby.then((yes) => {
+      if (!yes || old) return;
+      const wrong = problemLine();
+      byTouch.append(
+        action(
+          'Use a passkey on your phone',
+          async () => {
+            fromPhone = (await passkey.find(true)).key;
+            byWords.hidden = true;
+            byTouch.replaceChildren(h('p', { class: 'muted' }, 'Wallet found. Choose a password for this device.'));
+            pass.focus();
+          },
+          { kind: 'wide', lead: 'finger', problem: wrong, busy: 'Waiting for your phone…' },
+        ),
+        wrong,
+        h('p', { class: 'hint center' }, 'Scan the code with your phone. Bluetooth has to be on.'),
+        h('p', { class: 'or' }, 'or'),
+      );
+    });
+
+    const byWords = h(
+      'label',
+      {},
+      'Recovery phrase',
+      h('span', { class: 'hint' }, '24 words, or a private key. It never leaves this device.'),
+      words,
+    );
 
     return h(
       'div',
@@ -1200,13 +1282,7 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
           brand(),
           h('h1', {}, old ? 'Set a new password' : 'Import your wallet'),
           byTouch,
-          h(
-            'label',
-            {},
-            'Recovery phrase',
-            h('span', { class: 'hint' }, '24 words, or a private key. It never leaves this device.'),
-            words,
-          ),
+          byWords,
           !old &&
             h(
               'details',
@@ -1909,9 +1985,7 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
         h(
           'div',
           {},
-          h('h2', {}, app.nameOf(s.active)),
-          amount(s.total ?? s.balance),
-          !app.demo() && withTokens(s.active, s.total ?? s.balance),
+          everything(),
           waiting > 0 && h('p', { class: 'hint' }, `${waiting} payment${waiting > 1 ? 's' : ''} being confirmed`),
           signedOnes > 0 && h('p', { class: 'hint' }, `${noid(signedOnes)} signed, not sent yet`),
           promised > 0 && h('p', { class: 'hint' }, `${noid(promised)} promised to you, not confirmed`),
@@ -1972,28 +2046,158 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
 
   /** Asks the network, and remembers the answer for the next time. */
   async function loadTokens(address) {
-    const list = await app.net().rpc('walletTokens');
+    const list = await app.net().rpc('walletTokens', [address]);
     store.write(`tokens.${address}`, list);
     return list;
   }
 
-  const askedTokens = new Map();
+  /* ---------- what all accounts of this recovery phrase hold ---------- */
+  /** Every account with its NOID, or null while nobody has said, and its tokens. */
+  const holdings = () => {
+    const s = app.status();
+    const now = s.total ?? s.balance;
+    if (app.demo()) return [{ address: s.active, noids: now, tokens: [] }];
+    // Still known after switching to another account.
+    if (store.read(`noid.${s.active}`, null) !== now) store.write(`noid.${s.active}`, now);
+    return book.read().accounts.map(({ address }) => ({
+      address,
+      noids: address === s.active ? now : store.read(`noid.${address}`, null),
+      tokens: tokensOf(address),
+    }));
+  };
+  const worthHere = (a) => (a.noids ?? 0) + worthOf(a.tokens);
+  const heldText = (list) => {
+    const kinds = new Set(list.flatMap((a) => a.tokens).map((t) => t.asset)).size;
+    const noids = noid(list.reduce((n, a) => n + (a.noids ?? 0), 0));
+    return kinds ? `${noids} + ${kinds} token${kinds > 1 ? 's' : ''}` : noids;
+  };
+  /** Tokens that nobody trades. The total cannot count them, so it says so. */
+  const unpriced = (list) =>
+    new Set(list.flatMap((a) => a.tokens.filter((t) => tokenWorth(t.units, t.price) === null)).map((t) => t.asset))
+      .size;
 
-  /** Below the balance, when there is more than NOID. The page is drawn often, so tokens are asked for once a minute. */
-  function withTokens(address, noids) {
-    const line = h('p', { class: 'hint with-tokens' });
-    const draw = (list) => {
-      const more = worthOf(list);
-      line.hidden = !more;
-      line.replaceChildren(h('a', { href: '/assets' }, 'With tokens'), ' ', usd(noids + more));
+  /** The account in use, for the menu at the top. */
+  const accountNow = () => {
+    const here = holdings().find((a) => a.address === app.status().active);
+    return h('span', { id: 'account-worth' }, here && dollarsFirst(worthHere(here), heldText([here])));
+  };
+
+  const askedHoldings = new Map();
+  let missing = false; // the last time, somebody did not answer
+  let drawTotal = () => {};
+
+  /** Asks at most once a minute for the account in use, and every five minutes for each of the others. A few at a time. */
+  async function loadHoldings() {
+    const { active } = app.status();
+    const due = book
+      .read()
+      .accounts.map((a) => a.address)
+      .filter((a) => Date.now() - (askedHoldings.get(a) ?? 0) > (a === active ? 60_000 : 300_000));
+    if (!due.length) return;
+    for (const a of due) askedHoldings.set(a, Date.now());
+
+    let failed = false;
+    while (due.length) {
+      const some = due.splice(0, 5);
+      const answers = await Promise.allSettled(
+        some.flatMap((a) => [
+          loadTokens(a),
+          a !== active &&
+            app
+              .net()
+              .rpc('walletNoidOf', [a])
+              .then((n) => exists() && store.write(`noid.${a}`, n)),
+        ]),
+      );
+      if (!exists() || loggedOut()) return;
+      answers.forEach((answer, i) => {
+        if (answer.status === 'fulfilled') return;
+        if (i % 2 || !store.read(`tokens.${some[i >> 1]}`, null)) failed = true;
+        askedHoldings.delete(some[i >> 1]);
+      });
+      missing = failed;
+      drawTotal();
+    }
+  }
+
+  /** The first thing on the home page: everything together, and which account pays. */
+  function everything() {
+    const box = h('div', { class: 'everything' });
+    const draw = () => {
+      const { active } = app.status();
+      const list = holdings();
+      const here = list.find((a) => a.address === active);
+      const open = list.filter((a) => a.noids === null).length;
+      const held = heldText(list);
+      const odd = unpriced(list);
+      const real = app.demo() ? held : h('a', { href: '/assets' }, held);
+      box.replaceChildren(
+        h('h2', {}, 'Total balance'),
+        bigValue(
+          list.reduce((n, a) => n + worthHere(a), 0),
+          real,
+        ),
+        ...(odd ? [h('p', { class: 'hint no-price' }, `${odd} token${odd > 1 ? 's have' : ' has'} no price`)] : []),
+        ...(open || missing
+          ? [h('p', { class: 'hint' }, missing ? 'Some accounts could not be loaded.' : 'Adding your other accounts…')]
+          : []),
+        ...(list.length > 1 && here
+          ? [
+              h(
+                'button',
+                { type: 'button', class: 'account-now', onclick: accountValues },
+                avatar(active, 26),
+                h('span', {}, app.nameOf(active)),
+                dollarsFirst(worthHere(here), heldText([here])),
+                icon('right'),
+              ),
+            ]
+          : []),
+      );
     };
-    draw(tokensOf(address));
-    if (Date.now() - (askedTokens.get(address) ?? 0) < 60_000) return line;
-    askedTokens.set(address, Date.now());
-    loadTokens(address)
-      .then(draw)
-      .catch(() => {});
-    return line;
+    draw();
+    drawTotal = () => {
+      if (box.isConnected) draw();
+      document.getElementById('account-worth')?.replaceWith(accountNow());
+    };
+    if (!app.demo()) loadHoldings().catch(() => {});
+    return box;
+  }
+
+  /** What each account holds, and a way to use another one. */
+  function accountValues() {
+    const { active } = app.status();
+    openDialog(
+      'Accounts',
+      [
+        h(
+          'div',
+          { class: 'account-values' },
+          holdings().map((a) =>
+            h(
+              'button',
+              {
+                type: 'button',
+                'aria-pressed': String(a.address === active),
+                onclick: async () => {
+                  closeDialog();
+                  if (a.address !== active) await app.actAs(a.address);
+                },
+              },
+              avatar(a.address, 36),
+              h(
+                'span',
+                { class: 'two' },
+                h('strong', {}, app.nameOf(a.address)),
+                h('small', {}, a.address === active ? 'Pays when you send' : short(a.address)),
+              ),
+              a.noids === null ? h('span', { class: 'muted' }, '…') : dollarsFirst(worthHere(a), heldText([a])),
+            ),
+          ),
+        ),
+      ],
+      button('Close', closeDialog),
+    );
   }
 
   /* NOID, and tokens other people created on Parano1d. Tokens live only in the wallet, because a safe can hold nothing but NOID. */
@@ -2018,10 +2222,10 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
           h('span', {}, h('strong', {}, a.name), h('small', {}, a.about)),
         ),
         h('span', { class: 'num' }, a.price()),
-        h('span', { class: 'both num' }, h('strong', {}, a.balance), a.worth()),
+        a.worth === null ? h('strong', { class: 'num' }, a.balance) : dollarsFirst(a.worth, a.balance),
         h('button', { type: 'button', class: 'small', 'aria-label': `Send ${a.name}`, onclick: a.send }, 'Send'),
       );
-    const value = (micro) => () => (micro === null ? '' : usd(micro));
+    const priced = (micro) => () => (micro === null ? '' : usd(micro));
 
     const draw = (list) => {
       sum.replaceChildren(usd(total + worthOf(list ?? [])));
@@ -2036,8 +2240,8 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
           name: 'NOID',
           about: 'Parano1d',
           balance: money(total),
-          price: value(1_000_000),
-          worth: value(total),
+          price: priced(1_000_000),
+          worth: total,
           send: () => send(people),
         }),
         ...(list ?? []).map((t) =>
@@ -2046,8 +2250,8 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
             name: tokenName(t),
             about: short(t.asset),
             balance: units(t.units),
-            price: value(tokenWorth(1_000_000, t.price)),
-            worth: value(tokenWorth(t.units, t.price)),
+            price: priced(tokenWorth(1_000_000, t.price)),
+            worth: tokenWorth(t.units, t.price),
             send: () => send(people, { asset: t.asset }),
             asset: t.asset,
           }),
@@ -2071,7 +2275,23 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
           );
         });
 
-    return h('div', { class: 'stack' }, h('div', { class: 'title-row' }, h('h1', {}, 'Assets'), sum), table, note);
+    return h(
+      'div',
+      { class: 'stack' },
+      h(
+        'div',
+        { class: 'title-row' },
+        h(
+          'span',
+          { class: 'two' },
+          h('h1', {}, 'Assets'),
+          !demo && book.read().accounts.length > 1 && h('small', {}, app.nameOf(s.active)),
+        ),
+        sum,
+      ),
+      table,
+      note,
+    );
   }
 
   function openAsset(a) {
@@ -2083,7 +2303,7 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
           { class: 'asset-top' },
           a.picture(48),
           h('span', { class: 'headline num' }, `${a.balance} ${a.name}`),
-          a.worth(),
+          a.worth !== null && usd(a.worth),
         ),
         rows([
           a.price() && ['Price', a.price()],
@@ -2204,7 +2424,7 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
                   textOf(a) ?? [other(a), app.dayText(a.height)].filter(Boolean).join(' · '),
                 ),
               ),
-              h('strong', { class: 'num' }, sum(a)),
+              h('span', { class: 'both' }, h('strong', { class: 'num' }, sum(a)), !a.token && usd(a.amount)),
             ),
           ),
       )
@@ -2254,7 +2474,7 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
         {},
         face(a),
         h('span', { class: 'two' }, h('strong', {}, title(a)), other(a) && h('small', {}, other(a))),
-        h('span', { class: 'num' }, sum(a)),
+        h('span', { class: 'both' }, h('span', { class: 'num' }, sum(a)), !a.token && usd(a.amount)),
         h('span', { class: 'muted hide-small' }, a.status === 'done' && a.height ? app.timeText(a.height) : ''),
         h('span', { class: 'hide-small' }),
         h('span', { class: `state ${a.status === 'done' ? 'good' : 'warn'}` }, textOf(a) ?? 'Success'),
@@ -2534,6 +2754,7 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
     send,
     haveText,
     walletCard,
+    accountNow,
     assetsPage,
     activityCard,
     transactionsPage,
