@@ -25,7 +25,7 @@ export function newDemoState() {
     people: PEOPLE.map((name, i) => ({
       name,
       address: encodeAddress(digest(['person', i])),
-      balance: i === 0 ? 10_000 * NOID : 0,
+      balance: i === 0 ? 250_000 * NOID : 0,
     })),
     openings: {},
     coins: [],

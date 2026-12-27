@@ -1,5 +1,20 @@
 # Changelog
 
+## 2.6.2 (27 December 2026)
+
+### Added
+
+- Settings, Appearance: show values in dollars, euros and eight other currencies, or in NOID.
+- The front page shows a safe as the app does, on a phone or in a window, with live dollar values.
+
+### Changed
+
+- Every screen says less at once. Help opens by topic, Privacy shows four lines that open, and rarely needed buttons are folded away.
+- Safes, limits and transactions show their value first and the NOID below. What you type or sign still shows the exact amount first.
+- Values can no longer be switched off. Whoever had done so sees NOID first.
+- A field stays plain while you type in it.
+- The demo safe has larger amounts.
+
 ## 2.6.1 (27 December 2026)
 
 ### Fixed

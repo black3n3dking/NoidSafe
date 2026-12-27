@@ -39,7 +39,7 @@ import { readShareCode, validateRecord, written } from './store.js';
 import { isAddress } from './address.js';
 import { choose, pickedName, suggest } from './picker.js';
 import { qr } from './qr.js';
-import { tokenName } from './safe.js';
+import { NOID, tokenName } from './safe.js';
 import {
   $,
   action,
@@ -68,6 +68,7 @@ import {
   usd,
   usdText,
   dollarsFirst,
+  ring,
   waiting,
 } from './ui.js';
 
@@ -422,8 +423,7 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
             { class: 'bad' },
             `Safes not backed up. ${loggedOut() ? 'Unlock, then download' : 'Download'} your backup file first.`,
           ),
-        syncing() &&
-          h('p', { class: 'hint' }, 'Your encrypted online copy stays. To delete it, turn off Sync online first.'),
+        syncing() && h('p', { class: 'hint' }, 'Your online copy stays. To delete it, turn off Sync online first.'),
         h('label', {}, `Type ${word} to continue`, typed),
         problem,
       ],
@@ -488,36 +488,82 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
   const SAFE =
     'A timelock safe with periodic releases like a salary makes a lot of sense, especially for long term holders who do not want to sell everything at once.';
 
-  /** The same moment as a picture: what Sam sees at the till. */
-  const till = () =>
-    h(
-      'figure',
-      { class: 'till', 'aria-label': 'Example: Sam pays for groceries from the safe' },
-      h('p', {}, h('span', {}, 'Sam’s safe'), h('small', {}, 'Saturday, 10:42')),
-      h('p', {}, h('span', {}, icon('out'), 'Groceries'), h('strong', {}, '−12 NOID')),
-      h('div', { class: 'bar' }, h('span', {})),
-      h('p', {}, h('small', {}, 'About 18 of 30 NOID left'), h('small', {}, 'Full again in 9 days')),
+  /**
+   * One safe as the app shows it, in a phone on a phone and in a window on a computer. It opens the demo.
+   * The NOID is fixed, the dollars follow the market price. The demo safe has the same numbers.
+   */
+  const example = (app) => {
+    const menu = (...items) =>
+      items.map(([pic, name], i) => h('span', { class: i ? null : 'on' }, icon(pic), h('small', {}, name)));
+    const [home, moves, people, settings] = [
+      ['wallet', 'Home'],
+      ['swap', 'Transactions'],
+      ['book', 'Address book'],
+      ['settings', 'Settings'],
+    ];
+    return h(
+      'a',
+      { class: 'tale mock', href: `${app}demo`, 'aria-label': 'Example of a safe. Try the demo' },
+      h('span', { class: 'mock-bar', 'aria-hidden': 'true' }, h('i'), h('i'), h('i')),
+      h('span', { class: 'mock-side', 'aria-hidden': 'true' }, menu(home, moves, people, settings)),
+      h(
+        'div',
+        { class: 'mock-page' },
+        h(
+          'div',
+          { class: 'mock-head' },
+          logo(28),
+          h('strong', {}, 'Sam’s safe'),
+          h('span', { class: 'live' }, 'Live price'),
+        ),
+        h(
+          'div',
+          { class: 'card' },
+          h('h3', {}, 'Total balance'),
+          bigValue(125_000 * NOID, '125,000 NOID'),
+          h('small', { class: 'muted' }, 'Locked for 10 years'),
+        ),
+        h(
+          'div',
+          { class: 'card' },
+          h('h3', {}, 'Spending limit'),
+          h(
+            'div',
+            { class: 'gauge' },
+            ring(1, icon('out')),
+            h('span', {}, dollarsFirst(1000 * NOID, '1,000 NOID'), h('small', {}, 'Every 30 days')),
+          ),
+        ),
+        h(
+          'div',
+          { class: 'card' },
+          rows([
+            ['Need more?', 'Guardians approve'],
+            ['At the end', 'Someone you choose'],
+          ]),
+        ),
+      ),
+      h('span', { class: 'mock-tabs', 'aria-hidden': 'true' }, menu(home, moves, people, settings)),
     );
+  };
 
-  /** What a safe is for, told as one example. The demo safe has the same people and numbers. */
-  const example = () =>
+  /** What makes it worth trusting, each with a picture and a few words. */
+  const promises = () =>
     h(
       'div',
-      { class: 'tale stack' },
-      h('h3', {}, 'For example'),
-      till(),
-      h(
-        'ol',
-        { class: 'steps-list' },
-        [
-          ['Today', '3,650 NOID locked for Sam.'],
-          ['Every 30 days', 'Sam can spend up to 30 NOID.'],
-          ['Need more?', 'The guardians can approve it.'],
-          ['After ten years', 'The person you named can collect what is left.'],
-        ].map(([when, what]) => h('li', {}, h('strong', {}, when), h('span', {}, what))),
+      { class: 'tale promises' },
+      [
+        ['lock', 'Nobody can change the rules', 'Not even us'],
+        ['eye', 'Source available', 'Anyone can read the code'],
+        ['scan', 'Pay without internet', 'Scan a QR code. Confirmed once online.'],
+      ].map(([pic, what, more]) =>
+        h(
+          'p',
+          {},
+          h('span', { class: 'round' }, icon(pic)),
+          h('span', { class: 'two' }, h('strong', {}, what), h('small', {}, more)),
+        ),
       ),
-      h('p', { class: 'promise' }, icon('lock'), 'Nobody can change the rules, including us.'),
-      h('p', { class: 'promise' }, icon('eye'), 'Source available: anyone can read the code.'),
     );
 
   const wayIn = (title, content, get) =>
@@ -541,23 +587,14 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
     );
 
   /** What NoidSafe is, with the way in beside it. */
-  const told = (way) =>
+  const told = (app, way) =>
     h(
       'div',
       { class: 'entrance' },
       h('div', { class: 'opening stack' }, h('h2', {}, HEADLINE), h('p', { class: 'moment' }, SAFE)),
       way,
-      example(),
-      h(
-        'div',
-        { class: 'tale stack' },
-        h('h3', {}, 'No internet? You can still pay.'),
-        h(
-          'p',
-          { class: 'muted' },
-          'Scan each other’s QR code, on phones or computers. The payment is confirmed once one of you is back online.',
-        ),
-      ),
+      example(app),
+      promises(),
     );
 
   /** The first page of the wallet is only the way in, because noidsafe.com tells the rest. */
@@ -573,6 +610,7 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
   /** The page of noidsafe.com. Every button leads to the wallet at `app`. */
   const story = (app) =>
     told(
+      app,
       wayIn(
         'Get started',
         [
@@ -1247,7 +1285,7 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
     const lockBox = h('div', { class: 'stack' });
     const withPass = () => {
       if (old) title.textContent = 'Set a new password';
-      lockBox.replaceChildren(passwordField('New password for this device', pass), problem, go);
+      lockBox.replaceChildren(passwordField('New password', pass), problem, go);
     };
     const withTouch = () => {
       if (old) title.textContent = 'Use your recovery phrase';
@@ -1269,6 +1307,7 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
     usual.then((yes) => (yes ? withTouch() : withPass()));
 
     const byTouch = h('div', { class: 'stack' });
+    const byPhone = h('div', { class: 'stack' });
     usual.then((yes) => {
       if (!yes || old) return;
       const wrong = problemLine();
@@ -1286,20 +1325,19 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
     nearby.then((yes) => {
       if (!yes || old) return;
       const wrong = problemLine();
-      byTouch.append(
+      byPhone.append(
         action(
           'Use a passkey on your phone',
           async () => {
             fromPhone = (await passkey.find(true)).key;
             byWords.hidden = true;
+            byPhone.replaceChildren();
             byTouch.replaceChildren(h('p', { class: 'muted' }, 'Wallet found. Choose a password for this device.'));
             pass.focus();
           },
           { kind: 'wide', lead: 'finger', problem: wrong, busy: 'Waiting for your phone…' },
         ),
         wrong,
-        h('p', { class: 'hint center' }, 'Scan the code with your phone. Bluetooth has to be on.'),
-        h('p', { class: 'or' }, 'or'),
       );
     });
 
@@ -1307,7 +1345,7 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
       'label',
       {},
       'Recovery phrase',
-      h('span', { class: 'hint' }, '24 words, or a private key. It never leaves this device.'),
+      h('span', { class: 'hint' }, '24 words, or a private key'),
       words,
     );
 
@@ -1337,6 +1375,7 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
             mySafes().length > 0 &&
             h('p', { class: 'hint' }, 'Safes already on this device are added to this wallet.'),
           lockBox,
+          byPhone,
           h('a', { class: 'button plain', href: '/' }, 'Back'),
         ),
       ),
@@ -1999,7 +2038,7 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
           { class: 'numbered' },
           ['They open Receive.', 'You scan their code, then sign.', 'They scan your code.'].map((t) => h('li', {}, t)),
         ),
-        h('p', { class: 'hint' }, 'It is final once confirmed. One of you must go online within about an hour.'),
+        h('p', { class: 'hint' }, 'One of you must go online within about an hour to confirm it.'),
       ],
       button('Receive', receive),
       button('Scan', () => scanAny(people), 'primary'),
@@ -2427,6 +2466,8 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
       ? `${a.kind === 'sent' ? '-' : '+'}${units(a.token.units)} ${a.token.symbol ? tokenName(a.token) : 'tokens'}`
       : `${a.kind === 'sent' ? '-' : '+'}${noid(a.amount)}`;
 
+  const worth = (a) => (a.token ? h('strong', { class: 'num' }, sum(a)) : dollarsFirst(a.amount, sum(a)));
+
   /* Asked at most once a minute for each account, because it is a question to somebody else's website. */
   const askedAt = new Map();
   function lookUp() {
@@ -2472,7 +2513,7 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
                   textOf(a) ?? [other(a), app.dayText(a.height)].filter(Boolean).join(' · '),
                 ),
               ),
-              h('span', { class: 'both' }, h('strong', { class: 'num' }, sum(a)), !a.token && usd(a.amount)),
+              worth(a),
             ),
           ),
       )
@@ -2522,7 +2563,7 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
         {},
         face(a),
         h('span', { class: 'two' }, h('strong', {}, title(a)), other(a) && h('small', {}, other(a))),
-        h('span', { class: 'both' }, h('span', { class: 'num' }, sum(a)), !a.token && usd(a.amount)),
+        worth(a),
         h('span', { class: 'muted hide-small' }, a.status === 'done' && a.height ? app.timeText(a.height) : ''),
         h('span', { class: 'hide-small' }),
         h('span', { class: `state ${a.status === 'done' ? 'good' : 'warn'}` }, textOf(a) ?? 'Success'),
@@ -2694,32 +2735,35 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
             { class: safeWords ? 'hint' : 'bad' },
             safeWords ? `Confirmed ${words().checked ? dayOf(words().checked) : 'before'}.` : 'Not confirmed yet.',
           ),
+        h('div', { class: 'buttons' }, safeWords ? button('Show', backup) : button('Back up now', backup, 'primary')),
         h(
-          'div',
-          { class: 'buttons' },
-          safeWords
-            ? [button('Confirm', recheck, 'primary'), button('Show', backup)]
-            : button('Back up now', backup, 'primary'),
-          button('Export private key', () =>
-            withKey('Export private key', async (key) => {
-              const code = toHexKey(key);
-              hideFromScreenshots(true);
-              openDialog(
-                'Private key',
-                [
-                  h('p', { class: 'notice warn' }, icon('help'), 'Never share it.'),
-                  h('p', { class: 'mono wrap boxed secret' }, code),
-                ],
-                button('Done', closeDialog, 'primary'),
-              );
-              $('dialog').addEventListener('close', () => hideFromScreenshots(false), { once: true });
-            }),
+          'details',
+          { class: 'more' },
+          h('summary', {}, 'More'),
+          h(
+            'div',
+            { class: 'buttons' },
+            safeWords && button('Confirm again', recheck),
+            button('Export private key', () =>
+              withKey('Export private key', async (key) => {
+                const code = toHexKey(key);
+                hideFromScreenshots(true);
+                openDialog(
+                  'Private key',
+                  [
+                    h('p', { class: 'notice warn' }, icon('help'), 'Never share it.'),
+                    h('p', { class: 'mono wrap boxed secret' }, code),
+                  ],
+                  button('Done', closeDialog, 'primary'),
+                );
+                $('dialog').addEventListener('close', () => hideFromScreenshots(false), { once: true });
+              }),
+            ),
           ),
         ),
       ),
       setting(
-        'Backup of your safes list',
-        (syncing() || (!open && askLists)) && h('p', { class: 'muted' }, 'Encrypted. Opens with your recovery phrase.'),
+        'Safes list',
         open &&
           h('p', { class: ['saved', 'waiting'].includes(lists.state()) || file().inFile ? 'hint' : 'bad' }, listText()),
         askLists &&
@@ -2743,12 +2787,17 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
             }),
             'Sync online',
           ),
-        askLists && h('p', { class: 'hint' }, 'Off deletes the online copy.'),
+        askLists && h('p', { class: 'hint' }, 'Encrypted. Off deletes the online copy.'),
         h(
-          'div',
-          { class: 'buttons' },
-          button('Download backup file', saveBackup),
-          button('Import backup file', app.importBackup),
+          'details',
+          { class: 'more', open: open && !syncing() },
+          h('summary', {}, 'Backup file'),
+          h(
+            'div',
+            { class: 'buttons' },
+            button('Download backup file', saveBackup),
+            button('Import backup file', app.importBackup),
+          ),
         ),
       ),
       setting(

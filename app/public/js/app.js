@@ -70,6 +70,7 @@ import {
   backTitle,
   both,
   dollarsFirst,
+  inUsd,
   button,
   card,
   choices,
@@ -92,6 +93,9 @@ import {
   ring,
   rows,
   setPrice,
+  setUnit,
+  rateText,
+  CURRENCIES,
   short,
   span,
   spinner,
@@ -617,7 +621,7 @@ function safePicker() {
         avatar(safe.id, 34),
         h('span', { class: 'two' }, h('strong', {}, safe.name), h('small', { class: 'mono' }, short(safe.id))),
         guardTag(t),
-        view && !lost() && h('strong', { class: 'num hide-middle' }, noid(view.total)),
+        view && !lost() && h('span', { class: 'hide-middle' }, dollarsFirst(view.total)),
       ],
       'Choose a safe',
       [
@@ -1001,7 +1005,7 @@ function drawSafe(tab) {
     home: overview,
     queue: () => transactionsPage(true),
     history: () => transactionsPage(false),
-    book: bookPage,
+    book: () => h('div', { class: 'stack' }, contactsSetting()),
     settings: () => settingsPage(undefined, setupParts()),
     setup: () => settingsPage('setup', setupParts()),
     data: () => settingsPage('data', dataParts()),
@@ -1071,19 +1075,16 @@ function offline(e) {
 const appearance = () => [
   themeSetting(),
   setting(
-    'US dollars',
+    'Currency',
     h(
       'label',
-      { class: 'choice' },
-      h('input', {
-        type: 'checkbox',
-        checked: store.read('dollars', true),
-        onchange: (e) => {
-          store.write('dollars', e.target.checked);
-          followPrice();
-        },
+      {},
+      'Show values in',
+      choose([...CURRENCIES, ['NOID', 'NOID']], unitNow(), (v) => {
+        store.write('unit', v);
+        setUnit(v);
+        route();
       }),
-      'Show approximate dollar values',
     ),
     h('p', { class: 'hint' }, priceNote()),
   ),
@@ -1663,7 +1664,7 @@ async function accountsPage() {
         'span',
         { class: 'person' },
         avatar(r.id, 40),
-        h('span', {}, h('strong', {}, r.name), h('small', {}, `${noid(r.terms.limit)} ${periodText(r.terms.period)}`)),
+        h('span', {}, h('strong', {}, r.name), h('small', {}, inUsd(r.terms.limit), ` ${periodText(r.terms.period)}`)),
       ),
       wait,
       guardTag(r.terms),
@@ -1756,6 +1757,9 @@ function saveNew(record, deposit, by, result) {
 async function sampleSafe() {
   const [giver, recipient, first, second, last] = status.addresses.map((a) => a.address);
   await net.rpc('walletSetActiveAddress', [0]);
+  const { balance } = await net.status();
+  const limit = balance > 125_000 * NOID ? 1000 * NOID : 30 * NOID; // a demo started before 2.6.2 has less
+  const deposit = 125 * limit;
   const names = Object.fromEntries(status.addresses.slice(1).map((a) => [a.address, a.name]));
 
   const record = validateRecord({
@@ -1770,7 +1774,7 @@ async function sampleSafe() {
       start: status.height,
       period: DAY_BLOCKS * 30,
       endHeight: status.height + monthBlocks(120),
-      limit: 30 * NOID,
+      limit,
       maxFee: MAX_FEE,
       maxRequest: NO_CAP,
       rules: RULES,
@@ -1778,7 +1782,7 @@ async function sampleSafe() {
   });
 
   if (store.get('demo', record.id)) return go(at(record.id));
-  saveNew(record, 3650 * NOID, giver, await net.fund(buildSafe(record.terms).definition, 3650 * NOID));
+  saveNew(record, deposit, giver, await net.fund(buildSafe(record.terms).definition, deposit));
   await net.rpc('walletSetActiveAddress', [1]);
   toast(`You are now ${status.addresses[1].name}, the recipient.`);
   go(at(record.id));
@@ -2171,8 +2175,12 @@ function overview() {
               h(
                 'span',
                 {},
-                h('strong', { class: 'num' }, `${money(left, 2)} NOID left`),
-                h('small', {}, `of ${noid(t.limit)}${view.coins.length > 1 ? ', in one payment' : ''}`),
+                h('strong', {}, inUsd(left), ' left'),
+                h(
+                  'small',
+                  {},
+                  `${money(left, 2)} of ${noid(t.limit)}${view.coins.length > 1 ? ', in one payment' : ''}`,
+                ),
                 h('small', {}, resets()),
               ),
             ),
@@ -2181,10 +2189,10 @@ function overview() {
               { class: 'more' },
               h('summary', {}, 'Details'),
               rows([
-                ['Limit', `${noid(t.limit)} ${periodText(t.period)}`],
+                ['Limit', limitOf(t)],
                 ['Above the limit', t.signers.length ? 'Guardians approve' : 'Not allowed'],
                 view.coins.length > 1 && ['Deposits', `${view.coins.length}, one limit each`],
-                !ended() && view.total > left && ['Locked now', noid(view.total - left)],
+                !ended() && view.total > left && ['Locked now', dollarsFirst(view.total - left)],
                 ['Ends', ended() ? 'Ended' : dayText(t.endHeight)],
               ]),
             ),
@@ -2209,16 +2217,31 @@ function overview() {
     card(
       'Members',
       h('a', { href: link('setup'), class: 'more' }, 'Setup', icon('right')),
-      [
-        [t.beneficiary, 'Recipient'],
-        ...t.signers.map((s, i) => [s, t.signers.length > 1 ? `Guardian ${i + 1}` : 'Guardian']),
-        ...(t.recovery === t.beneficiary ? [] : [[t.recovery, 'Receives remaining funds']]),
-      ].map(([a, role]) =>
-        h('div', { class: 'line' }, person(a, role), a === status.active && h('span', { class: 'tag good' }, 'You')),
+      h(
+        'a',
+        { class: 'members', href: link('setup') },
+        h(
+          'span',
+          { class: 'faces' },
+          [...new Set([t.beneficiary, ...t.signers, t.recovery])].map((a) => avatar(a, 36)),
+        ),
+        h('small', {}, membersText(t)),
       ),
     ),
   );
 }
+
+const limitOf = (t) => dollarsFirst(t.limit, `${noid(t.limit)} ${periodText(t.period)}`);
+
+/** Who may spend, and how many approve. Everybody by name is under Setup. */
+const membersText = (t) =>
+  [
+    `${t.beneficiary === status.active ? 'You' : nameOf(t.beneficiary)} can spend`,
+    t.signers.length > 0 &&
+      `${t.signers.length} ${t.signers.length > 1 ? 'guardians approve' : 'guardian approves'} more`,
+  ]
+    .filter(Boolean)
+    .join(' · ');
 
 const codeOf = (record = safe) =>
   shareCode({
@@ -2269,7 +2292,7 @@ function pendingLine(t) {
     h(
       'span',
       { class: 'two' },
-      h('strong', {}, `${noid(t.amount)} to ${nameOf(t.to)}`),
+      h('strong', {}, inUsd(t.amount), ` to ${nameOf(t.to)}`),
       h(
         'small',
         {},
@@ -2311,6 +2334,9 @@ const onChain = (...page) => mode !== 'demo' && explorerLink(...page);
 const given = (t) => t.stage + (t.coin && moving(t) ? 1 : 0);
 const steps = (t) => `${given(t)}/${safe.terms.signers.length}`;
 
+/** What a transaction moved: dollars first, and its sign with the real amount. */
+const signed = (t) => dollarsFirst(t.amount, `${t.kind === 'deposit' ? '+' : '-'}${noid(t.amount)}`);
+
 function brief(t, queued = false) {
   const [pic, label] = KIND[t.kind];
   return h(
@@ -2326,7 +2352,7 @@ function brief(t, queued = false) {
     h(
       'span',
       { class: 'two end' },
-      h('strong', { class: 'num' }, `${t.kind === 'deposit' ? '+' : '-'}${noid(t.amount)}`),
+      signed(t),
       h('small', {}, queued ? `${steps(t)} approved` : t.status === 'arriving' ? 'Confirming' : dayText(t.height)),
     ),
   );
@@ -2350,7 +2376,7 @@ function collectCard() {
       h(
         'div',
         { class: 'line' },
-        h('span', { class: 'two' }, h('strong', { class: 'num' }, noid(coin.amount)), h('small', {}, label)),
+        h('span', { class: 'two' }, dollarsFirst(coin.amount), h('small', {}, label)),
         action(
           'Collect',
           async () => {
@@ -2603,7 +2629,7 @@ function transaction(t, queued, open) {
       {},
       h('span', { class: 'round' }, icon(pic)),
       h('strong', {}, queued ? 'Send' : label),
-      h('span', { class: 'num' }, `${t.kind === 'deposit' ? '+' : '-'}${noid(t.amount)}`),
+      signed(t),
       h('span', { class: 'muted hide-small' }, t.height ? timeText(t.height) : ''),
       t.kind === 'request' ? h('span', { class: 'tag' }, icon('user'), steps(t)) : h('span', { class: 'hide-small' }),
       h('span', { class: `state ${queued ? 'warn' : t.status === 'done' ? 'good' : ''}` }, state),
@@ -3286,9 +3312,9 @@ function setupParts() {
       'Rules',
       watchNote() || foreignNote(),
       rows([
-        ['Spending limit', `${noid(t.limit)} ${periodText(t.period)}`],
+        ['Spending limit', limitOf(t)],
         ['Above the limit', t.signers.length ? 'Guardians approve' : 'Not allowed'],
-        t.signers.length > 0 && t.maxRequest !== NO_CAP && ['Maximum per transaction', noid(t.maxRequest)],
+        t.signers.length > 0 && t.maxRequest !== NO_CAP && ['Maximum per transaction', dollarsFirst(t.maxRequest)],
         ['Ends', ended() ? 'Ended' : dayText(t.endHeight)],
       ]),
       h('p', { class: 'hint' }, 'Nobody can change these rules.'),
@@ -3339,7 +3365,6 @@ function dataParts() {
         h('textarea', { readonly: true, 'aria-label': 'Safe code', value: code }),
       ),
     ),
-    contactsSetting(),
     searchSetting(),
     needsWallet(
       away(),
@@ -3390,12 +3415,13 @@ const longest = () => Math.min(18_262, Math.floor((LAST_HEIGHT - status.height) 
 
 /* ---------- create ---------- */
 /** What a safe comes down to: how much, how much at a time, and until when. */
-const lockedSum = (record, deposit) =>
+/** Before signing the real amount leads, afterwards what it is worth. */
+const lockedSum = (record, deposit, done = false) =>
   h(
     'div',
     { class: 'locked-sum' },
     h('span', { class: 'round' }, icon('lock')),
-    amount(deposit),
+    done ? bigValue(deposit) : amount(deposit),
     h(
       'div',
       { class: 'tiles' },
@@ -3404,6 +3430,7 @@ const lockedSum = (record, deposit) =>
         {},
         h('small', {}, 'Spending limit'),
         h('strong', { class: 'num' }, noid(record.terms.limit, 6)),
+        usd(record.terms.limit),
         h('small', {}, periodText(record.terms.period)),
       ),
       h(
@@ -3423,7 +3450,7 @@ const lockedPage = (record, deposit) =>
     { class: 'card focus locked-page' },
     h('h1', {}, 'Safe created'),
     h('p', { class: 'muted' }, record.name),
-    lockedSum(record, deposit),
+    lockedSum(record, deposit, true),
     record.network === 'node' && h('p', { class: 'hint' }, 'Confirming, about a minute.'),
     onChain('tx', store.read(`funding.${record.network}.${record.id}`, [])[0]?.txid),
     h('a', { class: 'button primary wide', href: `/${at(record.id)}` }, 'Open safe'),
@@ -3985,16 +4012,17 @@ function createPage() {
   frame(h('div', { class: 'stack focus' }, h('h1', {}, 'Create safe'), main));
 }
 
-/* ---------- US dollars ---------- */
+/* ---------- what the money is worth ---------- */
+/** Whoever had switched dollars off, when that was possible, sees NOID first. */
+const unitNow = () => store.read('unit', store.read('dollars', true) ? 'USD' : 'NOID');
+
 function priceNote() {
   const p = store.read('price', null);
-  return p
-    ? `1 NOID ≈ $${p.usd.toPrecision(3)}, CoinGecko, ${moment(p.at)}`
-    : 'No price could be reached yet. NoidSafe keeps trying.';
+  return p ? `${rateText()}, CoinGecko, ${moment(p.at)}` : 'No price could be reached yet. NoidSafe keeps trying.';
 }
 
 async function followPrice() {
-  if (!store.read('dollars', true)) return setPrice(null);
+  setUnit(unitNow()); // it may have been changed in another tab
   setPrice(store.read('price', null));
   const p = await gateway('price').catch(() => null);
   if (p && p.at >= (store.read('price', null)?.at ?? 0)) {

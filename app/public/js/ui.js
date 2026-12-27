@@ -150,45 +150,95 @@ export function money(micro, places = 6) {
 }
 
 export const noid = (micro, places = 2) => `${money(micro, micro < NOID / 100 ? 6 : places)} NOID`;
-/* Balances show US dollars first, as an estimate, with the real amount below. What is sent, signed or locked shows the real amount first. When no newer price can be reached, the last one stays, with its date. */
+/* Whatever tells how much there is shows US dollars first, or the currency chosen in Settings, as an estimate, with the real amount below. What is typed, sent or signed shows the real amount first. When no newer price can be reached, the last one stays, with its date. */
 const DAY = 86_400_000;
 let price = null;
+
+/** What values can be shown in. gateway.js and the desktop app ask for the price in the same currencies. */
+export const CURRENCIES = [
+  ['USD', 'US dollar'],
+  ['EUR', 'Euro'],
+  ['GBP', 'British pound'],
+  ['JPY', 'Japanese yen'],
+  ['CNY', 'Chinese yuan'],
+  ['INR', 'Indian rupee'],
+  ['NGN', 'Nigerian naira'],
+  ['ZAR', 'South African rand'],
+  ['BRL', 'Brazilian real'],
+  ['AED', 'UAE dirham'],
+];
+/** With 'NOID' the real amount comes first, and the dollars go below it. */
+let unit = 'USD';
+export const setUnit = (v) => {
+  unit = v === 'NOID' || CURRENCIES.some(([c]) => c === v) ? v : 'USD';
+};
+/** The price in the chosen currency, or in dollars where it is not known. */
+const rate = () => {
+  const v = price.rates?.[unit.toLowerCase()];
+  return v > 0 ? [unit, v] : ['USD', price.usd];
+};
+const show = (v, currency, digits) =>
+  v.toLocaleString('en-US', {
+    style: 'currency',
+    currency,
+    currencyDisplay: currency === 'CNY' ? 'symbol' : 'narrowSymbol', // the yen has the same narrow sign
+    ...digits,
+  });
+export const rateText = () => {
+  const [currency, v] = rate();
+  return `1 NOID ≈ ${show(v, currency, { maximumSignificantDigits: 3 })}`;
+};
 
 /** Cents only matter for small amounts. */
 const dollars = (v) => {
   const digits = v >= 1000 ? 0 : 2;
-  return { style: 'currency', currency: 'USD', maximumFractionDigits: digits, minimumFractionDigits: digits };
+  return { maximumFractionDigits: digits, minimumFractionDigits: digits };
 };
 
 export function usdText(micro) {
   if (!price || !(micro >= 0)) return '';
 
-  const v = (micro / NOID) * price.usd;
+  const [currency, one] = rate();
+  const v = (micro / NOID) * one;
 
   const old =
     Date.now() - price.at > DAY
       ? ` on ${new Date(price.at).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}`
       : '';
 
-  return (v > 0 && v < 0.01 ? '≈ under $0.01' : `≈ ${v.toLocaleString('en-US', dollars(v))}`) + old;
+  return (
+    (v > 0 && v < 0.01 ? `≈ under ${show(0.01, currency, dollars(0.01))}` : `≈ ${show(v, currency, dollars(v))}`) + old
+  );
 }
 
 export const usd = (micro) => h('small', { class: 'usd num', 'data-micro': String(micro ?? 'none') }, usdText(micro));
 /** Dollars as the main figure. It is empty without a price, and then style.css shows the amount below it in its place. */
 const mainUsd = (micro, name) =>
   h('span', { class: `${name} num main-usd`, 'data-micro': String(micro) }, usdText(micro));
+/** The two lines of a value: the chosen one large, the other one small. */
+const twoLines = (micro, name, real) =>
+  unit === 'NOID'
+    ? [h('span', { class: `${name} num main-usd` }, real), usd(micro)]
+    : [mainUsd(micro, name), h('small', { class: 'num' }, real)];
 export function setPrice(p) {
   price = p?.usd > 0 && Date.now() - p.at < 30 * DAY ? p : null;
-  for (const e of document.querySelectorAll('[data-micro]')) e.textContent = usdText(Number(e.dataset.micro));
+  for (const e of document.querySelectorAll('[data-micro]'))
+    e.textContent = usdText(Number(e.dataset.micro)) || (e.dataset.real ?? '');
 }
+
+/** Dollars within a line of text, or the real amount without a price. */
+export const inUsd = (micro) =>
+  unit === 'NOID'
+    ? h('span', { class: 'num' }, noid(micro))
+    : h('span', { class: 'num', 'data-micro': String(micro), 'data-real': noid(micro) }, usdText(micro) || noid(micro));
 
 export const both = (micro, places) => h('span', { class: 'both' }, noid(micro, places), usd(micro));
 /** The same for a balance: dollars first. */
 export const dollarsFirst = (micro, real = noid(micro)) =>
-  h('span', { class: 'both value' }, mainUsd(micro, 'usd-first'), h('small', { class: 'num' }, real));
+  h('span', { class: 'both value' }, twoLines(micro, 'usd-first', real));
 /** A balance as the largest figure of a card. */
 export const bigValue = (micro, real = noid(micro)) =>
-  h('div', { class: 'worth value' }, mainUsd(micro, 'amount'), h('small', { class: 'num' }, real));
+  h('div', { class: 'worth value' }, twoLines(micro, 'amount', real));
 /** Large amounts with quieter decimals. */
 export function amount(micro) {
   const [whole, part] = money(micro, 2).split('.');
@@ -338,12 +388,15 @@ export const rows = (list) =>
     {},
     list.filter(Boolean).map(([k, v]) => h('div', {}, h('dt', {}, k), h('dd', { class: 'num' }, v))),
   );
-/** The title of a page that is opened from another one, with the way back where every app has it. */
-export const backTitle = (title) =>
+/**
+ * The title of a page that is opened from another one, with the way back where every app has it.
+ * `up`: where Back leads for somebody who came here by a link.
+ */
+export const backTitle = (title, up = '/') =>
   h(
     'div',
     { class: 'back-title' },
-    iconButton('left', 'Back', () => (history.length > 1 ? history.back() : replace('/'))),
+    iconButton('left', 'Back', () => (history.length > 1 ? history.back() : replace(up))),
     h('h1', {}, title),
   );
 export const card = (title, aside, ...body) =>

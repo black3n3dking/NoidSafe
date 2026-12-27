@@ -87,27 +87,32 @@ function checkCard() {
 
   const pick = h('input', { type: 'file', accept: '.exe,.dmg,.apk', 'aria-label': 'Choose file' });
 
-  return card(
-    'Verify download',
-    null,
-    h(
-      'div',
-      { class: 'stack' },
-      h('p', { class: 'muted' }, 'The file stays on this device.'),
-      pick,
-      action(
-        'Verify file',
-        async () => {
-          const [file] = pick.files;
-          if (!file) throw new Error('Choose the file first.');
-          const id = await published(await file.arrayBuffer());
-          const app = APPS.find((a) => a.id === id);
-          if (app) say('good', 'check', `This is NoidSafe for ${app.name}, version ${DOWNLOADS[id].version}.`);
-          else say('warn', 'help', 'Not our current file. Do not open it.');
-        },
-        { busy: 'Checking…' },
+  return h(
+    'details',
+    { class: 'more-options' },
+    h('summary', {}, 'Verify a download'),
+    card(
+      null,
+      null,
+      h(
+        'div',
+        { class: 'stack' },
+        h('p', { class: 'muted' }, 'The file stays on this device.'),
+        pick,
+        action(
+          'Verify file',
+          async () => {
+            const [file] = pick.files;
+            if (!file) throw new Error('Choose the file first.');
+            const id = await published(await file.arrayBuffer());
+            const app = APPS.find((a) => a.id === id);
+            if (app) say('good', 'check', `This is NoidSafe for ${app.name}, version ${DOWNLOADS[id].version}.`);
+            else say('warn', 'help', 'Not our current file. Do not open it.');
+          },
+          { busy: 'Checking…' },
+        ),
+        answer,
       ),
-      answer,
     ),
   );
 }

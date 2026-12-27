@@ -86,9 +86,14 @@ small {
   color: var(--muted);
   font-weight: 400;
 }
+/* For whoever moves with the Tab key. In grey, and never around a field: there the cursor shows it. */
 :focus-visible {
-  outline: 3px solid var(--ring);
+  outline: 2px solid var(--muted);
   outline-offset: 2px;
+}
+input:not([type='radio'], [type='checkbox'], [type='file']):focus-visible,
+textarea:focus-visible {
+  outline: none;
 }
 /* The page takes the focus after a change of screen, for screen readers. It is nothing to press. */
 main:focus,
@@ -473,7 +478,7 @@ main:focus-visible {
   background: var(--soft);
 }
 .options .on {
-  outline: 2px solid var(--ring);
+  outline: 2px solid var(--muted);
   outline-offset: -2px;
 }
 .menu-note {
@@ -632,14 +637,12 @@ main {
   margin: 5vh auto 0;
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 25rem);
-  grid-template-rows: auto 1fr;
   column-gap: 3.5rem;
   row-gap: 2rem;
   align-items: start;
 }
 .entrance > .way-in {
   grid-column: 2;
-  grid-row: 1 / 3;
 }
 /* Only the way in, for the wallet's own address. */
 .entrance.alone {
@@ -663,31 +666,6 @@ main {
   font-size: 1.125rem;
   line-height: 1.45;
   text-wrap: pretty;
-}
-.till {
-  margin: 0;
-  max-width: 21.25rem;
-  display: grid;
-  gap: 0.625rem;
-  padding: 0.875rem 1rem;
-  border: 1px solid var(--line);
-  border-radius: 0.875rem;
-  background: var(--card);
-}
-.till p,
-.till p span {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-}
-.till p {
-  justify-content: space-between;
-}
-.till small {
-  color: var(--muted);
-}
-.till .bar span {
-  width: 60%;
 }
 .get-app {
   display: flex;
@@ -843,48 +821,163 @@ button.get-app {
 #unlock .body > img {
   border-radius: 0.75rem;
 }
-.steps-list {
-  list-style: none;
-  padding: 0;
-}
-.steps-list li {
-  position: relative;
+/* The example on the front page: the app in a window, and on a phone in a phone. */
+.mock {
+  grid-column: 1 / -1;
   display: grid;
-  gap: 2px;
-  padding: 0 0 1.125rem 1.625rem;
+  grid-template: auto 1fr / 12rem minmax(0, 1fr);
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 1rem;
+  background: var(--bg);
+  color: inherit;
+  text-decoration: none;
+  box-shadow: 0 1.5rem 4rem rgb(0 0 0 / 35%);
 }
-.steps-list li:last-child {
-  padding-bottom: 0;
+.mock-bar {
+  grid-column: 1 / -1;
+  display: flex;
+  gap: 0.5rem;
+  padding: 0.75rem 1rem;
+  border-bottom: 1px solid var(--line);
 }
-.steps-list li::before {
-  content: '';
-  position: absolute;
-  left: 0;
-  top: 0.3125rem;
-  width: 0.6875rem;
-  height: 0.6875rem;
+.mock-bar i {
+  width: 0.625rem;
+  height: 0.625rem;
   border-radius: 50%;
-  background: var(--accent);
+  background: var(--track);
 }
-.steps-list li:not(:last-child)::after {
-  content: '';
-  position: absolute;
-  left: 0.3125rem;
-  top: 1.25rem;
-  bottom: -1px;
-  width: 1px;
-  background: var(--line);
+.mock-side {
+  display: grid;
+  align-content: start;
+  gap: 0.25rem;
+  padding: 1rem 0.75rem;
+  background: var(--card);
 }
-.steps-list span {
+.mock-side > span {
+  display: flex;
+  align-items: center;
+  gap: 0.625rem;
+  padding: 0.625rem 0.75rem;
+  border-radius: 0.625rem;
   color: var(--muted);
 }
-.promise {
-  display: flex;
-  gap: 0.4375rem;
-  margin-left: -3px;
+.mock-side > .on {
+  background: var(--soft);
+  color: inherit;
 }
-.promise .icon {
-  color: var(--accent);
+.mock-tabs {
+  display: none;
+}
+.mock-page {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 1rem;
+  padding: 1.25rem;
+}
+.mock-head,
+.mock-page > .card:last-child {
+  grid-column: 1 / -1;
+}
+.mock-head {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+}
+.mock-page h3 {
+  margin-bottom: 0.625rem;
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: var(--muted);
+}
+.mock .gauge .value {
+  justify-items: start;
+}
+.mock .gauge .usd-first:not(:empty) {
+  font-size: 1.25rem;
+}
+.mock .gauge > span:last-child > small {
+  color: var(--muted);
+}
+.mock .filled {
+  animation: fill-up 1.4s ease-out;
+}
+@keyframes fill-up {
+  from {
+    stroke-dasharray: 0 100;
+  }
+}
+.live {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4375rem;
+  font-size: 0.8125rem;
+  color: var(--muted);
+}
+.live::before {
+  content: '';
+  width: 0.5rem;
+  height: 0.5rem;
+  border-radius: 50%;
+  background: var(--accent);
+  animation: breathe 2.4s ease-in-out infinite;
+}
+/* no price, nothing live */
+.mock:has(.main-usd:empty) .live {
+  display: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .mock .filled,
+  .live::before {
+    animation: none;
+  }
+}
+.promises {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr));
+  gap: 1.5rem;
+}
+.promises p {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+}
+.promises .two > * {
+  overflow: visible;
+  white-space: normal;
+}
+.promises .round {
+  flex: none;
+}
+.members {
+  display: grid;
+  gap: 0.625rem;
+  text-decoration: none;
+}
+.members small {
+  color: var(--muted);
+}
+.faces {
+  display: flex;
+}
+.faces > * + * {
+  margin-left: -0.5rem;
+}
+.privacy summary .icon:first-child {
+  color: var(--muted);
+}
+.privacy ul {
+  display: grid;
+  gap: 0.625rem;
+  margin: 0;
+  padding: 0 1.5rem 1.125rem 3.5rem;
+  list-style: none;
+  color: var(--muted);
+}
+.privacy summary .two {
+  flex: 1;
 }
 .welcome-card h1 {
   font-size: 1.5rem;
@@ -1107,13 +1200,6 @@ textarea {
   background: none;
   font-size: 1.1875rem;
   font-weight: 650;
-}
-.suffix:focus-within {
-  outline: 3px solid var(--ring);
-  outline-offset: 2px;
-}
-.suffix input:focus {
-  outline: 0;
 }
 .password {
   position: relative;
@@ -1861,8 +1947,49 @@ dialog footer {
   .only-small {
     display: inline-flex;
   }
-  .till {
-    max-width: none;
+  .mock {
+    grid-template: auto 1fr auto / minmax(0, 1fr);
+    width: 100%;
+    max-width: 20rem;
+    margin: 0 auto;
+    border: 0.5rem solid var(--soft);
+    border-radius: 2.5rem;
+  }
+  .mock-side,
+  .mock-bar i:not(:first-child) {
+    display: none;
+  }
+  .mock-bar {
+    justify-content: center;
+    padding: 0.625rem;
+    border: 0;
+  }
+  .mock-bar i {
+    width: 5rem;
+    height: 1.125rem;
+    border-radius: 1rem;
+    background: var(--soft);
+  }
+  .mock-page {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.75rem;
+    padding: 0.5rem 0.875rem 1rem;
+  }
+  .mock-page .card {
+    padding: 1rem;
+  }
+  .mock-tabs {
+    display: flex;
+    justify-content: space-around;
+    padding: 0.75rem 0.5rem 1rem;
+    border-top: 1px solid var(--line);
+    color: var(--muted);
+  }
+  .mock-tabs > .on {
+    color: var(--accent);
+  }
+  .mock-tabs small {
+    display: none;
   }
   .menu.practice > summary > .icon,
   .menu.practice > summary > svg {
@@ -2340,7 +2467,7 @@ dialog button.plain:not(.primary, .danger, .icon-button),
   background: var(--soft);
 }
 .choices input:focus-visible + span {
-  outline: 3px solid var(--ring);
+  outline: 2px solid var(--muted);
   outline-offset: 2px;
 }
 .calendar {
@@ -2569,7 +2696,7 @@ dialog button.plain:not(.primary, .danger, .icon-button),
   flex: none;
   transition: transform 0.15s;
 }
-.help details[open] summary svg {
+.help details[open] summary > :last-child {
   transform: rotate(180deg);
 }
 .help details > p {
@@ -2645,8 +2772,8 @@ dialog button.plain:not(.primary, .danger, .icon-button),
   opacity: 0;
   cursor: pointer;
 }
-.pick:focus-within {
-  outline: 2px solid var(--accent);
+.pick:has(:focus-visible) {
+  outline: 2px solid var(--muted);
   outline-offset: 2px;
 }
 

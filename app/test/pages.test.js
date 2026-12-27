@@ -117,12 +117,12 @@ test('whoever reads without JavaScript finds the same words as on the front page
   for (const words of [
     'Look after them, even when you’re gone',
     'A timelock safe with periodic releases like a salary makes a lot of sense, especially for long term holders who do not want to sell everything at once.',
-    '3,650 NOID locked for Sam.',
-    'Sam can spend up to 30 NOID.',
-    'The guardians can approve it.',
-    'The person you named can collect what is left.',
-    'Nobody can change the rules, including us.',
-    'Source available: anyone can read the code.',
+    '125,000 NOID',
+    '1,000 NOID',
+    'Guardians approve',
+    'Someone you choose',
+    'Nobody can change the rules',
+    'Source available',
   ])
     for (const text of [plain, front]) assert.ok(text.includes(words), words);
 

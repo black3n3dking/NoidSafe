@@ -56,29 +56,57 @@ const buyLink = () =>
     icon('out'),
   );
 
+/** [address, name, icon, questions]. Every topic is one screen, so nobody has to search a long list. */
 const TOPICS = [
   [
+    'safes',
     'Safes',
+    'wallet',
     [
       ['What is a safe?', 'Money with a spending limit. Nobody can change the rules.'],
       ['What is a guardian?', 'Approves larger payments. Can never take money.'],
-      ['How do I send more than the limit?', 'Send it. Every guardian must approve.'],
-      ['How does the recipient add the safe?', 'It appears by itself: View, then Add safe. Or send them the code.'],
-      ['Can I add money later?', 'Yes. Each deposit has its own limit, so more can be spent.'],
       ['When is a new safe ready?', 'After about a minute.'],
-      ['Why not the full limit in one payment?', 'The network fee counts too.'],
-      ['What happens at the end date?', 'The chosen person collects what is left.'],
+      ['How does the recipient add the safe?', 'It appears by itself: View, then Add safe. Or send them the code.'],
       ['Can I change or cancel a safe?', 'No. Try the demo first.'],
     ],
   ],
   [
-    'Security',
+    'spending',
+    'Spending from a safe',
+    'out',
+    [
+      ['How do I send more than the limit?', 'Send it. Every guardian must approve.'],
+      ['Why not the full limit in one payment?', 'The network fee counts too.'],
+      ['A guardian does not answer', 'The limit still works. Larger amounts stay locked.'],
+      ['Can I add money later?', 'Yes. Each deposit has its own limit, so more can be spent.'],
+      ['What happens at the end date?', 'The chosen person collects what is left.'],
+    ],
+  ],
+  [
+    'payments',
+    'Payments',
+    'swap',
+    [
+      [
+        'How do I get NOID?',
+        'Buy it on SafeTrade, an independent exchange, mine it, or share your address (Receive). We never sell NOID.',
+        buyLink,
+      ],
+      ['Why is my payment pending?', 'It takes a minute or two.'],
+      ['Where can I check a payment?', 'Open it, then View on explorer.'],
+      [
+        'Can I pay without internet?',
+        'Yes, from your wallet. They open Receive, you scan their code and sign, and they scan yours. One of you must go online within about an hour.',
+      ],
+      ['Is an offline payment safe to accept?', 'Only once confirmed. Until then it can be spent elsewhere.'],
+    ],
+  ],
+  [
+    'lost',
+    'Lost or stolen',
+    'key',
     [
       ['I lost my device', 'Import wallet with your recovery phrase. Sync off? Add your backup file.'],
-      [
-        'What is a passkey?',
-        'Your fingerprint, face or device PIN in place of a password. Apple or Google can bring it to your other devices.',
-      ],
       [
         'I lost my passkey',
         'Import with your recovery phrase. Every wallet has one: Settings, Backup. Write it down before you need it.',
@@ -92,39 +120,39 @@ const TOPICS = [
         'My wallet was stolen',
         'Move your money to a new wallet at once. Tell your guardians to approve nothing. The thief can still spend up to each safe’s limit.',
       ],
+    ],
+  ],
+  [
+    'safety',
+    'Is it safe?',
+    'lock',
+    [
+      ['Has NoidSafe been audited?', 'Not yet. Only put in what you can afford to lose.'],
+      ['What if NoidSafe shuts down?', 'Your safes are on the blockchain. The apps work without us.'],
+      ['What can NoidSafe see?', 'Which addresses and safes your app asks about. Never your key or your list.'],
+      [
+        'What is a passkey?',
+        'Your fingerprint, face or device PIN in place of a password. Apple or Google can bring it to your other devices.',
+      ],
       [
         'Phrase, file, code, address?',
         'Phrase: full access, never share. File: your safes list. Code: shares one safe. Address: to get paid.',
       ],
-      ['What can NoidSafe see?', 'Which addresses and safes your app asks about. Never your key or your list.'],
-      ['A guardian does not answer', 'The limit still works. Larger amounts stay locked.'],
-      ['What if NoidSafe shuts down?', 'Your safes are on the blockchain. The apps work without us.'],
-      ['Has NoidSafe been audited?', 'Not yet. Only put in what you can afford to lose.'],
     ],
   ],
   [
-    'Payments',
+    'app',
+    'Accounts and apps',
+    'user',
     [
-      [
-        'How do I get NOID?',
-        'Buy it on SafeTrade, an independent exchange, mine it, or share your address (Receive). We never sell NOID.',
-        buyLink,
-      ],
-      [
-        'Can I pay without internet?',
-        'Yes, from your wallet. They open Receive, you scan their code and sign, and they scan yours. One of you must go online within about an hour.',
-      ],
-      ['Is an offline payment safe to accept?', 'Only once confirmed. Until then it can be spent elsewhere.'],
       [
         'Can I have several accounts?',
         'Yes. Open the wallet menu and choose Add account. One recovery phrase brings them all back.',
       ],
-      ['Why is my payment pending?', 'It takes a minute or two.'],
       [
         'Can I run my own node?',
         'Yes. On a computer: built into the app. Android: in the app with a node. Choose it in Settings, Network. The phone needs 4 GB of memory.',
       ],
-      ['Where can I check a payment?', 'Open it, then View on explorer.'],
       [
         'Android says “App not installed”',
         'The download was damaged. Delete the file and download it again. If Play Protect asks, choose Scan app.',
@@ -138,18 +166,42 @@ const DIRECT = { noid: 'How do I get NOID?' };
 
 export function helpPage(wanted) {
   const direct = Object.hasOwn(DIRECT, wanted ?? '') ? DIRECT[wanted] : null;
-  const shown = ([q, a, link]) => {
-    const item = h(
-      'details',
-      { open: q === direct },
-      h('summary', {}, h('span', {}, q), icon('down')),
-      h('p', {}, a),
-      link && h('p', {}, link()),
-    );
-    if (q === direct) setTimeout(() => item.scrollIntoView({ block: 'center' }));
-    return item;
-  };
+  const topic = TOPICS.find(([id, , , list]) => id === wanted || list.some(([q]) => q === direct));
 
+  if (topic) {
+    const [, name, , list] = topic;
+    const shown = ([q, a, link]) =>
+      h(
+        'details',
+        { name: 'help', open: q === direct }, // one at a time
+        h('summary', {}, h('span', {}, q), icon('down')),
+        h('p', {}, a),
+        link && h('p', {}, link()),
+      );
+    return h(
+      'div',
+      { class: 'stack help' },
+      backTitle(name, '/help'),
+      h('section', { class: 'card flush' }, list.map(shown)),
+    );
+  }
+  if (wanted === 'contact') return contactPage();
+
+  return h(
+    'div',
+    { class: 'stack help' },
+    backTitle('Help'),
+    h(
+      'nav',
+      { class: 'card flush setting-list', 'aria-label': 'Help topics' },
+      [...TOPICS, ['contact', 'Contact support', 'pen']].map(([id, name, pic]) =>
+        h('a', { class: 'line', href: `/help/${id}` }, icon(pic), name, icon('right')),
+      ),
+    ),
+  );
+}
+
+function contactPage() {
   const outside = (label, href, name, pic, kind = '') =>
     h(
       'a',
@@ -172,26 +224,14 @@ export function helpPage(wanted) {
   return h(
     'div',
     { class: 'stack help' },
-    backTitle('Help'),
-    TOPICS.map(([title, list]) => h('section', { class: 'card flush' }, h('h2', {}, title), list.map(shown))),
+    backTitle('Contact support', '/help'),
     card(
-      'Contact support',
+      EMAIL,
       null,
       h(
         'div',
         { class: 'stack' },
-        h('p', {}, 'Email ', h('strong', {}, EMAIL), '. Tell us what you did and what you saw.'),
-        h(
-          'p',
-          { class: 'notice warn' },
-          icon('lock'),
-          h(
-            'span',
-            {},
-            h('strong', {}, 'Never share your recovery phrase or password. '),
-            'We will never ask for them. Anyone who does is trying to steal your money.',
-          ),
-        ),
+        h('p', { class: 'notice warn' }, icon('lock'), 'Never share your recovery phrase or password. We never ask.'),
         h(
           'div',
           { class: 'buttons' },
@@ -204,19 +244,20 @@ export function helpPage(wanted) {
             },
             { lead: 'copy' },
           ),
-          outside('About Parano1d', DOCS, 'docs', 'help'),
         ),
       ),
     ),
+    h('p', { class: 'center' }, outside('About Parano1d', DOCS, 'docs', 'help', 'plain')),
   );
 }
 
 /** Who sees what, in short. SECURITY.md has all of it. */
 export function privacyPage() {
-  const part = (title, ...lines) =>
-    card(
-      title,
-      null,
+  const part = (pic, title, short, ...lines) =>
+    h(
+      'details',
+      { name: 'privacy' }, // one at a time
+      h('summary', {}, icon(pic), h('span', { class: 'two' }, title, h('small', {}, short)), icon('down')),
       h(
         'ul',
         {},
@@ -226,31 +267,42 @@ export function privacyPage() {
 
   return h(
     'div',
-    { class: 'stack' },
+    { class: 'stack help' },
     backTitle('Privacy'),
-    part(
-      'Stays on your device',
-      'Your recovery phrase, private key and password. We never receive them and cannot restore them.',
-      'Pictures from the camera. It is used only while you scan.',
-    ),
-    part(
-      'What our server sees',
-      'Your internet address, and the wallet and safe addresses the app asks the blockchain about. We keep no log of them.',
-      'Your list of safes and contacts, encrypted on your device first. You can switch this off in Settings.',
-    ),
-    part(
-      'Others involved',
-      'Cloudflare hosts this website and handles its traffic.',
-      'Parano1d nodes and websites, noidexplorer.org and CoinGecko answer for balances, tokens, transactions and prices.',
-      'The installed apps look for updates twice a day where the downloads are hosted. You can switch this off in Settings.',
-      'Payments and safes are public on the blockchain, as on any other.',
-    ),
-    part(
-      'About NoidSafe',
-      'No account, no ads and no tracking.',
-      'NoidSafe is independent. It is not run by Parano1d, by any exchange or by another wallet.',
-      'Nobody from NoidSafe will ever ask for your recovery phrase.',
-      `Questions: ${EMAIL}`,
+    h(
+      'section',
+      { class: 'card flush privacy' },
+      part(
+        'lock',
+        'Your keys',
+        'Stay on your device',
+        'Recovery phrase, private key and password. We never receive them and cannot restore them.',
+        'Camera pictures. Used only while you scan.',
+      ),
+      part(
+        'eye',
+        'What we see',
+        'Addresses the app asks about. No log.',
+        'Your internet address, and the wallet and safe addresses the app asks about. We keep no log.',
+        'Your safes and contacts, encrypted on your device first. You can turn this off.',
+      ),
+      part(
+        'globe',
+        'What others see',
+        'Payments are public',
+        'Payments and safes are public on the blockchain.',
+        'Cloudflare hosts this website.',
+        'Parano1d nodes and websites, noidexplorer.org and CoinGecko give balances, tokens, transactions and prices.',
+        'Installed apps look for updates twice a day where the downloads are hosted. You can turn this off.',
+      ),
+      part(
+        'check',
+        'No ads, no tracking',
+        'And no account',
+        'Independent. Not run by Parano1d, an exchange or another wallet.',
+        'We never ask for your recovery phrase.',
+        `Questions: ${EMAIL}`,
+      ),
     ),
   );
 }

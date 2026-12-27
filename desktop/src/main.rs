@@ -46,7 +46,7 @@ const HISTORY: [&str; 6] = [
 ];
 /// The same market through a second page of CoinGecko, for when the first one does not answer.
 const PRICE_TOO: &str = "https://api.coingecko.com/api/v3/coins/parano1d/tickers";
-const PRICE: &str = "https://api.coingecko.com/api/v3/simple/price?ids=parano1d&vs_currencies=usd&include_last_updated_at=true";
+const PRICE: &str = "https://api.coingecko.com/api/v3/simple/price?ids=parano1d&vs_currencies=usd,eur,gbp,jpy,cny,inr,ngn,zar,brl,aed&include_last_updated_at=true";
 const MEDIA: &str = "https://tradedata.parano1d.org/metadata";
 
 /// The person can switch the built-in node off, because it needs about 2 GB of memory. The choice is a small file beside its data.
@@ -238,7 +238,11 @@ async fn extra(net: &Net, price: &Price, c: &Value) -> Value {
             v["parano1d"]["usd"].as_f64().unwrap_or(0.0),
             v["parano1d"]["last_updated_at"].as_u64().unwrap_or(0) * 1000,
         );
+        // the same price in the other currencies that Settings offers
+        let mut rates = v["parano1d"].as_object().cloned().unwrap_or_default();
+        rates.retain(|k, r| k != "last_updated_at" && r.as_f64().is_some_and(|r| r > 0.0));
         if usd <= 0.0 {
+            rates.clear();
             // only this coin's own page, never an exchange that lists another coin with the same name
             let v = fetch(net, PRICE_TOO).await.unwrap_or(Value::Null);
             if let Some(t) = v["tickers"].as_array().and_then(|l| {
@@ -255,7 +259,7 @@ async fn extra(net: &Net, price: &Price, c: &Value) -> Value {
         }
         let good = usd > 0.0 && at > 0;
         if good {
-            p.1 = json!({ "usd": usd, "at": at });
+            p.1 = json!({ "usd": usd, "rates": rates, "at": at });
         }
         p.0 = Some(std::time::Instant::now() + Duration::from_secs(if good { 300 } else { 30 }));
     }

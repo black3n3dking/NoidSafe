@@ -64,6 +64,7 @@ const DEVICE = new Set([
   'book.demo',
   'theme',
   'dollars',
+  'unit',
   'addresses.full',
   'menu.narrow',
   'price',

@@ -29,7 +29,7 @@ const env = globalThis.process?.env ?? {}; // Cloudflare may have none
 
 const PRICE =
   env.NOIDSAFE_PRICE_URL ??
-  'https://api.coingecko.com/api/v3/simple/price?ids=parano1d&vs_currencies=usd&include_last_updated_at=true';
+  'https://api.coingecko.com/api/v3/simple/price?ids=parano1d&vs_currencies=usd,eur,gbp,jpy,cny,inr,ngn,zar,brl,aed&include_last_updated_at=true';
 
 const MEDIA = env.NOIDSAFE_MEDIA_URL ?? 'https://tradedata.parano1d.org';
 const EXPLORER = env.NOIDSAFE_EXPLORER_URL ?? 'https://noidexplorer.org/api/v1';
@@ -203,7 +203,9 @@ export function createGateway({
         .then((r) => r.json())
         .then(({ parano1d: p }) => {
           if (p.usd > 0 && Number.isFinite(p.usd) && Date.now() / 1000 - p.last_updated_at < 86_400) {
-            memory.price = { usd: p.usd, at: p.last_updated_at * 1000 };
+            const { last_updated_at: at, ...all } = p;
+            const rates = Object.fromEntries(Object.entries(all).filter(([, v]) => v > 0 && Number.isFinite(v)));
+            memory.price = { usd: p.usd, rates, at: at * 1000 };
             memory.gotAt = memory.triedAt;
           }
         })
