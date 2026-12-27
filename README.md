@@ -33,7 +33,7 @@ flowchart LR
 | **Guest and demo** | Look around without a wallet |
 | **Encrypted sync** | Your safes on every device |
 | **Pay without internet** | Scan each other's QR code, on phones or computers. [How](#pay-without-internet) |
-| **Own node** | In the Windows app, and in the larger Android app from 2.3.7 |
+| **Own node** | In the Windows app, and in the Android app with a node |
 
 ## Pay without internet
 
@@ -52,8 +52,8 @@ Until then it is a promise, not money. See [SECURITY.md](SECURITY.md#payments-wi
 | --- | --- |
 | Web | [app.noidsafe.com](https://app.noidsafe.com) |
 | Windows 10 and 11 | [Latest release](https://github.com/black3n3dking/NoidSafe/releases/latest) |
-| Android 9 and newer | [Latest release](https://github.com/black3n3dking/NoidSafe/releases/latest): `NoidSafe_<version>.apk` |
-| Android with node | The same, from 2.3.7: `NoidSafe_<version>_node.apk` |
+| Android 9 and newer | [Latest release](https://github.com/black3n3dking/NoidSafe/releases/latest): NoidSafe Lite, `NoidSafe-Lite_<version>.apk` |
+| Android with node | The same: `NoidSafe_<version>_node.apk`. Both apps fit on one phone, each with its own wallet |
 
 Check a download on [app.noidsafe.com/get](https://app.noidsafe.com/get), or compare its SHA-256 with [`downloads.js`](app/public/js/downloads.js).
 
@@ -63,7 +63,7 @@ Check a download on [app.noidsafe.com/get](https://app.noidsafe.com/get), or com
 | ------------------------ | ---------------------------------------------------------------------------------------------------- |
 | [`app`](app)             | Web app, its server, and the tests. No runtime dependencies                                          |
 | [`core`](core)           | Keys, transactions and signing, in Rust. Also compiled to WebAssembly                                |
-| [`desktop`](desktop)     | Windows app (Tauri) with the built-in node                                                           |
+| [`desktop`](desktop)     | Windows app (Tauri) with the built-in node. Also builds for macOS                                    |
 | [`android`](android)     | Android app: the same code packed inside, and its own way to the nodes                               |
 | [`contracts`](contracts) | Source of the guardian contract                                                                      |
 | [`hosting`](hosting)     | The website as a Cloudflare Worker, a Docker setup, and a check that a live site matches this source |

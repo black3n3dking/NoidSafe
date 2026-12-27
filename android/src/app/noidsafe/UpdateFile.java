@@ -13,7 +13,7 @@ import java.io.FileNotFoundException;
 
 /** Lets Android's own installer read the downloaded update. It knows this one file, and only whoever NoidSafe allows can read it. */
 public class UpdateFile extends ContentProvider {
-  static final Uri ADDRESS = Uri.parse("content://app.noidsafe.update/NoidSafe.apk");
+  static final Uri ADDRESS = Uri.parse("content://" + BuildInfo.APP + ".update/NoidSafe.apk");
 
   Uri address() {
     return ADDRESS;

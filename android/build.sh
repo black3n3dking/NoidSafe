@@ -2,17 +2,23 @@
 # Builds the Android app with the SDK's own tools. No Gradle needed.
 #   ./build.sh https://your-noidsafe-server        release (unsigned unless KEYSTORE, KEY_ALIAS and KEYSTORE_PASS are set)
 #   ./build.sh https://your-noidsafe-server debug  test build, which may also use a server without https
-# A last word `node` puts the Parano1d node inside. That app is called NoidSafe_node.apk, and everything else in it is the same.
+# That is NoidSafe Lite. A last word `node` makes the app with the Parano1d node inside. They have different ids, so both fit on one phone.
 set -euo pipefail
 cd "$(dirname "$0")"
 
 SERVER=${1:?server address}
 KIND=release
-NAME=NoidSafe
+NAME=NoidSafe-Lite
+TITLE='NoidSafe Lite'
+APP=app.noidsafe.lite
 for word in "${@:2}"; do
   case $word in
     release | debug) KIND=$word ;;
-    node) NAME=NoidSafe_node ;;
+    node)
+      NAME=NoidSafe_node
+      TITLE=NoidSafe
+      APP=app.noidsafe
+      ;;
     *) echo "Not understood: $word"; exit 1 ;;
   esac
 done
@@ -47,6 +53,8 @@ cat > "$OUT"/gen/app/noidsafe/BuildInfo.java <<EOF
 package app.noidsafe;
 
 final class BuildInfo {
+  static final String APP = "$APP";
+  static final boolean LITE = $([ $NAME = NoidSafe-Lite ] && echo true || echo false);
   static final String CSP = "$CSP";
   static final String RELEASES = "$RELEASES";
   static final boolean DEBUG = $([ "$KIND" = debug ] && echo true || echo false);
@@ -70,7 +78,15 @@ EOF
 # Pictures and texts, then the code, then everything in one file.
 "$TOOLS"/aapt2 compile --dir res -o "$OUT"/res.zip
 "$TOOLS"/aapt2 compile --dir "$OUT"/res -o "$OUT"/network.zip
-"$TOOLS"/aapt2 link -o "$OUT"/base.apk --java "$OUT"/gen -I "$JAR" --manifest AndroidManifest.xml "${DEBUG[@]}" "$OUT"/res.zip "$OUT"/network.zip
+OTHER=()
+if [ $NAME = NoidSafe-Lite ]; then
+  "$TOOLS"/aapt2 compile --dir res-lite -o "$OUT"/lite.zip
+  OTHER=(-R "$OUT"/lite.zip) # its own icon
+fi
+sed -e "s/android:label=\"NoidSafe\"/android:label=\"$TITLE\"/" -e "s/android:authorities=\"app.noidsafe/android:authorities=\"$APP/" \
+  AndroidManifest.xml > "$OUT"/AndroidManifest.xml
+"$TOOLS"/aapt2 link -o "$OUT"/base.apk --java "$OUT"/gen -I "$JAR" --manifest "$OUT"/AndroidManifest.xml --rename-manifest-package $APP \
+  "${DEBUG[@]}" "${OTHER[@]}" "$OUT"/res.zip "$OUT"/network.zip
 
 javac -Xlint:-options -source 11 -target 11 -classpath "$JAR" -d "$OUT"/classes \
   src/app/noidsafe/*.java "$OUT"/gen/app/noidsafe/*.java

@@ -7,6 +7,7 @@ desktop/gen/
 
 # The Parano1d node is downloaded and verified by desktop/get-node.sh
 desktop/bin/*.exe
+desktop/bin/parano1d-*-apple-darwin
 
 # People's sealed lists, and the node for hosting. Neither ever belongs in the code
 /app/data/

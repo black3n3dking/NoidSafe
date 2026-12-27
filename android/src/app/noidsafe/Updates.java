@@ -104,7 +104,6 @@ final class Updates {
 
   /** Goes on where the last try stopped, also after the app was closed. Our server first, and GitHub whenever that brings nothing. */
   private static void fetch(Context context, File file, String server) throws Exception {
-    String kind = Node.inside(context) ? "_node" : "";
     File part = null;
     boolean ours = !server.isEmpty();
     for (int idle = 0; ; ) {
@@ -113,13 +112,14 @@ final class Updates {
         if (part == null) {
           String version = latest();
           if (version.equals(versionOf(context, file))) return; // loaded before the app was closed
-          part = new File(context.getCacheDir(), "NoidSafe_" + version + kind + ".part");
+          String name = BuildInfo.LITE ? "NoidSafe-Lite_" + version : "NoidSafe_" + version + "_node";
+          part = new File(context.getCacheDir(), name + ".part");
           forgetOthers(context, part);
           before = part.length();
         }
-        String name = part.getName().replace(".part", ".apk");
-        String github = BuildInfo.RELEASES + "/download/v" + name.split("_|\\.apk")[1] + "/" + name;
-        resume(ours ? server + "/download/" + name + "/data" : github, part);
+        String apk = part.getName().replace(".part", ".apk");
+        String github = BuildInfo.RELEASES + "/download/v" + apk.split("_|\\.apk")[1] + "/" + apk;
+        resume(ours ? server + "/download/" + apk + "/data" : github, part);
         file.delete();
         if (!part.renameTo(file)) throw new Refused("No place.");
         return;

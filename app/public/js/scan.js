@@ -76,7 +76,7 @@ export async function scan(use, take, back, files = true) {
       e.name === 'NotFoundError'
         ? 'This device has no camera.'
         : desktop
-          ? 'Camera blocked. Scan again and choose Allow, or check Windows Settings.'
+          ? 'Camera blocked. Scan again and choose Allow, or check your system settings.'
           : 'NoidSafe may not use the camera. Allow it in your settings.';
     note.className = 'bad';
     video.hidden = true;

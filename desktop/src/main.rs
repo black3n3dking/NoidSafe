@@ -1,14 +1,15 @@
-//! NoidSafe for Windows: the web app in a window, a full Parano1d node inside, and signing on this computer.
+//! NoidSafe for Windows and macOS: the web app in a window, a full Parano1d node inside, and signing on this computer.
 //! Until the built-in node has caught up, blockchain reads go through public nodes. The key is decrypted by
 //! the app's own window, kept in this process while the wallet is open, and never sent anywhere.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+#[cfg(windows)]
 mod camera;
+mod system;
 mod update;
 use serde_json::{json, Value};
 use std::{
     net::TcpListener,
-    os::windows::{io::AsRawHandle, process::CommandExt},
-    process::{Child, Command, Stdio},
+    process::{Child, Stdio},
     sync::{
         atomic::{AtomicBool, AtomicU64, Ordering::Relaxed},
         Mutex,
@@ -352,11 +353,7 @@ fn open_help(page: &str) -> Result<(), String> {
         "docs" => "https://docs.parano1d.org/getting-started/wallet",
         _ => return Err("unknown page".into()),
     };
-    std::process::Command::new("rundll32.exe")
-        .args(["url.dll,FileProtocolHandler", address])
-        .spawn()
-        .map(|_| ())
-        .map_err(|e| e.to_string())
+    system::open(address)
 }
 
 /// Opens a transaction or an address on the public block explorer, in the person's own browser. Nothing else can be opened with it.
@@ -374,14 +371,10 @@ fn open_explorer(kind: &str, id: &str) -> Result<(), String> {
     if !known {
         return Err("unknown page".into());
     }
-    std::process::Command::new("rundll32.exe")
-        .args(["url.dll,FileProtocolHandler", &format!("https://noidexplorer.org/{kind}/{id}")])
-        .spawn()
-        .map(|_| ())
-        .map_err(|e| e.to_string())
+    system::open(&format!("https://noidexplorer.org/{kind}/{id}"))
 }
 
-/// While recovery words or a key are on screen, Windows leaves this window out of screenshots, recordings and remote viewing.
+/// While recovery words or a key are on screen, the system leaves this window out of screenshots, recordings and remote viewing.
 #[tauri::command]
 fn private_screen(on: bool, window: tauri::WebviewWindow) -> Result<(), String> {
     window.set_content_protected(on).map_err(|e| e.to_string())
@@ -459,18 +452,6 @@ async fn wallet_sign(
     .map_err(|e| e.to_string())?
 }
 
-/// If NoidSafe itself is ended abruptly, Windows closes the node with it. Only the node: a restart and an update start a program that
-/// has to stay when NoidSafe closes.
-fn close_with_us(node: &Child) {
-    let job = win32job::Job::create().ok().and_then(|j| {
-        let mut i = j.query_extended_limit_info().ok()?;
-        i.limit_kill_on_job_close();
-        j.set_extended_limit_info(&i).ok()?;
-        j.assign_process(node.as_raw_handle() as isize).ok()?;
-        Some(j)
-    });
-    std::mem::forget(job); // Windows closes it together with NoidSafe
-}
 fn free_port() -> u16 {
     TcpListener::bind("127.0.0.1:0").and_then(|l| l.local_addr()).map(|a| a.port()).unwrap_or(9601)
 }
@@ -501,9 +482,8 @@ fn start_node(app: &tauri::App) -> Node {
     let run = || -> Result<Child, Box<dyn std::error::Error>> {
         let dir = app.path().app_local_data_dir()?.join("node");
         std::fs::create_dir_all(&dir)?;
-        let exe = std::env::current_exe()?.with_file_name("parano1d.exe");
         let log = std::fs::File::create(dir.join("node.log"))?;
-        let child = Command::new(exe)
+        let child = system::node(&std::env::current_exe()?)
             .arg("--config")
             .arg(dir.join("parano1d.toml"))
             .arg("--data-dir")
@@ -512,9 +492,8 @@ fn start_node(app: &tauri::App) -> Node {
             .stdin(Stdio::null())
             .stdout(log.try_clone()?)
             .stderr(log)
-            .creation_flags(0x0800_0000 | 0x0000_4000)
-            .spawn()?; // no console window, gentle priority
-        close_with_us(&child);
+            .spawn()?;
+        system::close_with_us(&child);
         Ok(child)
     };
     let (child, note) = match run() {
@@ -610,6 +589,8 @@ fn main() {
             let node = start_node(app);
             app.manage(node);
             tauri::async_runtime::spawn(follow_node(app.handle().clone()));
+            // On a Mac the system asks by itself.
+            #[cfg(windows)]
             if let Some(window) = app.get_webview_window("main") {
                 camera::ask_natively(&window)?;
             }

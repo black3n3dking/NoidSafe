@@ -1,5 +1,6 @@
 // The person's own wallet: first run, recovery words, password, sending and receiving.
 import { emptyBook, tokenWorth } from './wallet.js';
+import { AHEAD, findAccounts } from './accounts.js';
 import {
   isSafesBackup,
   lockKey,
@@ -105,6 +106,14 @@ const units = (n) => {
   return (v / 1_000_000n).toLocaleString('en-US') + (part && `.${part}`);
 };
 
+/** What was typed, in the smallest parts of a token, or zero. */
+const unitsOf = (text) => {
+  const m = /^(\d{1,11})(?:\.(\d{1,6}))?$/.exec(text.trim().replace(/,/g, ''));
+  return m ? BigInt(m[1]) * 1_000_000n + BigInt((m[2] ?? '').padEnd(6, '0')) : 0n;
+};
+
+const noidIcon = (size) => h('img', { src: '/noid.svg', alt: '', width: size, height: size });
+
 const onEnter = (input, press) =>
   input.addEventListener('keydown', (e) => {
     if (e.key === 'Enter') {
@@ -136,6 +145,49 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
     b.accounts.push(...news.map(({ index, name, address }) => ({ index, address, name: String(name).slice(0, 40) })));
     book.write(b);
   };
+
+  /* The addresses to look at are worked out as soon as the wallet opens. Afterwards it gets ready to sign, and other questions wait. */
+  let ahead = [];
+  const workOut = async () => {
+    ahead = await Promise.all(Array.from({ length: 2 * AHEAD + 1 }, (_, i) => signer.address(i)));
+  };
+
+  let finding = null;
+  /** Looks for addresses of this wallet that are in use and not in the list yet. The wallet has to be unlocked. */
+  const find = () =>
+    (finding ??= (async () => {
+      const first = book.read().accounts.find((a) => a.index === 0)?.address;
+      const { found, complete } = await findAccounts({
+        gateway,
+        known: book.read().accounts.map((a) => a.index),
+        address: async (index) => {
+          if (ahead[0] === first && ahead[index]) return ahead[index];
+          const address = await signer.address(index);
+          if ((await signer.address(0)) !== first) throw new Error('Another wallet was opened.');
+          return address;
+        },
+      });
+
+      const own = book.read().accounts;
+      if (own.find((a) => a.index === 0)?.address !== first) throw new Error('Another wallet was opened.');
+      const news = found.filter((a) => !own.some((x) => x.index === a.index));
+      addAccounts(news.map((a) => ({ ...a, name: `Account ${a.index + 1}` })));
+      if (complete) store.write('accounts.found', true);
+      return { count: news.length, complete };
+    })().finally(() => {
+      finding = null;
+    }));
+
+  const foundText = (n) => `${n} more ${n === 1 ? 'account' : 'accounts'} added.`;
+
+  /** Once for each wallet, in the background. */
+  async function findOnce() {
+    if (store.read('accounts.found', false)) return;
+    const { count } = await find();
+    if (!count) return;
+    toast(foundText(count));
+    app.listChanged();
+  }
 
   const lists = myLists({
     store,
@@ -187,6 +239,7 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
 
   async function open(key) {
     await signer.open(key);
+    if (!store.read('accounts.found', false)) await workOut();
     store.drop('out');
     touch();
     await lists.open(key);
@@ -227,6 +280,7 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
           if (copy) renew(vault, copy, input.value);
           done = true;
           d.close();
+          findOnce().catch(() => {}); // tried again at the next unlock
           yes();
         },
         { kind: 'primary wide', problem, busy: 'Unlocking…' },
@@ -604,20 +658,13 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
     store.write('vault', await lockKey(key, pass, signer.stretch));
     store.drop('out');
     await signer.open(key);
-    const found = [
-      {
-        index: 0,
-        address: await signer.address(0),
-        name: store.wallets().length ? `Wallet ${store.wallets().length + 1}` : 'Account 1',
-      },
-    ];
-    if (!fresh)
-      for (let i = 1; i < 5; i++) {
-        const address = await signer.address(i);
-        if ((await gateway('getSlotsByOwner', [address]).catch(() => [])).length)
-          found.push({ index: i, address, name: `Account ${i + 1}` });
-      }
-    book.write({ ...emptyBook(), accounts: found, known: fresh ? { [found[0].address]: [] } : {} });
+    const first = {
+      index: 0,
+      address: await signer.address(0),
+      name: store.wallets().length ? `Wallet ${store.wallets().length + 1}` : 'Account 1',
+    };
+    book.write({ ...emptyBook(), accounts: [first], known: fresh ? { [first.address]: [] } : {} });
+    if (fresh) store.write('accounts.found', true);
     store.write('backedUp', !fresh);
     if (!fresh) store.write('words.checked', Date.now());
     await open(key);
@@ -1014,13 +1061,18 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
           } else {
             await Promise.race([lists.sync(), new Promise((r) => setTimeout(r, 15_000))]);
             await bringBack(saved.value, key);
+            // Last, so that names from other devices win. A slow network does not hold up the wallet.
+            const found = find().catch(() => {});
+            await Promise.race([found, new Promise((r) => setTimeout(r, 15_000))]);
           }
         } finally {
           key.fill(0);
         }
         const n = old ? 0 : mySafes().length;
+        const all = old ? 1 : book.read().accounts.length;
         words.value = '';
-        toast(n ? `Welcome back. ${n} ${n === 1 ? 'safe is' : 'safes are'} here too.` : 'Your wallet is ready.');
+        const here = [all > 1 && `${all} accounts`, n > 0 && `${n} ${n === 1 ? 'safe' : 'safes'}`].filter(Boolean);
+        toast(here.length ? `Your wallet is ready, with ${here.join(' and ')}.` : 'Your wallet is ready.');
         app.done();
       },
       { kind: 'primary wide', problem, busy: old ? 'Saving…' : 'Importing…' },
@@ -1392,7 +1444,7 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
     scan((text) => {
       const found = readRequest(text);
       if (!found) return false;
-      send(people, found);
+      send(people, { scanned: found });
     }, takePayment);
 
   async function receive() {
@@ -1463,11 +1515,16 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
       false,
     );
 
-  function send(people, scanned = null) {
+  /** Sends NOID or a token. `asset` is the token to start with. */
+  function send(people, { scanned = null, asset = '' } = {}) {
     const net = app.net();
+    const { active } = app.status();
     const problem = problemLine();
-    const d = { to: '', amount: '' };
+    const d = { to: '', amount: '', units: 0n };
     let asked = null; // the request that was scanned
+
+    let token = null; // or NOID
+    const label = () => (!token ? 'NOID' : token.symbol ? tokenName(token) : 'tokens');
 
     const field = h('input', {
       placeholder: 'o1… or choose from your address book',
@@ -1475,23 +1532,67 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
       autocomplete: 'off',
       autocapitalize: 'none',
     });
-    const to = suggest(field, people);
+    const safes = new Map();
+    const isSafe = (address) => {
+      if (!safes.has(address)) safes.set(address, app.isSafe(address));
+      return safes.get(address);
+    };
+    const to = suggest(field, people, (address) => !token || !isSafe(address));
     const named = pickedName(field, people);
 
     const value = h('input', { inputmode: 'decimal', placeholder: '0', autocomplete: 'off' });
+    const unit = h('span', {});
     const worth = h('small', { class: 'usd num' });
+    const have = h('span', { class: 'hint' });
+    const caution = h('p', { class: 'hint' }, 'Never send tokens to a safe.');
+    const assets = h('div', { class: 'field' });
 
     const showWorth = () => {
-      const v = parseMoney(value.value);
+      const v = token ? tokenWorth(unitsOf(value.value), token.price) : parseMoney(value.value);
       worth.textContent = v ? usdText(v) : '';
     };
 
     let max = false;
+    const fillAmount = (text) => {
+      value.value = text.replace(/,/g, '');
+      showWorth();
+    };
     value.addEventListener('input', () => {
       max = false;
       problem.textContent = '';
       showWorth();
     });
+
+    /** Only shown when there is something to choose. */
+    function drawAssets() {
+      const list = app.demo() ? [] : tokensOf(active);
+      token = list.find((t) => t.asset === asset) ?? null;
+      unit.textContent = label();
+      have.textContent = `You have ${token ? units(token.units) : haveText()}`;
+      caution.hidden = !token;
+      showWorth();
+
+      assets.hidden = !list.length;
+      const items = [
+        { value: '', label: 'NOID', note: money(app.status().balance), picture: noidIcon },
+        ...list.map((t) => ({
+          value: t.asset,
+          label: tokenName(t),
+          note: `${units(t.units)} · ${short(t.asset)}`, // names can be copied
+          picture: (size) => tokenIcon(t, size),
+        })),
+      ];
+      assets.replaceChildren(h('label', {}, 'Asset', choose(items, token?.asset ?? '', chooseAsset)));
+    }
+
+    function chooseAsset(next) {
+      if (next === asset) return;
+      asset = next;
+      max = false;
+      value.value = problem.textContent = '';
+      drawAssets();
+      assets.querySelector('button').focus();
+    }
 
     const fill = (found) => {
       asked = found;
@@ -1499,8 +1600,9 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
       field.dispatchEvent(new Event('input'));
       if (!found.amount) return;
       max = false;
-      value.value = money(found.amount).replace(/,/g, '');
-      showWorth();
+      asset = ''; // a request is for NOID
+      drawAssets();
+      fillAmount(money(found.amount));
     };
     field.addEventListener('input', () => {
       problem.textContent = '';
@@ -1522,8 +1624,9 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
 
     const first = () =>
       openDialog(
-        'Send NOID',
+        'Send',
         [
+          assets,
           h('label', {}, 'To', to, named),
           canScan() &&
             !app.demo() &&
@@ -1532,21 +1635,21 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
               { class: 'buttons' },
               h('button', { type: 'button', class: 'small', onclick: look }, icon('scan'), 'Scan QR code'),
             ),
-          h('label', {}, 'Amount', h('span', { class: 'suffix' }, value, 'NOID'), worth),
+          h('label', {}, 'Amount', h('span', { class: 'suffix' }, value, unit), worth),
           h(
             'div',
             { class: 'title-row' },
-            h('span', { class: 'hint' }, `You have ${haveText()}`),
+            have,
             button(
               'Max',
               () => {
-                max = true;
-                value.value = money(app.status().balance).replace(/,/g, '');
-                showWorth();
+                max = !token;
+                fillAmount(token ? units(token.units) : money(app.status().balance));
               },
               'small',
             ),
           ),
+          caution,
           problem,
         ],
         button('Cancel', closeDialog),
@@ -1555,9 +1658,11 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
 
     async function next() {
       d.to = to.value.trim();
+      d.token = token;
       d.amount = max ? 'max' : parseMoney(value.value);
       if (!isAddress(d.to)) throw new Error('Check the recipient. A Parano1d address starts with o1.');
-      if (d.to === app.status().active) throw new Error('That is your own address.');
+      if (d.to === active) throw new Error('That is your own address.');
+      if (token) return nextToken();
       if (!d.amount) throw new Error('Enter an amount, for example 6 or 6.5.');
       if (onItsWay() && (d.amount === 'max' ? !app.status().balance : d.amount > app.status().balance))
         throw new Error('Your last payment is still being confirmed. Try again in about a minute.');
@@ -1565,6 +1670,15 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
         if (!e.offline || app.demo()) throw e;
       });
       return seen ? review(seen) : goOffline();
+    }
+
+    async function nextToken() {
+      d.units = unitsOf(value.value);
+      if (!d.units) throw new Error('Enter an amount, for example 6 or 6.5.');
+      if (d.units > BigInt(token.units)) throw new Error(`You have ${units(token.units)} ${label()}.`);
+      if (isSafe(d.to)) throw new Error('That is a safe. Tokens sent there would be lost.');
+      const seen = await net.rpc('walletPreviewToken', [token.asset, String(d.units), d.to]);
+      await review({ ...seen, fee: seen.fee_micronoid });
     }
 
     /** Without internet the payment is signed here and handed over as a file. Nothing is signed before the person presses Sign. */
@@ -1579,11 +1693,12 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
     async function review(seen, offline = false) {
       await app.ensureOpen();
       problem.textContent = '';
+      const price = d.token && tokenWorth(d.units, d.token.price);
       openDialog(
         'Review',
         [
-          h('p', { class: 'headline num' }, `Send ${noid(seen.amount, 6)}`),
-          usd(seen.amount),
+          h('p', { class: 'headline num' }, `Send ${d.token ? `${units(d.units)} ${label()}` : noid(seen.amount, 6)}`),
+          d.token ? price > 0 && usd(price) : usd(seen.amount),
           h(
             'div',
             { class: 'person boxed' },
@@ -1591,9 +1706,13 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
             h('span', {}, h('strong', {}, app.nameOf(d.to)), h('small', { class: 'mono wrap' }, d.to)),
           ),
           app.nameNote(d.to),
-          rows([['Network fee', noid(seen.fee, 6)], offline && ['Valid until', clock(seen.until)]]),
+          rows([
+            d.token && ['Token', h('span', { class: 'mono' }, short(d.token.asset))],
+            ['Network fee', noid(seen.fee, 6)],
+            offline && ['Valid until', clock(seen.until)],
+          ]),
           offline && h('p', { class: 'notice' }, icon('clock'), h('span', {}, 'Offline. Sign, then let them scan it.')),
-          h('p', { class: 'hint' }, 'No undo.'),
+          h('p', { class: 'hint' }, d.token ? 'Names can be copied. Check the token’s code. No undo.' : 'No undo.'),
           problem,
         ],
         button('Back', first),
@@ -1606,7 +1725,8 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
               await app.route();
               return;
             }
-            await net.pay(seen);
+            if (d.token) await net.rpc('walletPayToken', [seen.txid]);
+            else await net.pay(seen);
             closeDialog();
             toast(app.demo() ? 'Sent.' : 'Sent. It is confirmed in about a minute.');
             await app.route();
@@ -1616,9 +1736,16 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
       );
     }
 
+    drawAssets();
     if (scanned) fill(scanned);
     first();
     to.focus();
+    // Whoever is quicker than the first list of tokens still gets to choose.
+    if (!app.demo() && !store.read(`tokens.${active}`, null))
+      loadTokens(active).then(
+        () => assets.isConnected && drawAssets(),
+        () => {},
+      );
   }
 
   /** Few people expect that a payment works without internet, so the wallet says it and shows how. */
@@ -1726,6 +1853,13 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
   const tokensOf = (address) => store.read(`tokens.${address}`, []) ?? [];
   const worthOf = (list) => list.reduce((n, t) => n + (tokenWorth(t.units, t.price) ?? 0), 0);
 
+  /** Asks the network, and remembers the answer for the next time. */
+  async function loadTokens(address) {
+    const list = await app.net().rpc('walletTokens');
+    store.write(`tokens.${address}`, list);
+    return list;
+  }
+
   const askedTokens = new Map();
 
   /** Below the balance, when there is more than NOID. The page is drawn often, so tokens are asked for once a minute. */
@@ -1739,13 +1873,8 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
     draw(tokensOf(address));
     if (Date.now() - (askedTokens.get(address) ?? 0) < 60_000) return line;
     askedTokens.set(address, Date.now());
-    app
-      .net()
-      .rpc('walletTokens')
-      .then((list) => {
-        store.write(`tokens.${address}`, list);
-        draw(list);
-      })
+    loadTokens(address)
+      .then(draw)
       .catch(() => {});
     return line;
   }
@@ -1786,7 +1915,7 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
           ['Asset', 'Price', 'Balance', ''].map((x) => h('span', {}, x)),
         ),
         line({
-          picture: (size) => h('img', { src: '/noid.svg', alt: '', width: size, height: size }),
+          picture: noidIcon,
           name: 'NOID',
           about: 'Parano1d',
           balance: money(total),
@@ -1802,7 +1931,7 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
             balance: units(t.units),
             price: value(tokenWorth(1_000_000, t.price)),
             worth: value(tokenWorth(t.units, t.price)),
-            send: () => sendToken(t),
+            send: () => send(people, { asset: t.asset }),
             asset: t.asset,
           }),
         ),
@@ -1813,11 +1942,8 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
     draw(before);
     if (!before) note.replaceChildren(waiting('Loading tokens…'));
     if (!demo)
-      app
-        .net()
-        .rpc('walletTokens')
+      loadTokens(s.active)
         .then((list) => {
-          store.write(at, list);
           draw(list);
           note.textContent = list.length ? '' : 'Parano1d tokens you receive appear here.';
         })
@@ -1851,85 +1977,6 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
       button('Receive', receive),
       button('Send', a.send, 'primary'),
     );
-  }
-
-  function sendToken(t) {
-    const net = app.net();
-    const problem = problemLine();
-    const label = t.symbol ? tokenName(t) : 'tokens';
-    const to = h('input', { placeholder: 'o1…', spellcheck: 'false', autocomplete: 'off', autocapitalize: 'none' });
-    const value = h('input', { inputmode: 'decimal', placeholder: '0', autocomplete: 'off' });
-
-    const first = () =>
-      openDialog(
-        `Send ${label}`,
-        [
-          h('label', {}, 'To', to),
-          h('label', {}, 'Amount', h('span', { class: 'suffix' }, value, label)),
-          h(
-            'div',
-            { class: 'title-row' },
-            h('span', { class: 'hint' }, `You have ${units(t.units)}`),
-            button(
-              'Max',
-              () => {
-                value.value = units(t.units).replace(/,/g, '');
-              },
-              'small',
-            ),
-          ),
-          h('p', { class: 'hint' }, 'Never send tokens to a safe.'),
-          problem,
-        ],
-        button('Cancel', closeDialog),
-        action('Next', next, { kind: 'primary', problem, busy: 'Checking…' }),
-      );
-
-    async function next() {
-      const m = /^(\d{1,11})(?:\.(\d{1,6}))?$/.exec(value.value.trim().replace(/,/g, ''));
-      const n = m ? BigInt(m[1]) * 1_000_000n + BigInt((m[2] ?? '').padEnd(6, '0')) : 0n;
-      const who = to.value.trim();
-
-      if (!n) throw new Error('Enter an amount, for example 6 or 6.5.');
-      if (n > BigInt(t.units)) throw new Error(`You have ${units(t.units)} ${label}.`);
-      if (!isAddress(who)) throw new Error('Check the recipient. A Parano1d address starts with o1.');
-      if (who === app.status().active) throw new Error('That is your own address.');
-      if (app.isSafe(who)) throw new Error('That is a safe. Tokens sent there would be lost.');
-      const seen = await net.rpc('walletPreviewToken', [t.asset, String(n), who]);
-      await app.ensureOpen();
-      openDialog(
-        'Review',
-        [
-          h('p', { class: 'headline num' }, `Send ${units(n)} ${label}`),
-          h(
-            'div',
-            { class: 'person boxed' },
-            avatar(who, 36),
-            h('span', {}, h('strong', {}, app.nameOf(who)), h('small', { class: 'mono wrap' }, who)),
-          ),
-          rows([
-            ['Token', h('span', { class: 'mono' }, short(t.asset))],
-            ['Network fee', noid(seen.fee_micronoid, 6)],
-          ]),
-          h('p', { class: 'hint' }, 'Names can be copied. Check the code. No undo.'),
-          problem,
-        ],
-        button('Back', first),
-        action(
-          'Send',
-          async () => {
-            await net.rpc('walletPayToken', [seen.txid]);
-            closeDialog();
-            toast('Sent. It is confirmed in about a minute.');
-            await app.route();
-          },
-          { kind: 'primary', problem, busy: 'Sending…' },
-        ),
-      );
-    }
-
-    first();
-    to.focus();
   }
 
   /* Blocks come every half a minute on average, and now and then after three. */
@@ -2164,6 +2211,47 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
     openDialog('Rename account', [h('label', {}, 'Name', typed), problem], button('Cancel', closeDialog), save);
   }
 
+  /** The next address of the same recovery phrase. It is used from then on, until the person switches back. */
+  function addAccount() {
+    if (!exists() || loggedOut()) return app.go('welcome');
+    const next = () => Math.max(...book.read().accounts.map((a) => a.index)) + 1;
+    const name = h('input', { value: `Account ${next() + 1}`, maxlength: '40', autocomplete: 'off' });
+    const problem = problemLine();
+    const add = action(
+      'Add account',
+      async () => {
+        const typed = name.value.trim();
+        if (!typed) throw new Error('Enter a name.');
+        await ensureOpen();
+        const index = next();
+        const address = await signer.address(index);
+
+        const now = book.read();
+        now.accounts.push({ index, address, name: typed });
+        now.known[address] = [];
+        now.active = now.accounts.length - 1;
+        book.write(now);
+        closeDialog();
+        toast(`${typed} added.`);
+        await app.route();
+      },
+      { kind: 'primary', problem, busy: 'Adding…' },
+    );
+
+    onEnter(name, () => add);
+    openDialog(
+      'Add account',
+      [
+        h('label', {}, 'Name', name),
+        h('p', { class: 'hint' }, 'A new address in this wallet. Same recovery phrase.'),
+        problem,
+      ],
+      button('Cancel', closeDialog),
+      add,
+    );
+    name.select();
+  }
+
   /** Without a wallet, or with it locked, the pages are the same but show nothing of its owner. */
   function settingsParts(setting, open) {
     const b = open ? book.read() : emptyBook();
@@ -2198,23 +2286,19 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
         h(
           'div',
           { class: 'buttons' },
-          action(
-            'Add account',
-            async () => {
-              await ensureOpen();
-
-              const now = book.read();
-              const index = Math.max(...now.accounts.map((a) => a.index)) + 1;
-              const address = await signer.address(index);
-
-              now.accounts.push({ index, address, name: `Account ${index + 1}` });
-              now.known[address] = [];
-              book.write(now);
-              toast('Account added.');
-              await app.route();
-            },
-            { lead: 'plus' },
-          ),
+          h('button', { type: 'button', onclick: addAccount }, icon('plus'), 'Add account'),
+          open &&
+            action(
+              'Find accounts',
+              async () => {
+                await ensureOpen();
+                const { count, complete } = await find();
+                if (!complete && !count) throw new Error('Not everything could be checked. Try again in a minute.');
+                toast(count ? foundText(count) : 'No other accounts with money.');
+                await app.route();
+              },
+              { busy: 'Looking…' },
+            ),
         ),
       ),
       setting(
@@ -2332,6 +2416,7 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
     transactionsPage,
     scanAddress,
     settingsParts,
+    addAccount,
     tasks,
     lists,
     addBackup,

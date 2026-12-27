@@ -24,7 +24,13 @@ export const HEADERS = {
   'permissions-policy': 'camera=(self), microphone=(), geolocation=(), payment=(), usb=()',
 };
 
-export const APPS = ['http://tauri.localhost', 'https://tauri.localhost', 'https://noidsafe.app.internal']; // the Windows and Android apps
+/** The Windows, Mac and Android apps. */
+export const APPS = [
+  'http://tauri.localhost',
+  'https://tauri.localhost',
+  'tauri://localhost',
+  'https://noidsafe.app.internal',
+];
 
 export const MAX_CALLS = 64;
 export const MAX_RPC = 2 << 20;

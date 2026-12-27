@@ -7,7 +7,7 @@ import { action, backTitle, card, copyButton, h, icon } from './ui.js';
 
 const APPS = [
   { id: 'windows', name: 'Windows', text: 'With its own node.', note: 'Windows 10 and 11' },
-  { id: 'android', name: 'Android', text: 'Small and fast.', note: 'Android 9 and newer' },
+  { id: 'android', name: 'Android Lite', text: 'Small and fast.', note: 'Android 9 and newer' },
   {
     id: 'androidNode',
     name: 'Android with node',

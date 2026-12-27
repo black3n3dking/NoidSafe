@@ -40,18 +40,18 @@ The workflow cannot build the node of the Android app yet, so for now the apps a
    android/build.sh https://your-server node
    ```
 
-3. Name the Android apps `NoidSafe_<version>.apk` and `NoidSafe_<version>_node.apk`. Sign the Windows app for updates, and both Android apps with the same key.
+3. Name the Android apps `NoidSafe-Lite_<version>.apk` and `NoidSafe_<version>_node.apk`. They are two apps with their own ids, so that both fit on one phone. Sign the Windows app for updates, and both Android apps with the same key.
 
    ```sh
    cd desktop && npx tauri signer sign -f update.key NoidSafe_<version>_x64-setup.exe
-   java -jar "$ANDROID_HOME/build-tools/36.0.0/lib/apksigner.jar" sign --ks noidsafe.keystore --ks-key-alias noidsafe NoidSafe_<version>.apk
+   java -jar "$ANDROID_HOME/build-tools/36.0.0/lib/apksigner.jar" sign --ks noidsafe.keystore --ks-key-alias noidsafe NoidSafe-Lite_<version>.apk
    ```
 
 4. Try the files. Then record the fingerprints, with the `.sig` file beside the Windows app. This also writes `latest.json`:
 
    ```sh
    node scripts/release.mjs owner/repository \
-     windows=NoidSafe_<version>_x64-setup.exe android=NoidSafe_<version>.apk \
+     windows=NoidSafe_<version>_x64-setup.exe android=NoidSafe-Lite_<version>.apk \
      androidNode=NoidSafe_<version>_node.apk
    ```
 
@@ -59,6 +59,17 @@ The workflow cannot build the node of the Android app yet, so for now the apps a
 6. Commit `downloads.js`. The website offers the new version after the next deployment.
 
 The name of a file is part of its link, so files must not be renamed.
+
+## For a Mac
+
+There is no Mac app to download yet. The **Mac** workflow on GitHub builds one for Apple chips and one for Intel, starts the first, and keeps both for a week. Nothing is published. On a Mac of your own:
+
+```sh
+desktop/get-node.sh parano1d-core-v2.1.0-macos-aarch64.tar.gz
+cd desktop && npm ci && SERVER=https://your-server ./build.sh --target aarch64-apple-darwin
+```
+
+Without a certificate from Apple, macOS warns before it opens the app the first time. With one, set `APPLE_SIGNING_IDENTITY`, `APPLE_ID`, `APPLE_PASSWORD` and `APPLE_TEAM_ID`, and the build is signed and checked by Apple.
 
 ## With the workflow
 
@@ -71,7 +82,7 @@ This works once the workflow can build the node.
 
    ```sh
    node scripts/release.mjs owner/repository \
-     windows=NoidSafe_<version>_x64-setup.exe android=NoidSafe_<version>.apk \
+     windows=NoidSafe_<version>_x64-setup.exe android=NoidSafe-Lite_<version>.apk \
      androidNode=NoidSafe_<version>_node.apk
    ```
 
@@ -82,7 +93,7 @@ This works once the workflow can build the node.
 This proves that the workflow built a file from the main branch, and that it was not changed since. It works for releases that the workflow made.
 
 ```sh
-gh attestation verify NoidSafe_<version>.apk --repo black3n3dking/NoidSafe \
+gh attestation verify NoidSafe-Lite_<version>.apk --repo black3n3dking/NoidSafe \
   --signer-workflow black3n3dking/NoidSafe/.github/workflows/release.yml --source-ref refs/heads/main
 ```
 

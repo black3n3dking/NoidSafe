@@ -107,10 +107,14 @@ const TOPICS = [
         'Yes, from your wallet. They open Receive, you scan their code and sign, and they scan yours. One of you must go online within about an hour.',
       ],
       ['Is an offline payment safe to accept?', 'Only once confirmed. Until then it can be spent elsewhere.'],
+      [
+        'Can I have several accounts?',
+        'Yes. Open the wallet menu and choose Add account. One recovery phrase brings them all back.',
+      ],
       ['Why is my payment pending?', 'It takes a minute or two.'],
       [
         'Can I run my own node?',
-        'Yes. Windows: built in. Android: in the larger app. Choose it in Settings, Network. The phone needs 4 GB of memory.',
+        'Yes. Windows: built in. Android: in the app with a node. Choose it in Settings, Network. The phone needs 4 GB of memory.',
       ],
       ['Where can I check a payment?', 'Open it, then View on explorer.'],
       [

@@ -435,6 +435,11 @@ main:focus-visible {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.select > span > :is(img, .token) {
+  display: inline-flex;
+  vertical-align: middle;
+  margin-right: 0.5rem;
+}
 .select > .icon {
   transition: transform 0.15s;
 }

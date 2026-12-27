@@ -34,8 +34,8 @@ jobs:
           package-manager-cache: false
       - name: Get the official Parano1d node and check it
         run: |
-          curl -fsSLo node.zip https://github.com/ignotusnemo/parano1d/releases/download/v2.1.0/parano1d-core-v2.1.0-windows-x86_64.zip
-          desktop/get-node.sh "$PWD/node.zip"
+          curl -fsSLO https://github.com/ignotusnemo/parano1d/releases/download/v2.1.0/parano1d-core-v2.1.0-windows-x86_64.zip
+          desktop/get-node.sh "$PWD/parano1d-core-v2.1.0-windows-x86_64.zip"
       - name: Build
         working-directory: desktop
         run: |
@@ -89,7 +89,7 @@ jobs:
           trap 'rm -f "$KEYSTORE"' EXIT
           base64 -d <<< "$KEYSTORE_BASE64" > "$KEYSTORE"
           android/build.sh "$SERVER"
-          cp android/build/release/NoidSafe.apk "out/NoidSafe_$(node scripts/version.mjs).apk"
+          cp android/build/release/NoidSafe-Lite.apk "out/NoidSafe-Lite_$(node scripts/version.mjs).apk"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: android
@@ -120,7 +120,7 @@ jobs:
             echo "::error::Version $version has a release, a draft or a tag already."
             exit 1
           fi
-          node scripts/release.mjs "$GITHUB_REPOSITORY" windows="apps/NoidSafe_${version}_x64-setup.exe" android="apps/NoidSafe_$version.apk"
+          node scripts/release.mjs "$GITHUB_REPOSITORY" windows="apps/NoidSafe_${version}_x64-setup.exe" android="apps/NoidSafe-Lite_$version.apk"
       - name: Sign a proof that these files were built here, from this source
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:

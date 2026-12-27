@@ -8,7 +8,8 @@ let closeOpen = () => {}; // only one list is open at a time
 /** For when the page behind an open list goes away. */
 export const closeList = () => closeOpen();
 
-/** Shows `items` under `anchor`, or above it when there is no room below. Each item is { value, label, note, face }. */
+/** Shows `items` under `anchor`, or above it when there is no room below. Each item is { value, label, note, face },
+ *  or has a `picture` of its own in place of the face that belongs to an address. */
 function openList(anchor, items, { picked, onpick, onclose = () => {} }) {
   closeOpen();
 
@@ -17,8 +18,13 @@ function openList(anchor, items, { picked, onpick, onclose = () => {} }) {
     h(
       'div',
       { role: 'option', id: `${id}-${i}`, 'aria-selected': String(item.value === picked) },
-      item.face && avatar(item.face, 26),
-      h('span', { class: 'two' }, h('strong', {}, item.label), item.note && h('small', { class: 'mono' }, item.note)),
+      item.picture ? item.picture(26) : item.face && avatar(item.face, 26),
+      h(
+        'span',
+        { class: 'two' },
+        h('strong', {}, item.label),
+        item.note && h('small', { class: item.picture ? 'num' : 'mono' }, item.note),
+      ),
       item.value === picked && icon('check'),
     ),
   );
@@ -94,14 +100,13 @@ function openList(anchor, items, { picked, onpick, onclose = () => {} }) {
   return { mark, pick, close, current: () => at };
 }
 
-/** A field that opens a list. `options` are [value, label, address], where the address is for people and may be left out. */
+/** A field that opens a list. `options` are [value, label, address], where the address is for people and may be left out, or whole items. */
 export function choose(options, value, onchange) {
-  const items = options.map(([v, label, address]) => ({
-    value: String(v),
-    label,
-    note: address && short(address),
-    face: address,
-  }));
+  const items = options.map((option) => {
+    if (!Array.isArray(option)) return option;
+    const [v, label, address] = option;
+    return { value: String(v), label, note: address && short(address), face: address };
+  });
   let picked = String(value);
   let list = null;
   let typed = '';
@@ -117,7 +122,8 @@ export function choose(options, value, onchange) {
   const where = () => items.findIndex((x) => x.value === picked);
 
   const show = () => {
-    face.textContent = (items[where()] ?? items[0]).label;
+    const { label, picture } = items[where()] ?? items[0];
+    face.replaceChildren(...(picture ? [picture(22), label] : [label]));
   };
 
   function open() {
@@ -178,8 +184,8 @@ export function pickedName(input, people) {
   return line;
 }
 
-/** Suggests saved people under an address field. `people` are [address, name, remark]. */
-export function suggest(input, people) {
+/** Suggests saved people under an address field. `people` are [address, name, remark], and `fits` may leave some out. */
+export function suggest(input, people, fits = () => true) {
   let list = null;
   for (const [k, v] of [
     ['role', 'combobox'],
@@ -191,7 +197,7 @@ export function suggest(input, people) {
   function look() {
     const text = input.value.trim().toLowerCase();
     const found = people
-      .filter(([a, n]) => a !== input.value.trim() && (n.toLowerCase().includes(text) || a.startsWith(text)))
+      .filter(([a, n]) => a !== input.value.trim() && (n.toLowerCase().includes(text) || a.startsWith(text)) && fits(a))
       .slice(0, 50)
       .map(([a, n, remark]) => ({ value: a, label: n, note: short(a) + (remark ? ` · ${remark}` : ''), face: a }));
 

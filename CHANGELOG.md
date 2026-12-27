@@ -1,5 +1,19 @@
 # Changelog
 
+## 2.5.4 (27 December 2026)
+
+### Added
+
+- Importing a wallet brings all its addresses that hold NOID or tokens, also those made in the official Parano1d wallet. Wallets that are here already are searched once at the next unlock, and Settings, Accounts has “Find accounts”.
+- “Add account” in the wallet menu makes another address of the same recovery phrase.
+- Send can choose between NOID and the tokens of the account.
+- The desktop app can be built for macOS. It has not been released yet.
+
+### Changed
+
+- The two Android apps no longer replace each other. The light one is now NoidSafe Lite, an app of its own. The one with a node keeps its place and its updates.
+- If you have the light app from 2.5.2 or before, it cannot update to NoidSafe Lite. Either install the app with a node over it, which keeps your wallet, or install NoidSafe Lite and import your recovery phrase.
+
 ## 2.5.3 (27 December 2026)
 
 ### Changed

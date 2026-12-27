@@ -8,6 +8,7 @@ import {
   alone,
   copyText,
   desktop,
+  mac,
   askLists,
   checkHeight,
   gateway,
@@ -536,6 +537,7 @@ function topbar() {
             h('span', { class: 'two' }, h('strong', {}, nameOf(a.address)), h('small', {}, short(a.address))),
           ),
         ),
+        !demo && menuButton('plus', 'Add account', mine.addAccount),
         h('hr'),
         demo
           ? [
@@ -1174,13 +1176,13 @@ function connectionSetting() {
         otherApp && [
           'other',
           'My own node',
-          'Runs on this phone, in the larger app.',
+          'Runs on this phone, in the app with a node.',
           null,
           () =>
             h(
               'div',
               { class: 'stack under' },
-              h('p', { class: 'muted' }, 'Your wallet stays when you change.'),
+              h('p', { class: 'muted' }, 'A second app beside this one. Import your recovery phrase there.'),
               h('div', { class: 'buttons' }, h('a', { class: 'button', href: otherApp }, icon('download'), 'Get it')),
             ),
         ],
@@ -4008,7 +4010,7 @@ setInterval(followPrice, 60_000); // the app or server behind it asks the price 
 followPrice();
 
 /* ---------- start ---------- */
-if (desktop) windowFrame(nodeStatus);
+if (desktop && !mac) windowFrame(nodeStatus); // a Mac draws its own
 followLinks();
 window.addEventListener('moved', () => {
   if ($('dialog').open) closeDialog();

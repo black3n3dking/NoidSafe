@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Builds the Windows installer. Paths of this computer are left out, so the program says nothing about who built it.
+# Builds the Windows installer, or on a Mac the disk image:   ./build.sh --target aarch64-apple-darwin   (or x86_64-apple-darwin)
+# Paths of this computer are left out, so the program says nothing about who built it.
 set -euo pipefail
 cd "$(dirname "$0")"
 native() {
@@ -28,4 +29,8 @@ fi
 }
 touch src/main.rs # the web app is built into the program, so a change there needs a new one
 npx tauri build --config '{"build":{"frontendDist":"target/public"}}' "$@"
+if [ "$(uname)" = Darwin ]; then
+  shasum -a 256 target/*/release/bundle/dmg/*.dmg
+  exit
+fi
 cd target/release/bundle/nsis && sha256sum ./*_"$(node -p "require('../../../../tauri.conf.json').version")"_*.exe

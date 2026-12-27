@@ -23,11 +23,12 @@ test('what is recorded is complete', () => {
     assert.match(REPOSITORY, /^[\w.-]+\/[\w.-]+$/);
     assert.match(file.version, /^\d+\.\d\.\d$/);
     assert.match(file.file, /^[\w.-]+$/);
-    assert.ok(
-      file.file.endsWith(
-        { windows: '_x64-setup.exe', android: `_${file.version}.apk`, androidNode: `_${file.version}_node.apk` }[id],
-      ),
-    );
+    const names = {
+      windows: [`NoidSafe_${file.version}_x64-setup.exe`],
+      android: [`NoidSafe-Lite_${file.version}.apk`, `NoidSafe_${file.version}.apk`], // the second one until 2.5.2
+      androidNode: [`NoidSafe_${file.version}_node.apk`],
+    };
+    assert.ok(names[id].includes(file.file), file.file);
     assert.match(file.sha256, /^[0-9a-f]{64}$/);
     assert.ok(file.size > 100_000);
   }

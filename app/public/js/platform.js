@@ -6,7 +6,8 @@ import { either, nodeTransport, remoteProver, withBackup } from './network.js';
 import { workerSigner } from './signer.js';
 
 const native = globalThis.__TAURI__?.core;
-export const desktop = !!native;
+export const desktop = !!native; // the app for Windows or macOS
+export const mac = desktop && /Mac/.test(navigator.userAgent);
 /** The Android app hands these to the phone itself, because its web view does not offer them. */
 const phone = globalThis.NoidSafeApp;
 export const copyText = (text) => (phone ? phone.copy(text) : navigator.clipboard.writeText(text));
@@ -223,25 +224,28 @@ if (phone) globalThis.noidSafeAnswer = (id, status, text) => open.get(id)?.(stat
 /** Our server passes updates on, often much faster than the original source. Not for whoever does without our server. The signature decides, not the way. */
 const near = () => (remote ? SERVER : '');
 
-/** What the installed apps do outside the page to update themselves. The website is always the newest version. */
-export const updater = desktop
-  ? {
-      check: () => native.invoke('update_check'),
-      start: () => native.invoke('update_start', { server: near() }),
-      state: () => native.invoke('update_state'),
-      install: () =>
-        native.invoke('update_install').catch((e) => {
-          throw new Error(String(e));
-        }),
-    }
-  : phone
+/** What the installed apps do outside the page to update themselves. The website is always the newest version,
+ *  and there is no Mac app to update to yet. */
+export const updater = mac
+  ? null
+  : desktop
     ? {
-        check: async () => (await askPhone((id) => phone.latest(id))).text(),
-        start: async () => phone.updateStart(near()),
-        state: async () => JSON.parse(phone.updateState()),
-        install: async () => phone.updateInstall(),
+        check: () => native.invoke('update_check'),
+        start: () => native.invoke('update_start', { server: near() }),
+        state: () => native.invoke('update_state'),
+        install: () =>
+          native.invoke('update_install').catch((e) => {
+            throw new Error(String(e));
+          }),
       }
-    : null;
+    : phone
+      ? {
+          check: async () => (await askPhone((id) => phone.latest(id))).text(),
+          start: async () => phone.updateStart(near()),
+          state: async () => JSON.parse(phone.updateState()),
+          install: async () => phone.updateInstall(),
+        }
+      : null;
 
 /** The person's own node, in place of the public ones. Only the Android app. */
 export const ownNode = phone && {
@@ -270,7 +274,7 @@ export async function testNode(url) {
 }
 export const testServer = (base) => nodeTransport({ base })('getContractProtocol', []);
 
-/** The node inside the larger of the two Android apps. It sleeps until somebody chooses it. Then the app asks nothing else, and it runs
+/** The node inside the Android app NoidSafe, which NoidSafe Lite does without. It sleeps until somebody chooses it. Then the app asks nothing else, and it runs
  *  while the app is open. */
 const hasNode = !!phone?.hasNode();
 export const insideNode = hasNode && {

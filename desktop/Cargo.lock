@@ -2222,7 +2222,7 @@ dependencies = [
 
 [[package]]
 name = "noidsafe"
-version = "2.5.3"
+version = "2.5.4"
 dependencies = [
  "base64 0.22.1",
  "futures-util",
