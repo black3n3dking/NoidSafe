@@ -277,9 +277,20 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
   const passkey = passkeys(passkeyDevice);
   /** Whether new wallets are made with a passkey here. It is known long before somebody gets to that page. */
   const usual = passkey.likely();
+  let touchHere = false;
+  usual.then((yes) => (touchHere = yes));
   /** Whether a computer without them can ask a phone. */
   const nearby = usual.then((yes) => !yes && passkey.phone());
   const byPasskey = (vault = store.read('vault', null)) => vault?.v === 3;
+
+  /** Waits for a passkey, or for a password to be worked out. Another tab may have changed the wallet meanwhile, and that one stays. */
+  const undisturbed = async (work) => {
+    const before = JSON.stringify(store.read('vault', null));
+    const done = await work;
+    if (JSON.stringify(store.read('vault', null)) !== before)
+      throw new Error('The wallet on this device has changed. Open this page again.');
+    return done;
+  };
 
   /** The key of the wallet on this device. `pass` is only needed where it is locked with a password. */
   const takeKey = (vault, pass) => (byPasskey(vault) ? passkey.open(vault) : unlockKey(vault, pass, signer.stretch));
@@ -574,7 +585,7 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
     );
 
   /* ---------- more than one wallet ----------
-     Only one is in use. The others stay on this device as they are, each locked with its own password. */
+     Only one is in use. The others stay on this device as they are, each with its own lock. */
   const inUse = () => {
     const { accounts } = book.read();
     const own = accounts.find((a) => a.index === 0) ?? accounts[0];
@@ -999,7 +1010,7 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
           if (exists()) throw new Error('This device already has a wallet.');
           let made;
           try {
-            made = await passkey.create();
+            made = await undisturbed(passkey.create());
           } catch (e) {
             if (e.unfit) return instead(e.message);
             throw e;
@@ -1181,51 +1192,81 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
           if (f && f.size < 1_000_000) saved.value = (await f.text()).trim();
         },
       });
+    /** `lockUp` gives the vault that keeps the key on this device. */
+    const bringIn = async (lockUp) => {
+      const key = fromPhone ? Uint8Array.from(fromPhone) : await readBackup(words.value);
+      try {
+        if (exists() !== old) throw new Error('The wallet on this device has changed. Open this page again.');
+        const again = old ? null : await putAside(key);
+        if (again) {
+          await change(again);
+          old = true; // it is on this device already, so only its lock changes
+        }
+        if (old) await sameWallet(key);
+        else if (isSafesBackup(saved.value)) await openBackup(key, saved.value);
+        else if (saved.value.trim()) saved.value.trim().split(/\s+/).forEach(readShareCode); // say so before anything is stored
+
+        const before = book.read();
+        const vault = await undisturbed(lockUp(key));
+        if (old && fromPhone) {
+          await keepingBackup(() => save(key, vault, false));
+          book.write(before);
+        } else if (old) {
+          await save(key, vault, false);
+          book.write(before);
+          store.write('backedUp', true);
+        } else {
+          await save(key, vault, false);
+          if (fromPhone) unsaved();
+          await gather(key, saved.value);
+        }
+      } finally {
+        key.fill(0);
+      }
+      words.value = '';
+      fromPhone?.fill(0);
+      fromPhone = null;
+      if (old) toast('Your wallet is ready.');
+      else sayReady();
+      app.done();
+    };
+
     const go = action(
       old ? 'Save password' : 'Import wallet',
-      async () => {
+      () => {
         const weak = weakPassword(pass.value);
         if (weak) throw new Error(weak);
-        const key = fromPhone ? Uint8Array.from(fromPhone) : await readBackup(words.value);
-        try {
-          if (exists() !== old) throw new Error('The wallet on this device has changed. Open this page again.');
-          const again = old ? null : await putAside(key);
-          if (again) {
-            await change(again);
-            old = true; // it is on this device already, so only its password changes
-          }
-          if (old) await sameWallet(key);
-          else if (isSafesBackup(saved.value)) await openBackup(key, saved.value);
-          else if (saved.value.trim()) saved.value.trim().split(/\s+/).forEach(readShareCode); // say so before anything is stored
-
-          const before = book.read();
-          const vault = await lockKey(key, pass.value, signer.stretch);
-          if (old && fromPhone) {
-            await keepingBackup(() => save(key, vault, false));
-            book.write(before);
-          } else if (old) {
-            await save(key, vault, false);
-            book.write(before);
-            store.write('backedUp', true);
-          } else {
-            await save(key, vault, false);
-            if (fromPhone) unsaved();
-            await gather(key, saved.value);
-          }
-        } finally {
-          key.fill(0);
-        }
-        words.value = '';
-        fromPhone?.fill(0);
-        fromPhone = null;
-        if (old) toast('Your wallet is ready.');
-        else sayReady();
-        app.done();
+        return bringIn((key) => lockKey(key, pass.value, signer.stretch));
       },
       { kind: 'primary wide', problem, busy: old ? 'Saving…' : 'Importing…' },
     );
-
     onEnter(pass, () => go);
+
+    // The last step: how the wallet is locked on this device. With a passkey where there are any.
+    const title = h('h1', {}, old ? 'Set a new password' : 'Import your wallet');
+    const lockBox = h('div', { class: 'stack' });
+    const withPass = () => {
+      if (old) title.textContent = 'Set a new password';
+      lockBox.replaceChildren(passwordField('New password for this device', pass), problem, go);
+    };
+    const withTouch = () => {
+      if (old) title.textContent = 'Use your recovery phrase';
+      lockBox.replaceChildren(
+        problem,
+        action(
+          old ? 'Continue with passkey' : 'Import with passkey',
+          () =>
+            bringIn(passkey.guard).catch((e) => {
+              if (e.unfit) withPass();
+              throw e;
+            }),
+          { kind: 'primary wide', lead: 'finger', problem, busy: 'Waiting for your passkey…' },
+        ),
+        h('p', { class: 'hint center' }, 'Your fingerprint, face or device PIN. It asks twice.'),
+        button('Use a password instead', withPass, 'wide'),
+      );
+    };
+    usual.then((yes) => (yes ? withTouch() : withPass()));
 
     const byTouch = h('div', { class: 'stack' });
     usual.then((yes) => {
@@ -1280,7 +1321,7 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
           'div',
           { class: 'stack' },
           brand(),
-          h('h1', {}, old ? 'Set a new password' : 'Import your wallet'),
+          title,
           byTouch,
           byWords,
           !old &&
@@ -1292,12 +1333,10 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
               saved,
               file,
             ),
-          passwordField('New password for this device', pass),
           !old &&
             mySafes().length > 0 &&
             h('p', { class: 'hint' }, 'Safes already on this device are added to this wallet.'),
-          problem,
-          go,
+          lockBox,
           h('a', { class: 'button plain', href: '/' }, 'Back'),
         ),
       ),
@@ -1466,6 +1505,15 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
       $('dialog').addEventListener('close', () => copy.fill(0), { once: true });
     });
   };
+
+  /** The other way round: a passkey in place of the password. */
+  const usePasskeyInstead = () =>
+    withKey('Use a passkey', async (key) => {
+      store.write('vault', await undisturbed(passkey.guard(key)));
+      closeDialog();
+      toast('Passkey set.');
+      app.route();
+    });
 
   /* ---------- wallet home ---------- */
   function picture(text, label) {
@@ -2723,7 +2771,15 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
             h('p', { class: 'muted' }, 'Unlocks this wallet.'),
             h('div', { class: 'buttons' }, button('Use a password instead', changePassword)),
           )
-        : setting('Password', h('div', { class: 'buttons' }, button('Change password', changePassword))),
+        : setting(
+            'Password',
+            h(
+              'div',
+              { class: 'buttons' },
+              button('Change password', changePassword),
+              touchHere && button('Use a passkey instead', usePasskeyInstead),
+            ),
+          ),
       setting(
         'Remove wallet',
         h('p', { class: 'muted' }, 'You need your recovery phrase to restore it.'),

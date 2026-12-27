@@ -93,6 +93,34 @@ test('a computer without passkeys of its own asks a phone', async () => {
   assert.ok(near.log.every(([, o]) => !o.hints));
 });
 
+test('a passkey can lock a wallet that was imported, and is never taken for a wallet', async () => {
+  const d = device();
+  const p = passkeys(d);
+  const key = new Uint8Array(32).fill(5);
+  const vault = await p.guard(key);
+  assert.equal(steps(d), 'create get');
+  assert.deepEqual([vault.v, await p.open(vault)], [3, new Uint8Array(32).fill(5)]);
+  assert.deepEqual(key, new Uint8Array(32).fill(5), 'the key itself is left alone');
+  await assert.rejects(p.find(), /only unlocks a wallet/);
+  const other = device({ get: async () => ({ id: 'one', secret: new Uint8Array(32).fill(9) }) });
+  await assert.rejects(passkeys(other).open(vault), /does not open this wallet/);
+  // A device that does not keep its promise locks nothing.
+  for (const change of [{ get: async () => ({ id: 'one' }) }, { create: async () => ({ id: 'one', enabled: false }) }])
+    await assert.rejects(passkeys(device(change)).guard(key), (e) => e.unfit);
+
+  // Stopping halfway through one kind never mixes it up with the other.
+  let no = true;
+  const q = device();
+  const { get } = q;
+  q.get = async (o) => (no ? Promise.reject(error('NotAllowedError')) : get(o));
+  const both = passkeys(q);
+  await assert.rejects(both.guard(key), /Try again/);
+  no = false;
+  const made = await both.create();
+  assert.equal(steps(q), 'create create get');
+  assert.deepEqual((await both.find()).key, made.key);
+});
+
 test('other passkeys and other vaults open nothing', async () => {
   const d = device();
   const { vault } = await passkeys(d).create();

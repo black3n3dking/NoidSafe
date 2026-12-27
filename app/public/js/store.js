@@ -99,7 +99,7 @@ export class Store {
     this.storage.removeItem(`noidsafe.${key}`);
   }
 
-  /** Other wallets on this device, each still locked with its own password. */
+  /** Other wallets on this device, each still with its own lock. */
   wallets() {
     return this.read('wallets', {}).kept ?? [];
   }

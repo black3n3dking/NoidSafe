@@ -6,6 +6,9 @@
 //
 // Some devices promise that secret and then do not give it, or give another one the next time. So the passkey is asked again before a
 // wallet is made from it. If that does not work, there is no wallet, and the page offers a password.
+//
+// A wallet that was imported has a key already. A passkey can only lock that one, in place of a password: it opens it on this device and
+// nowhere else. Such a passkey has a mark of its own, so that nobody takes it for a wallet.
 
 /* Never change these: every wallet that was made with a passkey depends on them. */
 const HOME = 'app.noidsafe.com';
@@ -13,6 +16,7 @@ const QUESTION = 'NoidSafe passkey 1';
 const WALLET = 'NoidSafe wallet 1';
 const UNLOCK = 'NoidSafe unlock 1';
 const MARK = 'noidsafe-wallet-1:';
+const LOCK = 'noidsafe-unlock-1:';
 
 const bytes = (text) => new TextEncoder().encode(text);
 const b64 = (b) => btoa(String.fromCharCode(...new Uint8Array(b)));
@@ -141,46 +145,58 @@ export function passkeys(device) {
     return { key, vault };
   }
 
-  let made = null; // a passkey that still has to prove itself, so that a second try does not make another one
+  const waiting = {}; // passkeys that still have to prove themselves, so that a second try does not make another one
+
+  /** Makes a passkey and sees that it gives the same secret again. The device asks twice. */
+  async function make(mark, what, far = false) {
+    try {
+      if (!waiting[mark]) {
+        const day = new Date().toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
+        const name = `NoidSafe ${what}, ${day}`;
+        waiting[mark] = await device.create({
+          challenge: url64(random(32)),
+          rp: { id: device.home, name: 'NoidSafe' },
+          user: { id: url64(new Uint8Array([...bytes(mark), ...random(16)])), name, displayName: name },
+          pubKeyCredParams: [-7, -257].map((alg) => ({ type: 'public-key', alg })),
+          authenticatorSelection: {
+            authenticatorAttachment: far ? 'cross-platform' : 'platform',
+            residentKey: 'required',
+            requireResidentKey: true,
+            userVerification: 'required',
+          },
+          extensions: question(),
+          ...(far && { hints: ['hybrid'] }),
+        });
+        if (waiting[mark].enabled === false) throw unfit();
+      }
+      const made = waiting[mark];
+      const answer = await ask(made.id, far);
+      if (made.secret && !same(answer.secret, new Uint8Array(made.secret))) throw unfit();
+      delete waiting[mark];
+      return answer;
+    } catch (e) {
+      const why = told(e);
+      if (why.unfit && waiting[mark]) {
+        device.forget?.(device.home, waiting[mark].id);
+        delete waiting[mark];
+      }
+      throw why;
+    }
+  }
 
   return {
     likely: () => device.likely().catch(() => false),
     phone: async () => Boolean(await device.phone?.().catch(() => false)),
 
-    /** Makes a passkey and a wallet from it: { key, vault }. The device asks twice. */
-    async create(far = false) {
-      try {
-        if (!made) {
-          const day = new Date().toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
-          const name = `NoidSafe wallet, ${day}`;
-          made = await device.create({
-            challenge: url64(random(32)),
-            rp: { id: device.home, name: 'NoidSafe' },
-            user: { id: url64(new Uint8Array([...bytes(MARK), ...random(16)])), name, displayName: name },
-            pubKeyCredParams: [-7, -257].map((alg) => ({ type: 'public-key', alg })),
-            authenticatorSelection: {
-              authenticatorAttachment: far ? 'cross-platform' : 'platform',
-              residentKey: 'required',
-              requireResidentKey: true,
-              userVerification: 'required',
-            },
-            extensions: question(),
-            ...(far && { hints: ['hybrid'] }),
-          });
-          if (made.enabled === false) throw unfit();
-        }
-        const answer = await ask(made.id, far);
-        if (made.secret && !same(answer.secret, new Uint8Array(made.secret))) throw unfit();
-        made = null;
-        return await wallet(answer);
-      } catch (e) {
-        const why = told(e);
-        if (why.unfit && made) {
-          device.forget?.(device.home, made.id);
-          made = null;
-        }
-        throw why;
-      }
+    /** Makes a passkey and a wallet from it: { key, vault }. */
+    create: async (far = false) => wallet(await make(MARK, 'wallet', far)),
+
+    /** Makes a passkey that locks a key which exists already, and returns the vault. */
+    async guard(key) {
+      const { id, secret } = await make(LOCK, 'unlock');
+      const vault = await lock(key, secret, id);
+      secret.fill(0);
+      return vault;
     },
 
     /** Opens a wallet that was made with a passkey, on a device that does not have it yet: { key, vault }. */
@@ -188,6 +204,8 @@ export function passkeys(device) {
       try {
         const answer = await ask(null, far);
         const mark = new TextDecoder().decode(new Uint8Array(answer.user ?? []).slice(0, MARK.length));
+        if (mark === LOCK)
+          throw new Error('This passkey only unlocks a wallet that is on a device already. Use your recovery phrase.');
         if (mark !== MARK) throw new Error('This passkey does not belong to a NoidSafe wallet.');
         return await wallet(answer);
       } catch (e) {

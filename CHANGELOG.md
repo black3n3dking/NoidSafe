@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.6.0 (27 December 2026)
+
+### Added
+
+- An imported wallet can be locked with a passkey instead of a password. Unlocking, sending and backing up then ask for your fingerprint, face or device PIN.
+- Settings, Security: change from a password to a passkey.
+
 ## 2.5.9 (27 December 2026)
 
 ### Added
