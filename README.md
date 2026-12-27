@@ -9,7 +9,9 @@
   <a href="CHANGELOG.md">Changes</a>
 </p>
 
-A safe for NOID on the [Parano1d](https://parano1d.org) blockchain. Its rules cannot be changed.
+A timelock safe with periodic releases like a salary makes a lot of sense, especially for long term holders who do not want to sell everything at once.
+
+For NOID on the [Parano1d](https://parano1d.org) blockchain. Nobody can change the rules.
 
 <p align="center"><img src="brand/screens.png" width="760" alt="Choosing how much to lock, the locked safe, and its balance and limit"></p>
 
@@ -29,11 +31,11 @@ flowchart LR
 | --- | --- |
 | **Spending limits** | Per day, week, month or year |
 | **Guardians** | Approve larger amounts |
-| **Built-in wallet** | 24 words, also open the official wallet |
+| **Built-in wallet** | Made with a passkey or a password. 24 words, also open the official wallet |
 | **Guest and demo** | Look around without a wallet |
 | **Encrypted sync** | Your safes on every device |
 | **Pay without internet** | Scan each other's QR code, on phones or computers. [How](#pay-without-internet) |
-| **Own node** | In the Windows app, and in the Android app with a node |
+| **Own node** | In the desktop app, and in the Android app with a node |
 
 ## Pay without internet
 
@@ -63,7 +65,7 @@ Check a download on [app.noidsafe.com/get](https://app.noidsafe.com/get), or com
 | ------------------------ | ---------------------------------------------------------------------------------------------------- |
 | [`app`](app)             | Web app, its server, and the tests. No runtime dependencies                                          |
 | [`core`](core)           | Keys, transactions and signing, in Rust. Also compiled to WebAssembly                                |
-| [`desktop`](desktop)     | Windows app (Tauri) with the built-in node. Also builds for macOS                                    |
+| [`desktop`](desktop)     | Windows and Mac app (Tauri) with the built-in node                                                   |
 | [`android`](android)     | Android app: the same code packed inside, and its own way to the nodes                               |
 | [`contracts`](contracts) | Source of the guardian contract                                                                      |
 | [`hosting`](hosting)     | The website as a Cloudflare Worker, a Docker setup, and a check that a live site matches this source |

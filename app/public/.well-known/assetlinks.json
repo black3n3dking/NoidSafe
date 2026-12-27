@@ -1,0 +1,22 @@
+[
+  {
+    "relation": ["delegate_permission/common.get_login_creds", "delegate_permission/common.handle_all_urls"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "app.noidsafe",
+      "sha256_cert_fingerprints": [
+        "56:64:31:E1:3C:43:1B:E2:47:CD:2A:28:9A:82:B5:EC:62:81:58:BA:68:74:CF:5C:72:B2:07:5F:89:EF:7D:3A"
+      ]
+    }
+  },
+  {
+    "relation": ["delegate_permission/common.get_login_creds", "delegate_permission/common.handle_all_urls"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "app.noidsafe.lite",
+      "sha256_cert_fingerprints": [
+        "56:64:31:E1:3C:43:1B:E2:47:CD:2A:28:9A:82:B5:EC:62:81:58:BA:68:74:CF:5C:72:B2:07:5F:89:EF:7D:3A"
+      ]
+    }
+  }
+]

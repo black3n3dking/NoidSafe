@@ -1,5 +1,24 @@
 # Changelog
 
+## 2.5.5 (27 December 2026)
+
+### Added
+
+- Create a wallet with a passkey: fingerprint, face or device PIN, and no password. It is the first choice wherever the device can do it, and a password is offered everywhere. The recovery phrase and the private key are in Settings, Backup, as before.
+- “Use my passkey” on the import page opens such a wallet on another device with the same Apple or Google account.
+- A release can include the Mac app, for Apple and for Intel chips, and that app updates itself.
+
+### Changed
+
+- The start page says what a safe is in one sentence: “A timelock safe with periodic releases like a salary makes a lot of sense, especially for long term holders who do not want to sell everything at once.” Fewer words around it.
+- “Get the app” shows the apps for the device you are on first.
+- The release script takes one folder and checks that everything belongs together.
+
+### Fixed
+
+- The line “No server answers” touched the edge of the screen on phones.
+- The copy for use without internet lacked one file, so accounts could be missing offline in the browser.
+
 ## 2.5.4 (27 December 2026)
 
 ### Added
@@ -7,7 +26,7 @@
 - Importing a wallet brings all its addresses that hold NOID or tokens, also those made in the official Parano1d wallet. Wallets that are here already are searched once at the next unlock, and Settings, Accounts has “Find accounts”.
 - “Add account” in the wallet menu makes another address of the same recovery phrase.
 - Send can choose between NOID and the tokens of the account.
-- The desktop app can be built for macOS. It has not been released yet.
+- The desktop app can be built for macOS.
 
 ### Changed
 

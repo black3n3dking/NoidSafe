@@ -1,4 +1,5 @@
-// What differs between the web, the Windows app and the Android app: how to reach the network, and where signing runs.
+// What differs between the web, the desktop app and the Android app: how to reach the network, and where signing runs.
+import { browserPasskeys } from './passkey.js';
 import { SERVER } from './config.js';
 import { heightCheck } from './clock.js';
 import { createGateway } from './gateway.js';
@@ -158,7 +159,7 @@ if (desktop)
     })
     .catch(() => {});
 const remote = ((!desktop && !alone.get()) || (saved() && !alone.get())) && nodeTransport({ base: saved() });
-/* The Windows app has two ways to the blockchain. The cloud answers at once, so it leads while the built-in node catches up. From then on the
+/* The desktop app has two ways to the blockchain. The cloud answers at once, so it leads while the built-in node catches up. From then on the
    node leads. Whichever is slow or gone, the other takes over, so nothing depends on the cloud being there. */
 let caughtUp = false;
 const askOwn = desktop && withOthers(askWindows);
@@ -221,31 +222,55 @@ const phoneFetch = (url, { method = 'GET', body = '' } = {}) =>
   askPhone((id) => phone.ask(id, url, method === 'POST' ? body : null));
 if (phone) globalThis.noidSafeAnswer = (id, status, text) => open.get(id)?.(status, text);
 
+/** What answers for passkeys: the browser, or Android itself. The desktop apps have none yet, so they use a password. */
+export const passkeyDevice = phone ? phonePasskeys() : desktop ? { likely: async () => false } : browserPasskeys();
+
+function phonePasskeys() {
+  const ask = async (start) => {
+    const answer = await (await askPhone(start)).json();
+    if (answer.error) throw Object.assign(new Error('No passkey.'), { name: answer.error });
+    return answer;
+  };
+  const secret = (answer) => answer.clientExtensionResults?.prf?.results?.first;
+  const raw = (s) => s && Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0));
+
+  return {
+    ...browserPasskeys({ hostname: 'app.noidsafe.com' }),
+    likely: async () => phone.passkeys(),
+    create: async (options) => {
+      const made = await ask((id) => phone.passkeyCreate(id, JSON.stringify(options)));
+      return { id: made.id, enabled: made.clientExtensionResults?.prf?.enabled, secret: raw(secret(made)) };
+    },
+    get: async (options) => {
+      const answer = await ask((id) => phone.passkeyGet(id, JSON.stringify(options)));
+      return { id: answer.id, user: raw(answer.response?.userHandle), secret: raw(secret(answer)) };
+    },
+    forget: null,
+  };
+}
+
 /** Our server passes updates on, often much faster than the original source. Not for whoever does without our server. The signature decides, not the way. */
 const near = () => (remote ? SERVER : '');
 
-/** What the installed apps do outside the page to update themselves. The website is always the newest version,
- *  and there is no Mac app to update to yet. */
-export const updater = mac
-  ? null
-  : desktop
+/** What the installed apps do outside the page to update themselves. The website is always the newest version. */
+export const updater = desktop
+  ? {
+      check: () => native.invoke('update_check'),
+      start: () => native.invoke('update_start', { server: near() }),
+      state: () => native.invoke('update_state'),
+      install: () =>
+        native.invoke('update_install').catch((e) => {
+          throw new Error(String(e));
+        }),
+    }
+  : phone
     ? {
-        check: () => native.invoke('update_check'),
-        start: () => native.invoke('update_start', { server: near() }),
-        state: () => native.invoke('update_state'),
-        install: () =>
-          native.invoke('update_install').catch((e) => {
-            throw new Error(String(e));
-          }),
+        check: async () => (await askPhone((id) => phone.latest(id))).text(),
+        start: async () => phone.updateStart(near()),
+        state: async () => JSON.parse(phone.updateState()),
+        install: async () => phone.updateInstall(),
       }
-    : phone
-      ? {
-          check: async () => (await askPhone((id) => phone.latest(id))).text(),
-          start: async () => phone.updateStart(near()),
-          state: async () => JSON.parse(phone.updateState()),
-          install: async () => phone.updateInstall(),
-        }
-      : null;
+    : null;
 
 /** The person's own node, in place of the public ones. Only the Android app. */
 export const ownNode = phone && {
@@ -363,9 +388,9 @@ export const prove = async (job) => {
   return serverProof(job);
 };
 export const signer = desktop ? nativeSigner() : workerSigner();
-/** The built-in node's progress. Only the Windows app has one. */
+/** The built-in node's progress. Only the installed apps can have one. */
 export const nodeStatus = desktop ? () => native.invoke('node_status') : null;
-/** The Windows app opens only these addresses outside itself: our email, the network's own help and the block explorer. */
+/** The desktop app opens only these addresses outside itself: our email, the network's own help and the block explorer. */
 export const openHelp = desktop ? (page) => native.invoke('open_help', { page }) : null;
 export const openExplorer = desktop ? (kind, id) => native.invoke('open_explorer', { kind, id }) : null;
 export const nodeSwitch = desktop

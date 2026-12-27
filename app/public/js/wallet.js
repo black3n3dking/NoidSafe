@@ -909,7 +909,7 @@ export function walletTransport({ gateway, prove, signer, book, unlock, keep = n
 
   /** The finished, proven bytes of a reviewed request. */
   async function sign(index, txid, request, alone = false) {
-    if (signer.signHere) return signer.signHere(index, txid, request); // the Windows app proves by itself
+    if (signer.signHere) return signer.signHere(index, txid, request); // the desktop app proves by itself
 
     const job = await signer.begin(index, txid, request);
     const proof = !alone && (await prove(job).catch(() => null));

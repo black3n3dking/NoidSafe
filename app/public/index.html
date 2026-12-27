@@ -6,7 +6,7 @@
     <meta name="color-scheme" content="dark light" />
     <meta
       name="description"
-      content="NoidSafe is a wallet for NOID, the coin of the Parano1d blockchain. Send and receive, or make a safe with a spending limit for someone you love. Your keys stay on your device."
+      content="A timelock safe with periodic releases like a salary makes a lot of sense, especially for long term holders who do not want to sell everything at once. NoidSafe is a wallet and safe for NOID, the coin of the Parano1d blockchain. Your keys stay on your device."
     />
     <title>NoidSafe: wallet and safes for NOID</title>
     <meta property="og:type" content="website" />
@@ -14,7 +14,7 @@
     <meta property="og:title" content="NoidSafe: look after them, even when you’re gone" />
     <meta
       property="og:description"
-      content="A wallet and safe for NOID, a cryptocurrency. Your keys stay on your device."
+      content="A timelock safe with periodic releases like a salary makes a lot of sense, especially for long term holders who do not want to sell everything at once. For NOID, a cryptocurrency. Your keys stay on your device."
     />
     <meta property="og:image" content="https://noidsafe.com/preview.png" />
     <meta property="og:image:width" content="1200" />
@@ -29,7 +29,7 @@
         "name": "NoidSafe",
         "url": "https://noidsafe.com/",
         "image": "https://noidsafe.com/preview.png",
-        "description": "A wallet and safe for NOID, the coin of the Parano1d blockchain. A safe has a spending limit, and once it is made, nobody can change its rules.",
+        "description": "A wallet and safe for NOID, the coin of the Parano1d blockchain. A timelock safe with periodic releases like a salary. Once it is made, nobody can change its rules.",
         "applicationCategory": "FinanceApplication",
         "operatingSystem": "Web, Windows, Android",
         "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
@@ -73,6 +73,7 @@
     <link rel="modulepreload" href="/js/network.js" />
     <link rel="modulepreload" href="/js/offline.js" />
     <link rel="modulepreload" href="/js/pages.js" />
+    <link rel="modulepreload" href="/js/passkey.js" />
     <link rel="modulepreload" href="/js/password.js" />
     <link rel="modulepreload" href="/js/picker.js" />
     <link rel="modulepreload" href="/js/pieces.js" />
@@ -122,16 +123,19 @@
     <noscript>
       <h1>NoidSafe</h1>
       <p>Look after them, even when you’re gone.</p>
+      <p>
+        A timelock safe with periodic releases like a salary makes a lot of sense, especially for long term holders who
+        do not want to sell everything at once.
+      </p>
       <p>A wallet and safe for NOID, a cryptocurrency on the Parano1d blockchain. NoidSafe needs JavaScript.</p>
       <h2>For example</h2>
       <ul>
-        <li>Today: You put 3,650 NOID aside for Sam.</li>
+        <li>Today: 3,650 NOID locked for Sam.</li>
         <li>Every 30 days: Sam can spend up to 30 NOID.</li>
-        <li>When life needs more: Maya and Leo, the guardians you trust, can approve it.</li>
-        <li>Even when you’re gone: It carries on, just as you left it.</li>
+        <li>Need more? The guardians can approve it.</li>
         <li>After ten years: The person you named can collect what is left.</li>
       </ul>
-      <p>Once a safe is made, nobody can change its rules, including us.</p>
+      <p>Nobody can change the rules, including us.</p>
       <p>Source available: anyone can read the code.</p>
       <h2>Good to know</h2>
       <ul>

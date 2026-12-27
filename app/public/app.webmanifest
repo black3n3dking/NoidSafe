@@ -1,7 +1,7 @@
 {
   "name": "NoidSafe",
   "short_name": "NoidSafe",
-  "description": "A safe that pays out a little at a time, on Parano1d",
+  "description": "A timelock safe with periodic releases like a salary.",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#0d0d0d",

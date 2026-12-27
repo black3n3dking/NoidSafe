@@ -1,7 +1,7 @@
 // Ordinary addresses for every page, what the servers answer to them, and old addresses with a # in them.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import { byShortId, exists, followLinks, isPage, parts, shortId } from '../public/js/pages.js';
 import { createServer } from '../server.js';
 
@@ -21,6 +21,17 @@ test('pages and files are told apart', () => {
     assert.ok(!isPage(p), p);
   const worker = readFileSync(new URL('../public/sw.js', import.meta.url), 'utf8');
   assert.ok(worker.includes(String(isPage)), 'the service worker must use the same rule');
+});
+
+test('the copy for use without internet holds every file of the app', () => {
+  const read = (file) => readFileSync(new URL(`../public/${file}`, import.meta.url), 'utf8');
+  const kept = read('sw.js');
+  const loaded = read('index.html');
+  for (const file of readdirSync(new URL('../public/js/', import.meta.url))) {
+    assert.ok(kept.includes(`'${file.replace('.js', '')}'`), `${file} is not in sw.js`);
+    if (!['worker.js', 'jsqr.js'].includes(file))
+      assert.ok(loaded.includes(`/js/${file}`), `${file} is not in index.html`);
+  }
 });
 
 test('every page that the app opens or links to exists', () => {
@@ -101,17 +112,17 @@ test('the page asks for all its files at once, and only for files that it needs'
 test('whoever reads without JavaScript finds the same words as on the front page', () => {
   const at = (path) => readFileSync(new URL(`../public/${path}`, import.meta.url), 'utf8');
   const page = at('index.html');
-  const plain = page.match(/<noscript>([^]*)<\/noscript>/)[1];
+  const plain = page.match(/<noscript>([^]*)<\/noscript>/)[1].replace(/\s+/g, ' ');
   const front = at('js/mywallet.js');
   for (const words of [
     'Look after them, even when you’re gone',
     'A wallet and safe for NOID, a cryptocurrency',
-    'You put 3,650 NOID aside for Sam.',
+    'A timelock safe with periodic releases like a salary makes a lot of sense, especially for long term holders who do not want to sell everything at once.',
+    '3,650 NOID locked for Sam.',
     'Sam can spend up to 30 NOID.',
-    'Maya and Leo, the guardians you trust, can approve it.',
-    'It carries on, just as you left it.',
+    'The guardians can approve it.',
     'The person you named can collect what is left.',
-    'Once a safe is made, nobody can change its rules, including us.',
+    'Nobody can change the rules, including us.',
     'Source available: anyone can read the code.',
   ])
     for (const text of [plain, front]) assert.ok(text.includes(words), words);

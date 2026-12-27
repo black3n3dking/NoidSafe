@@ -1,0 +1,103 @@
+// A wallet from a passkey: the same one every time, and none at all when the device does not keep its promise.
+import assert from 'node:assert/strict';
+import { hkdfSync } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { test } from 'node:test';
+import { toHexKey, toWords, readBackup } from '../public/js/keys.js';
+import { passkeys } from '../public/js/passkey.js';
+
+const secret = () => new Uint8Array(32).fill(7);
+const error = (name) => Object.assign(new Error(name), { name });
+
+/** A device with one passkey. `change` replaces what it does. */
+function device(change = {}) {
+  const log = [];
+  let user = null;
+  return {
+    log,
+    home: 'app.noidsafe.com',
+    likely: async () => true,
+    async create(o) {
+      log.push(['create', o]);
+      user = Uint8Array.from(Buffer.from(o.user.id, 'base64url'));
+      return { id: 'one', enabled: true, secret: secret() };
+    },
+    async get(o) {
+      log.push(['get', o]);
+      return { id: 'one', user, secret: secret() };
+    },
+    forget: (...x) => log.push(['forget', ...x]),
+    ...change,
+  };
+}
+const steps = (d) => d.log.map(([what]) => what).join(' ');
+
+test('a passkey always gives the same wallet, here and on another device', async () => {
+  const d = device();
+  const { key, vault } = await passkeys(d).create();
+  // Worked out by another program. If this changes, everybody with a passkey loses their wallet.
+  const right = Buffer.from(hkdfSync('sha256', secret(), new Uint8Array(32), 'NoidSafe wallet 1', 32)).toString('hex');
+  assert.equal(toHexKey(key), right);
+  assert.equal(right, '6ba71a175f0bc973d1af130123028ce6c52a77ec4861afc9d3fcbe74bc2d313d');
+  assert.equal(toHexKey(await passkeys(d).open(vault)), right);
+  const elsewhere = await passkeys(d).find();
+  assert.equal(toHexKey(elsewhere.key), right);
+  assert.equal(d.log.at(-1)[1].allowCredentials.length, 0);
+  assert.equal(d.log[0][1].rp.id, 'app.noidsafe.com');
+  assert.equal(Buffer.from(d.log[0][1].extensions.prf.eval.first, 'base64url').toString(), 'NoidSafe passkey 1');
+  assert.ok(!JSON.stringify(vault).includes(right));
+  assert.deepEqual(await readBackup((await toWords(key)).join(' ')), key, 'its 24 words open it too');
+});
+
+test('no wallet is made when the device does not give the secret, or another one the second time', async () => {
+  for (const change of [
+    { get: async () => ({ id: 'one' }) },
+    { get: async () => ({ id: 'one', secret: new Uint8Array(32).fill(8) }) },
+    { get: async () => ({ id: 'one', secret: new Uint8Array(16) }) },
+  ]) {
+    const d = device(change);
+    await assert.rejects(passkeys(d).create(), (e) => e.unfit && /password/.test(e.message));
+    assert.deepEqual(d.log.at(-1), ['forget', 'app.noidsafe.com', 'one'], 'the useless passkey is given back');
+  }
+  const d = device({ create: async () => ({ id: 'one', enabled: false }) });
+  await assert.rejects(passkeys(d).create(), (e) => e.unfit);
+});
+
+test('whoever cancels the second question goes on with the same passkey', async () => {
+  let no = true;
+  const d = device();
+  const { get } = d;
+  d.get = async (o) => {
+    if (no) throw error('NotAllowedError');
+    return get(o);
+  };
+  const p = passkeys(d);
+  await assert.rejects(p.create(), (e) => !e.unfit && /Try again/.test(e.message));
+  no = false;
+  await p.create();
+  assert.equal(steps(d), 'create get');
+});
+
+test('other passkeys and other vaults open nothing', async () => {
+  const d = device();
+  const { vault } = await passkeys(d).create();
+  const other = device({ get: async () => ({ id: 'one', secret: new Uint8Array(32).fill(9) }) });
+  await assert.rejects(passkeys(other).open(vault), /does not open this wallet/);
+  for (const user of [null, new TextEncoder().encode('somebody else')]) {
+    const stranger = device({ get: async () => ({ id: 'two', user, secret: secret() }) });
+    await assert.rejects(passkeys(stranger).find(), /does not belong/);
+  }
+  await assert.rejects(passkeys(device({ get: async () => ({}) })).open(vault), /recovery phrase/);
+  assert.equal(await passkeys(device({ likely: async () => Promise.reject(new Error('?')) })).likely(), false);
+});
+
+test('the website lists both Android apps, so that they may use its passkeys', () => {
+  const read = (file) => readFileSync(new URL(file, import.meta.url), 'utf8');
+  const apps = JSON.parse(read('../public/.well-known/assetlinks.json'));
+  const names = [...read('../../android/build.sh').matchAll(/APP=(app\.[\w.]+)/g)].map((m) => m[1]);
+  assert.deepEqual(apps.map((x) => x.target.package_name).sort(), names.sort());
+  for (const { relation, target } of apps) {
+    assert.ok(relation.includes('delegate_permission/common.get_login_creds'));
+    assert.match(target.sha256_cert_fingerprints.join(), /^([0-9A-F]{2}:){31}[0-9A-F]{2}$/);
+  }
+});

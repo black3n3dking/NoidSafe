@@ -8,7 +8,7 @@ const EMAIL = 'info@noidsafe.com';
 const MAIL = `mailto:${EMAIL}?subject=NoidSafe%20question`;
 const DOCS = 'https://docs.parano1d.org/getting-started/wallet';
 
-/** Below every page. The Windows app opens no websites, so it shows only what works there. */
+/** Below every page. The desktop app opens no websites, so it shows only what works there. */
 export function footer({ settings = true, help = '/help', privacy = '/privacy' } = {}) {
   const mail = h(
     'a',
@@ -60,7 +60,7 @@ const TOPICS = [
   [
     'Safes',
     [
-      ['What is a safe?', 'Money with a spending limit. Nobody can change the rules.'],
+      ['What is a safe?', 'A timelock safe with periodic releases like a salary. Nobody can change the rules.'],
       ['What is a guardian?', 'Approves larger payments. Can never take money.'],
       ['How do I send more than the limit?', 'Send it. Every guardian must approve.'],
       ['How does the recipient add the safe?', 'It appears by itself: View, then Add safe. Or send them the code.'],
@@ -75,10 +75,18 @@ const TOPICS = [
     'Security',
     [
       ['I lost my device', 'Import wallet with your recovery phrase. Sync off? Add your backup file.'],
+      [
+        'What is a passkey?',
+        'Your fingerprint, face or device PIN in place of a password. Apple or Google can bring it to your other devices.',
+      ],
+      [
+        'I lost my passkey',
+        'Import with your recovery phrase. Every wallet has one: Settings, Backup. Write it down before you need it.',
+      ],
       ['I forgot my password', 'Import with your recovery phrase and set a new one.'],
       [
         'I lost my recovery phrase',
-        'Back up again now: Settings, Backup. Without password and device, the wallet is gone.',
+        'Back up again now: Settings, Backup. Without it, your device and your passkey, the wallet is gone.',
       ],
       [
         'My wallet was stolen',
@@ -114,7 +122,7 @@ const TOPICS = [
       ['Why is my payment pending?', 'It takes a minute or two.'],
       [
         'Can I run my own node?',
-        'Yes. Windows: built in. Android: in the app with a node. Choose it in Settings, Network. The phone needs 4 GB of memory.',
+        'Yes. On a computer: built into the app. Android: in the app with a node. Choose it in Settings, Network. The phone needs 4 GB of memory.',
       ],
       ['Where can I check a payment?', 'Open it, then View on explorer.'],
       [

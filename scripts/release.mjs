@@ -1,12 +1,15 @@
 // Records the finished apps of a release in app/public/js/downloads.js, so the website links to them and can check them.
-// Beside the Windows app it also writes latest.json, which tells the installed apps about the new version. Publish that file too.
-// It needs the signature that `npx tauri signer sign` puts beside the Windows app.
-//   node scripts/release.mjs owner/repository windows=path/to/NoidSafe_<version>_x64-setup.exe android=path/to/NoidSafe-Lite_<version>.apk \
-//     androidNode=path/to/NoidSafe_<version>_node.apk
-// The version comes from the file's name, and the name becomes part of the link, so never rename the files.
+// It also writes latest.json, which tells the installed desktop apps about the new version. Publish that file too.
+//   node scripts/release.mjs owner/repository <folder with the files>
+// The folder holds, for one version:
+//   NoidSafe_<version>_x64-setup.exe and .exe.sig          Windows, with the signature from `npx tauri signer sign`
+//   NoidSafe_<version>_mac-apple.dmg and _mac-intel.dmg    to download, and for updates _mac-apple.app.tar.gz and so on, each with its .sig
+//   NoidSafe-Lite_<version>.apk and NoidSafe_<version>_node.apk
+// Without any file for a Mac the release is made without the Mac app, and the website does not offer it.
+// The name of a file becomes part of its link, so never rename one.
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
-import { basename, dirname, join } from 'node:path';
+import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const at = (file) => fileURLToPath(new URL(`../${file}`, import.meta.url));
@@ -15,63 +18,75 @@ const stop = (text) => {
   process.exit(2);
 };
 
-const [repository, ...files] = process.argv.slice(2);
-if (!/^[\w.-]+\/[\w.-]+$/.test(repository ?? '') || !files.length)
-  stop(
-    'node scripts/release.mjs owner/repository windows=NoidSafe_<version>_x64-setup.exe android=NoidSafe-Lite_<version>.apk androidNode=NoidSafe_<version>_node.apk',
-  );
+const [repository, folder] = process.argv.slice(2);
+if (!/^[\w.-]+\/[\w.-]+$/.test(repository ?? '') || !folder)
+  stop('node scripts/release.mjs owner/repository <folder with the files>');
+if (/[\\/]debug([\\/]|$)/.test(folder))
+  stop('Those are test builds. Everybody can sign one, so they must never be published.');
 
-const { DOWNLOADS } = await import('../app/public/js/downloads.js');
-const list = { ...DOWNLOADS };
-let windows = null;
+const there = readdirSync(folder);
+const version = there.map((file) => /^NoidSafe_(\d+\.\d\.\d)_x64-setup\.exe$/.exec(file)?.[1]).filter(Boolean);
+if (version.length !== 1) stop(`${folder} should hold the Windows app of one version.`);
+const [now] = version;
 
-for (const pair of files) {
-  const [, id, path] = pair.match(/^(windows|android|androidNode)=(.+)$/) ?? stop(`Not understood: ${pair}`);
-  const file = basename(path.replace(/\\/g, '/'));
-  const ending = { windows: '_x64-setup.exe', android: '.apk', androidNode: '_node.apk' }[id];
-  const name = id === 'android' ? 'NoidSafe-Lite' : 'NoidSafe';
+// Each Android app loads its own kind when it updates, and each Mac the one for its chip, so they must never be mixed up.
+const ALL = {
+  windows: `NoidSafe_${now}_x64-setup.exe`,
+  macApple: `NoidSafe_${now}_mac-apple.dmg`,
+  macIntel: `NoidSafe_${now}_mac-intel.dmg`,
+  android: `NoidSafe-Lite_${now}.apk`,
+  androidNode: `NoidSafe_${now}_node.apk`,
+};
+const mac = there.some((file) => file.includes('_mac-'));
+const NAMES = Object.fromEntries(Object.entries(ALL).filter(([id]) => mac || !id.startsWith('mac')));
+/** What the desktop apps load to update themselves, by the names the updater gives to computers. */
+const UPDATES = {
+  'windows-x86_64': NAMES.windows,
+  ...(mac && {
+    'darwin-aarch64': `NoidSafe_${now}_mac-apple.app.tar.gz`,
+    'darwin-x86_64': `NoidSafe_${now}_mac-intel.app.tar.gz`,
+  }),
+};
 
-  if (!/^[\w.-]+$/.test(file)) stop(`Give ${file} a name without spaces or special characters.`);
-  if (!file.endsWith(ending)) stop(`The ${id} app must end in ${ending}.`);
-  // Each Android app loads its own kind when it updates, so the two must never be mixed up.
-  const [, start, version] = file.match(/^([\w-]+)_(\d+\.\d\.\d)[_.]/) ?? [];
-  if (start !== name) stop(`${file} should be called ${name}_<version>…`);
-  if (/[\\/]debug[\\/]/.test(path))
-    stop('That is a test build. Everybody can sign one, so it must never be published.');
-  const bytes = readFileSync(path);
-  if (id === 'windows') windows = path;
-  if (id !== 'windows' && bytes.includes('libparano1d.so') !== (id === 'androidNode'))
-    stop(`${file} is the wrong kind: only androidNode has the node inside.`);
-  if (id !== 'windows' && (!bytes.includes('APK Sig Block 42') || bytes.includes('NoidSafe test build')))
-    stop('This Android app is not signed with your own release key. See android/build.sh.');
-  list[id] = { version, file, size: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex') };
+const known = new Set([
+  'latest.json',
+  ...Object.values(NAMES),
+  ...Object.values(UPDATES).flatMap((f) => [f, `${f}.sig`]),
+]);
+for (const file of there) if (!known.has(file)) stop(`${file} does not belong to version ${now}.`);
+for (const file of known) if (file !== 'latest.json' && !there.includes(file)) stop(`${file} is missing in ${folder}.`);
+
+const list = {};
+for (const [id, file] of Object.entries(NAMES)) {
+  const bytes = readFileSync(join(folder, file));
+  if (id.startsWith('android')) {
+    if (bytes.includes('libparano1d.so') !== (id === 'androidNode'))
+      stop(`${file} is the wrong kind: only NoidSafe_${now}_node.apk has the node inside.`);
+    if (!bytes.includes('APK Sig Block 42') || bytes.includes('NoidSafe test build'))
+      stop(`${file} is not signed with your own release key. See android/build.sh.`);
+  }
+  list[id] = { version: now, file, size: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex') };
 }
 
+const platforms = {};
+for (const [computer, file] of Object.entries(UPDATES)) {
+  const signature = readFileSync(join(folder, `${file}.sig`), 'utf8').trim();
+  if (!Buffer.from(signature, 'base64').toString().includes(`version:${now}\n`))
+    stop(`Sign ${file} again with --app-version ${now}. Installed apps refuse a signature for another version.`);
+  platforms[computer] = { url: `https://github.com/${repository}/releases/download/v${now}/${file}`, signature };
+}
+writeFileSync(join(folder, 'latest.json'), `${JSON.stringify({ version: now, platforms }, null, 2)}\n`);
+
 const entry = (id) => {
-  if (!list[id]) return `  ${id}: null,`;
   const { version, file, size, sha256 } = list[id];
   return `  ${id}: {\n    version: '${version}',\n    file: '${file}',\n    size: ${size},\n    sha256: '${sha256}',\n  },`;
 };
 
-if (windows) {
-  const { version, file } = list.windows;
-  if (Object.values(list).some((x) => x && x.version !== version)) stop('Publish all apps with the same version.');
-  if (!existsSync(`${windows}.sig`)) stop(`${file} has no signature beside it, so installed apps could not update.`);
-  const out = join(dirname(windows), 'latest.json');
-  const url = `https://github.com/${repository}/releases/download/v${version}/${file}`;
-  const signature = readFileSync(`${windows}.sig`, 'utf8').trim();
-  if (!Buffer.from(signature, 'base64').toString().includes(`version:${version}\n`))
-    stop(`Sign ${file} again with --app-version ${version}. Installed apps refuse a signature for another version.`);
-  writeFileSync(out, `${JSON.stringify({ version, platforms: { 'windows-x86_64': { url, signature } } }, null, 2)}\n`);
-  console.log(out);
-}
 writeFileSync(
   at('app/public/js/downloads.js'),
   `// The published apps. Written by scripts/release.mjs, never by hand.
 export const DOWNLOADS = {
-${entry('windows')}
-${entry('android')}
-${entry('androidNode')}
+${Object.keys(NAMES).map(entry).join('\n')}
 };
 `,
 );
@@ -79,5 +94,5 @@ writeFileSync(
   at('app/repository.js'),
   readFileSync(at('app/repository.js'), 'utf8').replace(/REPOSITORY = '.*'/, `REPOSITORY = '${repository}'`),
 );
-for (const { version, file, sha256 } of Object.values(list).filter(Boolean))
-  console.log(`v${version}  ${file}  ${sha256}`);
+if (!mac) console.log('Without the Mac app.');
+for (const { file, sha256 } of Object.values(list)) console.log(`${sha256}  ${file}`);

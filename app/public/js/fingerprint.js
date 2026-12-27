@@ -11,7 +11,7 @@ export const requestedData = (path, list = DOWNLOADS) =>
 
 const hex = (bytes) => Array.from(new Uint8Array(bytes), (b) => b.toString(16).padStart(2, '0')).join('');
 
-/** 'windows', 'android' or null. */
+/** 'windows', 'macApple', 'android' and so on, or null. */
 export async function published(bytes, list = DOWNLOADS) {
   const sum = hex(await crypto.subtle.digest('SHA-256', bytes));
   return Object.keys(list).find((id) => list[id]?.sha256 === sum) ?? null;

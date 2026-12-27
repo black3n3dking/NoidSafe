@@ -30,7 +30,11 @@ fi
 touch src/main.rs # the web app is built into the program, so a change there needs a new one
 npx tauri build --config '{"build":{"frontendDist":"target/public"}}' "$@"
 if [ "$(uname)" = Darwin ]; then
-  shasum -a 256 target/*/release/bundle/dmg/*.dmg
+  # Installed apps update from this file. COPYFILE_DISABLE keeps hidden extra files of macOS out of it.
+  for app in target/*/release/bundle/macos/NoidSafe.app; do
+    COPYFILE_DISABLE=1 tar -czf "$app.tar.gz" -C "$(dirname "$app")" NoidSafe.app
+  done
+  shasum -a 256 target/*/release/bundle/{dmg/*.dmg,macos/*.app.tar.gz}
   exit
 fi
 cd target/release/bundle/nsis && sha256sum ./*_"$(node -p "require('../../../../tauri.conf.json').version")"_*.exe

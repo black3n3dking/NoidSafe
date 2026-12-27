@@ -308,6 +308,21 @@ public class MainActivity extends Activity {
       });
     }
 
+    @JavascriptInterface
+    public boolean passkeys() {
+      return Passkeys.possible(MainActivity.this);
+    }
+
+    @JavascriptInterface
+    public void passkeyCreate(int id, String json) {
+      runOnUiThread(() -> Passkeys.create(MainActivity.this, json, text -> answer(id, 200, text)));
+    }
+
+    @JavascriptInterface
+    public void passkeyGet(int id, String json) {
+      runOnUiThread(() -> Passkeys.get(MainActivity.this, json, text -> answer(id, 200, text)));
+    }
+
     /** Asks the node inside this app. */
     @JavascriptInterface
     public void askNode(int id, String body) {

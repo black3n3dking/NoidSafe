@@ -233,7 +233,8 @@ async fn resume(app: &AppHandle, address: &Url, part: &Path, from: u64) -> Resul
     }
 }
 
-/// Installs what was loaded, after one more look at the signature. This closes the app.
+/// Installs what was loaded, after one more look at the signature. The installer of Windows closes the app and starts it again. On a
+/// Mac the app changes its own files, and then starts again by itself.
 #[tauri::command]
 pub async fn update_install(app: AppHandle, updating: State<'_, Updating>) -> Result<(), String> {
     let update = updating.0.lock().unwrap().ready.clone().ok_or("Load the update first.")?;
@@ -241,7 +242,15 @@ pub async fn update_install(app: AppHandle, updating: State<'_, Updating>) -> Re
     crate::close_wallet(&app);
     let handle = app.clone();
     tauri::async_runtime::spawn_blocking(move || crate::stop_node(&handle)).await.map_err(|e| e.to_string())?;
-    update.install(bytes).map_err(|_| "The update could not be installed. Start NoidSafe again.".into())
+    update.install(bytes).map_err(|_| {
+        // A Mac runs an app that was never moved from the downloads out of a place where nothing can be changed.
+        if cfg!(target_os = "macos") {
+            "The update could not be installed. Move NoidSafe to Applications and open it there."
+        } else {
+            "The update could not be installed. Start NoidSafe again."
+        }
+    })?;
+    app.restart()
 }
 
 #[cfg(test)]

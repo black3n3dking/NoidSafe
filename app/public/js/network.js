@@ -208,7 +208,7 @@ export class Network {
     const info = await this.optional('walletWatchObject', [opening], null);
     if (info && (info.opening_hex !== opening || info.address !== contractAddress(definition)))
       throw new Error('The node disagrees about these contract terms. Nothing was sent.');
-    // Public nodes keep no history. The own node of the Windows app may, once it has caught up, so ask again now and then.
+    // Public nodes keep no history. The own node of the desktop app may, once it has caught up, so ask again now and then.
     this.registered.set(opening, info ? Infinity : Date.now() + 60_000);
     return opening;
   }

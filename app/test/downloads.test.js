@@ -25,6 +25,8 @@ test('what is recorded is complete', () => {
     assert.match(file.file, /^[\w.-]+$/);
     const names = {
       windows: [`NoidSafe_${file.version}_x64-setup.exe`],
+      macApple: [`NoidSafe_${file.version}_mac-apple.dmg`],
+      macIntel: [`NoidSafe_${file.version}_mac-intel.dmg`],
       android: [`NoidSafe-Lite_${file.version}.apk`, `NoidSafe_${file.version}.apk`], // the second one until 2.5.2
       androidNode: [`NoidSafe_${file.version}_node.apk`],
     };

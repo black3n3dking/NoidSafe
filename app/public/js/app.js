@@ -1024,7 +1024,7 @@ const ownWay = () =>
   !insideNode.on() &&
   h(
     'p',
-    { class: 'hint' },
+    { class: 'hint inset' },
     'No server answers. ',
     h('a', { href: '/wallet/network' }, 'Use your own node'),
     ' instead.',
@@ -1715,7 +1715,11 @@ async function accountsPage() {
             empty(
               'wallet',
               'No safes yet',
-              h('p', { class: 'muted' }, 'For someone you love, or for yourself later.'),
+              h(
+                'p',
+                { class: 'muted' },
+                'A timelock safe with periodic releases like a salary makes a lot of sense, especially for long term holders who do not want to sell everything at once.',
+              ),
               h(
                 'div',
                 { class: 'buttons' },

@@ -9,6 +9,7 @@ const FILES = [
   '/core.wasm',
   '/app.webmanifest',
   ...[
+    'accounts',
     'address',
     'alerts',
     'app',
@@ -37,6 +38,7 @@ const FILES = [
     'network',
     'offline',
     'pages',
+    'passkey',
     'password',
     'picker',
     'pieces',

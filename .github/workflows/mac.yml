@@ -1,8 +1,9 @@
-# Builds the Mac apps from this source, starts one of them, and keeps them for a week to try. Nothing is published.
-# Start it by hand: Actions, Mac, Run workflow.
+# Builds the Mac apps from this source, starts them, and keeps them for a week. Nothing is published.
+# Start it by hand: Actions, Mac, Run workflow. The release workflow uses it too.
 name: Mac
 on:
   workflow_dispatch:
+  workflow_call:
 permissions:
   contents: read
 env:
@@ -16,10 +17,12 @@ jobs:
           - chip: apple
             target: aarch64-apple-darwin
             node: macos-aarch64
+            runner: macos-15
           - chip: intel
             target: x86_64-apple-darwin
             node: macos-x86_64
-    runs-on: macos-15
+            runner: macos-15-intel
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -45,17 +48,28 @@ jobs:
           npm ci
           ./build.sh --target "$TARGET"
           mkdir out
-          cp "target/$TARGET"/release/bundle/dmg/*.dmg "out/NoidSafe_$(node ../scripts/version.mjs)_mac-$CHIP.dmg"
-      # The picture shows whether the page is there. Then the app is ended the hard way, and its node has to end too.
+          name="NoidSafe_$(node ../scripts/version.mjs)_mac-$CHIP"
+          cp "target/$TARGET"/release/bundle/dmg/*.dmg "out/$name.dmg"
+          cp "target/$TARGET/release/bundle/macos/NoidSafe.app.tar.gz" "out/$name.app.tar.gz"
+      # Clicks through the first pages as a guest and takes pictures. Then the app is ended the hard way, and its node has to end too.
       - name: Start it
-        if: matrix.chip == 'apple'
         working-directory: desktop
         run: |
-          app=target/aarch64-apple-darwin/release/bundle/macos/NoidSafe.app
+          mkdir shown try
+          tar -xzf out/*.app.tar.gz -C try # the file for updates holds the whole app
+          app=try/NoidSafe.app
           codesign --verify --deep --strict "$app"
+          hdiutil verify out/*.dmg
           open "$app"
           sleep 30
-          screencapture -x out/started.png || echo "No picture."
+          screencapture -x shown/1-start.png || echo "No picture."
+          n=1
+          for name in "Continue as guest" "Settings" "Network" "Get the app" "Help"; do
+            n=$((n + 1))
+            osascript ../scripts/press.applescript "$name" || echo "::warning::Could not press $name."
+            sleep 3
+            screencapture -x "shown/$n-$name.png" || true
+          done
           pgrep -x noidsafe
           pgrep -x parano1d
           pkill -9 -x noidsafe
@@ -66,4 +80,10 @@ jobs:
         with:
           name: mac-${{ matrix.chip }}
           path: desktop/out/*
+          retention-days: 7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: pictures-${{ matrix.chip }}
+          path: desktop/shown/*
           retention-days: 7
