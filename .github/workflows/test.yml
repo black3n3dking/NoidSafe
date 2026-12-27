@@ -1,10 +1,8 @@
-# Runs every test, with real proofs, on each push and pull request.
+# Runs every test, with real proofs, on each pull request. For a push to main, mac.yml starts it.
 name: Test
 on:
-  push:
-    branches: [main]
   pull_request:
-  workflow_call: # the release waits for it
+  workflow_call: # releases wait for it
 permissions:
   contents: read
 jobs:

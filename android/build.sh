@@ -40,6 +40,7 @@ rm -f "$OUT"/assets/public/sw.js
 cp ../LICENSE ../LICENSE-COMMERCIAL.md ../NOTICE ../desktop/bin/PARANO1D-* "$OUT"/assets/
 cat > "$OUT"/assets/public/js/config.js <<EOF
 export const SERVER = '$SERVER';
+export const LITE = false; // the phone's own code knows whether there is a node inside
 EOF
 
 # Where the app looks for newer versions of itself. Only a test build can look elsewhere.

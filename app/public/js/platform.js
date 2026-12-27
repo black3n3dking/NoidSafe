@@ -1,6 +1,6 @@
 // What differs between the web, the desktop app and the Android app: how to reach the network, and where signing runs.
 import { browserPasskeys } from './passkey.js';
-import { SERVER } from './config.js';
+import { LITE, SERVER } from './config.js';
 import { heightCheck } from './clock.js';
 import { createGateway } from './gateway.js';
 import { either, nodeTransport, remoteProver, withBackup } from './network.js';
@@ -8,6 +8,8 @@ import { workerSigner } from './signer.js';
 
 const native = globalThis.__TAURI__?.core;
 export const desktop = !!native; // the app for Windows or macOS
+/** The desktop app has a node inside. NoidSafe Lite has none, so it reaches the network as the Android app does. */
+const builtIn = desktop && !LITE;
 export const mac = desktop && /Mac/.test(navigator.userAgent);
 /** The Android app hands these to the phone itself, because its web view does not offer them. */
 const phone = globalThis.NoidSafeApp;
@@ -143,12 +145,12 @@ const askWindows =
 export const alone = {
   get: () => installed && localStorage.getItem('noidsafe.alone') === 'true',
   set: async (on) => {
-    await native?.invoke('node_alone', { on });
+    if (builtIn) await native.invoke('node_alone', { on });
     localStorage.setItem('noidsafe.alone', String(on));
     location.reload();
   },
 };
-if (desktop)
+if (builtIn)
   native
     .invoke('node_status')
     .then((n) => {
@@ -162,9 +164,9 @@ const remote = ((!desktop && !alone.get()) || (saved() && !alone.get())) && node
 /* The desktop app has two ways to the blockchain. The cloud answers at once, so it leads while the built-in node catches up. From then on the
    node leads. Whichever is slow or gone, the other takes over, so nothing depends on the cloud being there. */
 let caughtUp = false;
-const askOwn = desktop && withOthers(askWindows);
+const askOwn = builtIn && withOthers(askWindows);
 const local = (method, params) => (caughtUp ? askOwn : askWindows)(method, params);
-if (desktop) {
+if (builtIn) {
   const look = () =>
     native
       .invoke('node_status')
@@ -200,7 +202,7 @@ async function merged(method, params) {
   return a.status === 'fulfilled' ? a.value : cloud;
 }
 
-/* The Android app can ask Parano1d nodes itself. Nodes do not answer web pages, so the phone's own code carries the question. */
+/* The Android app and NoidSafe Lite can ask Parano1d nodes themselves. Nodes do not answer web pages, so the app's own code carries the question. */
 const PUBLIC = ['https://rpc1.no1dwallet.tech', 'https://rpc2.no1dwallet.tech'];
 const open = new Map();
 let asked = crypto.getRandomValues(new Uint32Array(1))[0] >>> 4; // so that an answer meant for the page before a reload finds nobody
@@ -219,7 +221,12 @@ function askPhone(start) {
 }
 
 const phoneFetch = (url, { method = 'GET', body = '' } = {}) =>
-  askPhone((id) => phone.ask(id, url, method === 'POST' ? body : null));
+  askPhone((id) => {
+    const text = method === 'POST' ? body : null;
+    if (phone) return phone.ask(id, url, text);
+    const answer = (r) => open.get(id)?.(r.status, r.text);
+    native.invoke('node_ask', { url, body: text }).then(answer, () => answer({ status: 0 }));
+  });
 if (phone) globalThis.noidSafeAnswer = (id, status, text) => open.get(id)?.(status, text);
 
 /** What answers for passkeys: the browser, or in the apps the system itself. */
@@ -271,30 +278,41 @@ function phonePasskeys() {
 const near = () => (remote ? SERVER : '');
 
 /** What the installed apps do outside the page to update themselves. The website is always the newest version. */
-export const updater = desktop
-  ? {
-      check: () => native.invoke('update_check'),
-      start: () => native.invoke('update_start', { server: near() }),
-      state: () => native.invoke('update_state'),
-      install: () =>
-        native.invoke('update_install').catch((e) => {
-          throw new Error(String(e));
-        }),
+export const updater = mac
+  ? SERVER && {
+      // Without a certificate from Apple a Mac asks the person about every new version. So they load it like the first one.
+      check: async () => {
+        const answer = await fetch(`${SERVER}/downloads`, { signal: AbortSignal.timeout(15_000) });
+        if (!answer.ok) throw new Error('No answer.');
+        return (await answer.json()).macApple?.version;
+      },
+      page: () => openHelp('get'),
     }
-  : phone
+  : desktop
     ? {
-        check: async () => (await askPhone((id) => phone.latest(id))).text(),
-        start: async () => phone.updateStart(near()),
-        state: async () => JSON.parse(phone.updateState()),
-        install: async () => phone.updateInstall(),
+        check: () => native.invoke('update_check'),
+        start: () => native.invoke('update_start', { server: near() }),
+        state: () => native.invoke('update_state'),
+        install: () =>
+          native.invoke('update_install').catch((e) => {
+            throw new Error(String(e));
+          }),
       }
-    : null;
+    : phone
+      ? {
+          check: async () => (await askPhone((id) => phone.latest(id))).text(),
+          start: async () => phone.updateStart(near()),
+          state: async () => JSON.parse(phone.updateState()),
+          install: async () => phone.updateInstall(),
+        }
+      : null;
 
-/** The person's own node, in place of the public ones. Only the Android app. */
-export const ownNode = phone && {
-  get: () => localStorage.getItem('noidsafe.node') ?? '',
-  set: (v) => (v ? localStorage.setItem('noidsafe.node', v) : localStorage.removeItem('noidsafe.node')),
-};
+/** The person's own node, in place of the public ones. Only the apps that ask nodes themselves. */
+export const ownNode = installed &&
+  !builtIn && {
+    get: () => localStorage.getItem('noidsafe.node') ?? '',
+    set: (v) => (v ? localStorage.setItem('noidsafe.node', v) : localStorage.removeItem('noidsafe.node')),
+  };
 
 /** Asks these nodes with the phone's own network code. */
 function phoneNodes(nodeUrls, fetcher = phoneFetch) {
@@ -328,7 +346,7 @@ export const insideNode = hasNode && {
 };
 if (insideNode) phone.runNode(insideNode.on());
 /** Where the app without a node offers the other one. */
-export const otherApp = phone && !hasNode && `${SERVER}/get`;
+export const otherApp = installed && !builtIn && !hasNode && `${SERVER}/get`;
 
 const INSIDE = 'https://node.inside'; // never looked up: the phone's own code knows where its node is
 
@@ -354,10 +372,10 @@ function insideOnly() {
 }
 
 const nodes =
-  phone && (insideNode && insideNode.on() ? insideOnly() : phoneNodes(ownNode.get() ? [ownNode.get()] : PUBLIC));
-const phoneGateway = phone && (remote ? withBackup(remote, nodes) : nodes);
+  ownNode && (insideNode && insideNode.on() ? insideOnly() : phoneNodes(ownNode.get() ? [ownNode.get()] : PUBLIC));
+const phoneGateway = ownNode && (remote ? withBackup(remote, nodes) : nodes);
 
-const network = !desktop
+const network = !builtIn
   ? phoneGateway || remote
   : (method, params = []) =>
       !remote
@@ -381,9 +399,9 @@ export const gateway = (method, params = []) => {
 };
 /** Is there no way to the network right now, as far as this device can tell? */
 export const noNetwork = () =>
-  !navigator.onLine || (!remote && (desktop ? caughtUp : !!insideNode && insideNode.on()) && !peers);
+  !navigator.onLine || (!remote && (builtIn ? caughtUp : !!insideNode && insideNode.on()) && !peers);
 /** Refuses a block number that fits neither the built-in node nor the clock. */
-export const checkHeight = heightCheck(desktop ? () => native.invoke('own_height').catch(() => null) : undefined);
+export const checkHeight = heightCheck(builtIn ? () => native.invoke('own_height').catch(() => null) : undefined);
 /** The server that keeps the encrypted lists. None while the app does without our server. */
 export const askLists =
   ((!desktop && !alone.get()) || (saved() && !alone.get())) &&
@@ -407,10 +425,10 @@ export const prove = async (job) => {
 };
 export const signer = desktop ? nativeSigner() : workerSigner();
 /** The built-in node's progress. Only the installed apps can have one. */
-export const nodeStatus = desktop ? () => native.invoke('node_status') : null;
+export const nodeStatus = builtIn ? () => native.invoke('node_status') : null;
 /** The desktop app opens only these addresses outside itself: our email, the network's own help and the block explorer. */
 export const openHelp = desktop ? (page) => native.invoke('open_help', { page }) : null;
 export const openExplorer = desktop ? (kind, id) => native.invoke('open_explorer', { kind, id }) : null;
-export const nodeSwitch = desktop
+export const nodeSwitch = builtIn
   ? (on) => native.invoke('node_switch', { on }).then(() => native.invoke('restart'))
   : null;

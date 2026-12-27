@@ -36,6 +36,8 @@ export function appUpdates({ store, updater, quiet, changed }) {
 
   return {
     possible: !!updater,
+    /** Opens the download page, where the app cannot replace itself. */
+    page: updater?.page,
     ready,
     check,
     start: () => updater?.start(),

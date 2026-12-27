@@ -27,6 +27,7 @@ import {
   testNode,
   testServer,
   onHanded,
+  openHelp,
   insideNode,
   otherApp,
   updater,
@@ -1232,7 +1233,7 @@ function connectionSetting() {
     );
   };
 
-  const ways = desktop
+  const ways = nodeStatus
     ? [
         ['ours', 'Automatic (recommended)', 'Your node first, then our server and public nodes.', () => use({})],
         ['only', 'Only my built-in node', 'Most private. No online sync.', () => use({ only: true })],
@@ -1250,14 +1251,20 @@ function connectionSetting() {
         otherApp && [
           'other',
           'My own node',
-          'Runs on this phone, in the app with a node.',
+          `Runs on this ${desktop ? 'computer' : 'phone'}, in the app with a node.`,
           null,
           () =>
             h(
               'div',
               { class: 'stack under' },
               h('p', { class: 'muted' }, 'A second app beside this one. Import your recovery phrase there.'),
-              h('div', { class: 'buttons' }, h('a', { class: 'button', href: otherApp }, icon('download'), 'Get it')),
+              h(
+                'div',
+                { class: 'buttons' },
+                desktop
+                  ? action('Get it', () => openHelp('get'))
+                  : h('a', { class: 'button', href: otherApp }, icon('download'), 'Get it'),
+              ),
             ),
         ],
         [
@@ -1484,10 +1491,16 @@ const updates = appUpdates({
   },
 });
 
-const HOW = desktop ? 'NoidSafe restarts. Your wallet stays.' : 'Android asks you to confirm. Your wallet stays.';
+const HOW = updates.page
+  ? 'Opens the download page. Your wallet stays.'
+  : desktop
+    ? 'NoidSafe restarts. Your wallet stays.'
+    : 'Android asks you to confirm. Your wallet stays.';
 
 const updateButton = () =>
-  button('Update now', () => openUpdate({ updates, version: updates.ready(), how: HOW }), 'primary');
+  updates.page
+    ? action('Download', updates.page, { kind: 'primary' })
+    : button('Update now', () => openUpdate({ updates, version: updates.ready(), how: HOW }), 'primary');
 
 function updatesPart() {
   const problem = h('p', { class: 'bad', role: 'alert' });
@@ -1519,7 +1532,11 @@ function updatesPart() {
       h('input', { type: 'checkbox', checked: updates.auto(), onchange: (e) => updates.setAuto(e.target.checked) }),
       'Check automatically',
     ),
-    h('p', { class: 'hint' }, 'Twice a day. Only an update signed by NoidSafe can be installed.'),
+    h(
+      'p',
+      { class: 'hint' },
+      updates.page ? 'Twice a day.' : 'Twice a day. Only an update signed by NoidSafe can be installed.',
+    ),
   );
 }
 
@@ -2111,9 +2128,9 @@ function lostCard() {
 }
 
 /** Following the trail takes a full node, and that is one's own. */
-const canSearch = () => mode === 'node' && (desktop || (insideNode && insideNode.on()));
+const canSearch = () => mode === 'node' && (nodeStatus || (insideNode && insideNode.on()));
 const ownNodeReady = async () =>
-  desktop ? (await nodeStatus()).synced : (await insideNode.status()).stage === 'synced';
+  nodeStatus ? (await nodeStatus()).synced : (await insideNode.status()).stage === 'synced';
 
 /** A safe can hold several payments. If this device missed one, only its own search tells. */
 function searchSetting() {
@@ -4113,7 +4130,7 @@ async function followPrice() {
   setPrice(lastPrice());
   let p = await gateway('price').catch(() => null);
   // The price website often refuses servers, because many of them share an address. Then this device asks it.
-  if (!desktop && Date.now() - (p?.at ?? 0) > 15 * 60_000 && Date.now() - askedDirectly > 5 * 60_000) {
+  if (!nodeStatus && Date.now() - (p?.at ?? 0) > 15 * 60_000 && Date.now() - askedDirectly > 5 * 60_000) {
     askedDirectly = Date.now();
     p = (await askPrice()) ?? p;
   }

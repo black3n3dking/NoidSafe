@@ -12,15 +12,17 @@ import { brotliCompressSync, constants, gzipSync } from 'node:zlib';
 import { fileStore } from './list-files.js';
 import { MAX_ASK, answer, asked, changes } from './lists.js';
 import { cardChecker } from './card-check.js';
+import { DOWNLOADS } from './public/js/downloads.js';
 import { requested, requestedData } from './public/js/fingerprint.js';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
-import { REPOSITORY, releaseData, releaseFile } from './repository.js';
+import { REPOSITORY, macFile, macShelf, newestMac, releaseData, releaseFile } from './repository.js';
 import { exists, isPage } from './public/js/pages.js';
 import { APPS, HEADERS, MAX_CALLS, MAX_JOB, MAX_RPC, createGateway, limiter, visitor } from './gateway.js';
 
 const HERE = fileURLToPath(new URL('.', import.meta.url));
 const ROOT = join(HERE, 'public');
+const macs = macShelf(() => newestMac(REPOSITORY));
 
 const TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -245,7 +247,8 @@ export function createServer({
         const a = await call({ method: 'getContractProtocol', params: [] }, 'health');
         return reply(a.error ? 503 : 200, { ok: !a.error, height: a.result?.tip_height ?? null, prover: !!prover });
       }
-      const app = requested(path);
+      if (path === '/downloads') return reply(200, { ...DOWNLOADS, ...(await macs()) });
+      const app = requested(path) ?? macFile(path);
       if (app) {
         res.writeHead(302, { ...HEADERS, location: releaseFile(REPOSITORY, app), 'cache-control': 'no-store' });
         return res.end();

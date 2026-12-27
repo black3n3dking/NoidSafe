@@ -1,5 +1,16 @@
 # Changelog
 
+## 2.7.0 (28 December 2026)
+
+### Added
+
+- Two apps for the Mac, each for Apple and Intel chips. NoidSafe Lite is small and uses our server, public nodes or a node whose address you enter. The other one has its own node inside. Both fit on one Mac, each with its own wallet.
+- The Mac apps are published by themselves after every push, once all tests have passed and both apps have started on a real Mac. The download page always offers the newest ones.
+
+### Changed
+
+- The Mac app looks for new versions and opens the download page. It no longer replaces itself.
+
 ## 2.6.9 (28 December 2026)
 
 ### Changed

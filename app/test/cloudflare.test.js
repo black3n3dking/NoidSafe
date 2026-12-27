@@ -158,6 +158,27 @@ test('downloads: only the published app, straight from GitHub', async () => {
   };
   const { ask } = cloud({ repository: 'some/where', apps: { windows: null, android: file }, fetcher });
 
+  // The Mac apps are found by themselves, because no commit follows after they were published.
+  const sums = { size: 5, sha256: 'ab'.repeat(32) };
+  const mac = cloud({
+    repository: 'some/where',
+    apps: { android: file },
+    fetcher: async (url) =>
+      url.endsWith('.atom')
+        ? new Response('<link href="https://github.com/some/where/releases/tag/mac-v9.9.8"/>')
+        : Response.json({ macApple: sums, macIntel: sums, macAppleLite: sums, macIntelLite: sums }),
+  });
+  const all = await mac.ask('/downloads', { headers: { origin: 'tauri://localhost' } });
+  assert.equal(all.headers.get('access-control-allow-origin'), 'tauri://localhost', 'the Mac app asks as well');
+  const list = await all.json();
+  assert.deepEqual([list.android.file, list.macIntelLite.version], [file.file, '9.9.8']);
+  assert.ok(!JSON.stringify(list).includes('some/where'));
+  const image = await mac.ask(`/download/${list.macIntelLite.file}`);
+  assert.equal(
+    image.headers.get('location'),
+    'https://github.com/some/where/releases/download/mac-v9.9.8/NoidSafe-Lite_9.9.8_mac-intel.dmg',
+  );
+
   const away = await ask(`/download/${file.file}`);
   assert.deepEqual(
     [away.status, away.headers.get('location')],

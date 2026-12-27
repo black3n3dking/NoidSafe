@@ -1,16 +1,18 @@
-# Builds the Mac apps from this source, starts them, and keeps them for a month. Nothing is published.
-# It runs with every push to main, by hand (Actions, Mac, Run workflow), and as a part of the release.
+# Every push to main: all tests, then the Mac apps are built from this source and started. If all of that went well, they are published
+# as a release of their own, called mac-v<version>, and the website offers them within minutes. Nobody has to do anything.
 name: Mac
 on:
   push:
     branches: [main]
   workflow_dispatch:
-  workflow_call:
 permissions:
   contents: read
 env:
   SERVER: https://app.noidsafe.com
 jobs:
+  test:
+    uses: ./.github/workflows/test.yml
+
   mac:
     strategy:
       fail-fast: false
@@ -49,35 +51,17 @@ jobs:
           rustup toolchain install # the version in rust-toolchain.toml
           rustup target add "$TARGET"
           npm ci
-          ./build.sh --target "$TARGET"
           mkdir out
-          name="NoidSafe_$(node ../scripts/version.mjs)_mac-$CHIP"
-          cp "target/$TARGET"/release/bundle/dmg/*.dmg "out/$name.dmg"
-          cp "target/$TARGET/release/bundle/macos/NoidSafe.app.tar.gz" "out/$name.app.tar.gz"
-      # Clicks through the first pages as a guest and takes pictures. Then the app is ended the hard way, and its node has to end too.
-      - name: Start it
+          version=$(node ../scripts/version.mjs)
+          LITE=1 ./build.sh --target "$TARGET"
+          cp "target/$TARGET"/release/bundle/dmg/"NoidSafe Lite"_*.dmg "out/NoidSafe-Lite_${version}_mac-$CHIP.dmg"
+          ./build.sh --target "$TARGET"
+          cp "target/$TARGET"/release/bundle/dmg/NoidSafe_*.dmg "out/NoidSafe_${version}_mac-$CHIP.dmg"
+      - name: Start both
         working-directory: desktop
         run: |
-          mkdir shown try
-          tar -xzf out/*.app.tar.gz -C try # the file for updates holds the whole app
-          app=try/NoidSafe.app
-          codesign --verify --deep --strict "$app"
-          hdiutil verify out/*.dmg
-          open "$app"
-          sleep 30
-          screencapture -x shown/1-start.png || echo "No picture."
-          n=1
-          for name in "Continue as guest" "Settings" "Network" "Assets" "Help"; do
-            n=$((n + 1))
-            why=$(osascript ../scripts/press.applescript "$name" 2>&1) || echo "::warning::Could not press $name. $(echo "$why" | tr '\n' ' ' | cut -c1-900)"
-            sleep 3
-            screencapture -x "shown/$n-$name.png" || true
-          done
-          pgrep -x noidsafe
-          pgrep -x parano1d
-          pkill -9 -x noidsafe
-          sleep 5
-          if pgrep -x parano1d; then echo "::error::The node is still running."; exit 1; fi
+          bash ../scripts/try-mac.sh out/NoidSafe-Lite_*.dmg "NoidSafe Lite" shown/lite
+          bash ../scripts/try-mac.sh out/NoidSafe_*.dmg "NoidSafe" shown/node
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
@@ -90,3 +74,50 @@ jobs:
           name: pictures-${{ matrix.chip }}
           path: desktop/shown/*
           retention-days: 30
+
+  publish:
+    needs: [test, mac]
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: mac-*
+          path: apps
+          merge-multiple: true
+      - name: Check the files, and whether this version is published already
+        id: look
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          node scripts/mac.mjs apps > fingerprints.txt
+          cat fingerprints.txt
+          tag="mac-v$(node scripts/version.mjs)"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          if gh release view "$tag" > /dev/null 2>&1; then
+            echo "::notice::$tag is published already, and published files never change."
+          else
+            echo "new=yes" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Sign a proof that these files were built here, from this source
+        if: steps.look.outputs.new
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: apps/*
+      # Never the "latest" release: that one belongs to Windows and Android, whose apps look there for updates.
+      - name: Publish
+        if: steps.look.outputs.new
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.look.outputs.tag }}
+        run: |
+          { echo '```'; cat fingerprints.txt; echo '```'; } > notes.md
+          gh release create "$TAG" apps/* --latest=false --target "$GITHUB_SHA" --title "NoidSafe for Mac ${TAG#mac-v}" --notes-file notes.md

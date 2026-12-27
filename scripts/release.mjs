@@ -1,11 +1,10 @@
 // Records the finished apps of a release in app/public/js/downloads.js, so the website links to them and can check them.
-// It also writes latest.json, which tells the installed desktop apps about the new version. Publish that file too.
-//   node scripts/release.mjs owner/repository <folder with the files> [--without-mac]
+// It also writes latest.json, which tells the installed Windows app about the new version. Publish that file too.
+//   node scripts/release.mjs owner/repository <folder with the files>
 // The folder holds, for one version:
 //   NoidSafe_<version>_x64-setup.exe and .exe.sig          Windows, with the signature from `npx tauri signer sign`
-//   NoidSafe_<version>_mac-apple.dmg and _mac-intel.dmg    to download, and for updates _mac-apple.app.tar.gz and so on, each with its .sig
 //   NoidSafe-Lite_<version>.apk and NoidSafe_<version>_node.apk
-// The Mac belongs to every release, so that no list falls behind. With --without-mac the website does not offer it.
+// The Mac apps are not in here: .github/workflows/mac.yml publishes them after every push, and the website finds them by itself.
 // The name of a file becomes part of its link, so never rename one.
 import { createHash } from 'node:crypto';
 import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
@@ -18,7 +17,7 @@ const stop = (text) => {
   process.exit(2);
 };
 
-const [repository, folder, option] = process.argv.slice(2);
+const [repository, folder] = process.argv.slice(2);
 if (!/^[\w.-]+\/[\w.-]+$/.test(repository ?? '') || !folder)
   stop('node scripts/release.mjs owner/repository <folder with the files>');
 if (/[\\/]debug([\\/]|$)/.test(folder))
@@ -29,26 +28,14 @@ const version = there.map((file) => /^NoidSafe_(\d+\.\d\.\d)_x64-setup\.exe$/.ex
 if (version.length !== 1) stop(`${folder} should hold the Windows app of one version.`);
 const [now] = version;
 
-// Each Android app loads its own kind when it updates, and each Mac the one for its chip, so they must never be mixed up.
-const ALL = {
+// Each Android app loads its own kind when it updates, so they must never be mixed up.
+const NAMES = {
   windows: `NoidSafe_${now}_x64-setup.exe`,
-  macApple: `NoidSafe_${now}_mac-apple.dmg`,
-  macIntel: `NoidSafe_${now}_mac-intel.dmg`,
   android: `NoidSafe-Lite_${now}.apk`,
   androidNode: `NoidSafe_${now}_node.apk`,
 };
-const mac = option !== '--without-mac';
-if (mac && !there.some((file) => file.includes('_mac-')))
-  stop(`The Mac files are missing in ${folder}. Load them from the Mac workflow, or add --without-mac.`);
-const NAMES = Object.fromEntries(Object.entries(ALL).filter(([id]) => mac || !id.startsWith('mac')));
-/** What the desktop apps load to update themselves, by the names the updater gives to computers. */
-const UPDATES = {
-  'windows-x86_64': NAMES.windows,
-  ...(mac && {
-    'darwin-aarch64': `NoidSafe_${now}_mac-apple.app.tar.gz`,
-    'darwin-x86_64': `NoidSafe_${now}_mac-intel.app.tar.gz`,
-  }),
-};
+/** What the Windows app loads to update itself, by the name the updater gives to such a computer. */
+const UPDATES = { 'windows-x86_64': NAMES.windows };
 
 const known = new Set([
   'latest.json',
@@ -96,5 +83,4 @@ writeFileSync(
   at('app/repository.js'),
   readFileSync(at('app/repository.js'), 'utf8').replace(/REPOSITORY = '.*'/, `REPOSITORY = '${repository}'`),
 );
-if (!mac) console.log('Without the Mac app.');
 for (const { file, sha256 } of Object.values(list)) console.log(`${sha256}  ${file}`);

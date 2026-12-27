@@ -4,7 +4,7 @@
 import { loadCore } from '../../app/public/js/signer.js';
 import { DOWNLOADS } from '../../app/public/js/downloads.js';
 import { requested, requestedData } from '../../app/public/js/fingerprint.js';
-import { REPOSITORY, releaseData } from '../../app/repository.js';
+import { REPOSITORY, macFile, macShelf, newestMac, releaseData } from '../../app/repository.js';
 import { exists, isPage } from '../../app/public/js/pages.js';
 import { STORY, elsewhere, isFront } from '../../app/public/js/place.js';
 import { MAX_ASK, answer, asked, changes } from '../../app/lists.js';
@@ -55,6 +55,19 @@ export function worker(
 ) {
   let made = null;
   const core = async () => (made ??= await loadCore(module));
+
+  // Every copy of the Worker shares the last answer.
+  const shelf = () => [globalThis.caches?.default, 'https://app.noidsafe.com/last-mac-apps'];
+  const macs = macShelf(() => newestMac(repository, fetcher), {
+    async read() {
+      const [cache, place] = shelf();
+      return (await cache?.match(place))?.json();
+    },
+    async write(kept) {
+      const [cache, place] = shelf();
+      await cache?.put(place, new Response(JSON.stringify(kept), { headers: { 'cache-control': 'max-age=2592000' } }));
+    },
+  });
 
   const allowed = async (limit, who, times = 1) => {
     for (let i = 0; i < times; i++)
@@ -116,7 +129,7 @@ export function worker(
 
   async function page(request, url, env, who) {
     if (request.method !== 'GET' && request.method !== 'HEAD') refuse(405, 'Not allowed.');
-    const file = requested(url.pathname, apps);
+    const file = requested(url.pathname, apps) ?? macFile(url.pathname);
     if (file) return app(file, env, who);
     const content = requestedData(url.pathname, apps);
     if (content) return data(content, request, env, who);
@@ -159,6 +172,11 @@ export function worker(
         const { call } = createGateway({ nodeUrls: env.NOID_RPC.split(','), shared: false, memory });
         const tip = await call({ method: 'getContractProtocol', params: [] });
         return reply(tip.error ? 503 : 200, { ok: !tip.error, height: tip.result?.tip_height ?? null, prover: false });
+      }
+
+      if (url.pathname === '/downloads' && request.method === 'GET') {
+        await allowed(env.READS, who);
+        return reply(200, { ...apps, ...(await macs()) });
       }
 
       const work = { '/rpc': rpc, '/lists': lists }[url.pathname];

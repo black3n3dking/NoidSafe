@@ -55,8 +55,10 @@ export function windowFrame(nodeStatus) {
     note.title = n?.message ?? '';
   };
 
-  read();
-  setInterval(read, 5000);
+  if (nodeStatus) {
+    read();
+    setInterval(read, 5000);
+  } else bar.firstChild.replaceChildren();
 
   // While a dialog is open the browser gives every click to the dialog, even clicks up here. A window must still move and close, so go by position.
   const inside = (e, box) => {

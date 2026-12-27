@@ -1,4 +1,5 @@
 //! NoidSafe for Windows and macOS: the web app in a window, a full Parano1d node inside, and signing on this computer.
+//! NoidSafe Lite is the same without the node. Its page asks the nodes through `node_ask`.
 //! Until the built-in node has caught up, blockchain reads go through public nodes. The key is decrypted by
 //! the app's own window, kept in this process while the wallet is open, and never sent anywhere.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
@@ -61,6 +62,7 @@ struct Node {
 }
 struct Net {
     http: reqwest::Client,
+    plain: reqwest::Client, // follows no address to another one
     id: AtomicU64,
     public: AtomicU64,
     tips: tokio::sync::Mutex<(Option<std::time::Instant>, [Option<u64>; PUBLIC.len()])>, // the last height of each public node
@@ -293,6 +295,47 @@ fn node_status(node: State<'_, Node>) -> Value {
     json!({ "alone": node.alone.load(Relaxed), "synced": node.synced.load(Relaxed), "peers": node.peers.load(Relaxed), "on": !node.off.exists(), "message": *node.note.lock().unwrap() })
 }
 
+/// NoidSafe Lite has a name of its own, so that it can be installed beside the app with a node.
+fn is_lite(app: &tauri::AppHandle) -> bool {
+    app.config().identifier.ends_with(".lite")
+}
+/// Encrypted, or on this computer.
+fn allowed_node(url: &str) -> bool {
+    let Ok(url) = url.parse::<tauri::Url>() else { return false };
+    let safe = url.scheme() == "https" || (url.scheme() == "http" && url.host_str() == Some("127.0.0.1"));
+    safe && url.username().is_empty() && url.password().is_none()
+}
+/// Carries a question of NoidSafe Lite to a node, because nodes do not answer web pages. A status of 0 says that there was no answer.
+#[tauri::command]
+async fn node_ask(
+    url: String,
+    body: Option<String>,
+    app: tauri::AppHandle,
+    net: State<'_, Net>,
+) -> Result<Value, String> {
+    if !is_lite(&app) || !allowed_node(&url) {
+        return Err("Only https.".into());
+    }
+    let ask = match body {
+        Some(text) => net.plain.post(&url).header("content-type", "application/json").body(text),
+        None => net.plain.get(&url),
+    };
+    let answer = async {
+        // Price websites refuse programs that give no name. This one says nothing about the person.
+        let mut r = ask.header("user-agent", "desktop-wallet/1.0").send().await.ok()?;
+        let mut all = vec![];
+        while let Some(part) = r.chunk().await.ok()? {
+            all.extend_from_slice(&part);
+            if all.len() > MOST {
+                return None;
+            }
+        }
+        Some((r.status().as_u16(), String::from_utf8(all).ok()?))
+    };
+    let (status, text) = answer.await.unwrap_or_default();
+    Ok(json!({ "status": status, "text": text }))
+}
+
 /// The newest block of the built-in node, once it has caught up. The app uses it to catch a server that lies about the time.
 #[tauri::command]
 async fn own_height(net: State<'_, Net>, node: State<'_, Node>) -> Result<Option<u64>, String> {
@@ -350,12 +393,13 @@ fn close_wallet(app: &tauri::AppHandle) {
     *app.state::<Key>().0.lock().unwrap() = None;
 }
 
-/// Opens our email address, the network's help page or the exchange. The page can only choose between these.
+/// Opens our email address, our download page, the network's help page or the exchange. The page can only choose between these.
 #[tauri::command]
 fn open_help(page: &str) -> Result<(), String> {
     let address = match page {
         "email" => "mailto:info@noidsafe.com?subject=NoidSafe%20question",
         "buy" => "https://safetrade.com/exchange/NOID-USDT",
+        "get" => "https://app.noidsafe.com/get",
         "docs" => "https://docs.parano1d.org/getting-started/wallet",
         _ => return Err("unknown page".into()),
     };
@@ -478,6 +522,9 @@ fn start_node(app: &tauri::App) -> Node {
         }
     };
     let off = app.path().app_local_data_dir().unwrap_or_default().join("node-off");
+    if is_lite(app.handle()) {
+        return new(off, String::new(), None, "");
+    }
     if off.exists() {
         return new(off, String::new(), None, "Switched off. NoidSafe reads through public nodes.");
     }
@@ -586,6 +633,11 @@ fn main() {
         .manage(Price(tokio::sync::Mutex::new((None, Value::Null))))
         .manage(Net {
             http: reqwest::Client::builder().timeout(Duration::from_secs(20)).build().expect("network"),
+            plain: reqwest::Client::builder()
+                .timeout(Duration::from_secs(20))
+                .redirect(reqwest::redirect::Policy::none())
+                .build()
+                .expect("network"),
             id: AtomicU64::new(1),
             public: AtomicU64::new(0),
             tips: Default::default(),
@@ -605,6 +657,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             rpc,
             node_status,
+            node_ask,
             own_height,
             node_switch,
             node_alone,
@@ -655,6 +708,16 @@ mod tests {
         assert_eq!(ask(Some(430_677), Some(900_000)), [0]); // not possible yet
         assert_eq!(ask(Some(430_677), None), [0, 1]); // nothing is known about the second one yet
         assert_eq!(ask(None, None), [0, 1]);
+    }
+
+    #[test]
+    fn questions_go_only_to_safe_addresses() {
+        for good in ["https://node.example", "https://node.example:8443/rpc", "http://127.0.0.1:9601"] {
+            assert!(allowed_node(good), "{good}");
+        }
+        for bad in ["http://node.example", "http://127.0.0.1.example", "http://a@127.0.0.1", "file:///etc/hosts", "x"] {
+            assert!(!allowed_node(bad), "{bad}");
+        }
     }
 
     #[test]

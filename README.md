@@ -54,10 +54,11 @@ Until then it is a promise, not money. See [SECURITY.md](SECURITY.md#payments-wi
 | --- | --- |
 | Web | [app.noidsafe.com](https://app.noidsafe.com) |
 | Windows 10 and 11 | [Latest release](https://github.com/black3n3dking/NoidSafe/releases/latest) |
+| macOS 11 and newer | [app.noidsafe.com/get](https://app.noidsafe.com/get): Mac Lite, or Mac with its own node, each for Apple and Intel chips |
 | Android 9 and newer | [Latest release](https://github.com/black3n3dking/NoidSafe/releases/latest): NoidSafe Lite, `NoidSafe-Lite_<version>.apk` |
 | Android with node | The same: `NoidSafe_<version>_node.apk`. Both apps fit on one phone, each with its own wallet |
 
-Check a download on [app.noidsafe.com/get](https://app.noidsafe.com/get), or compare its SHA-256 with [`downloads.js`](app/public/js/downloads.js).
+Check a download on [app.noidsafe.com/get](https://app.noidsafe.com/get), or compare its SHA-256 with [`downloads.js`](app/public/js/downloads.js), or for a Mac with the notes of its [release](https://github.com/black3n3dking/NoidSafe/releases).
 
 ## Repository
 
