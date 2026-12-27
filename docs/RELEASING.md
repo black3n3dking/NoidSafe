@@ -41,6 +41,7 @@ Keep offline copies of both keys. Without them, installed apps can never be upda
 
 This way the keys stay on your own computer. Every app has to come from the same commit.
 
+1. `node scripts/currencies.mjs` renews the exchange rates of the currencies that CoinGecko does not know. Commit the result.
 1. Build the node once per version of Parano1d: `android/node/build.sh` lists what it needs.
 2. Build the apps, with the address of your server:
 

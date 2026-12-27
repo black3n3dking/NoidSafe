@@ -1,5 +1,16 @@
 # Changelog
 
+## 2.6.4 (28 December 2026)
+
+### Added
+
+- Values are shown in the currency of your country from the start, for example Kenyan shillings. The time zone of the device says which, and nothing is sent.
+- Settings, Appearance: 151 currencies to choose from. Where CoinGecko has no price, an exchange rate from the release is used, and its day is shown.
+
+### Changed
+
+- Long values are cut short, as in “KES 4.55M”, so that they fit on every screen. The exact amount stays below.
+
 ## 2.6.3 (27 December 2026)
 
 ### Added

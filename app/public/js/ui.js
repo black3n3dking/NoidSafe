@@ -1,5 +1,6 @@
 // Small building blocks: elements, icons, avatars, menus, dialogs and number formats.
 import { copyText } from './platform.js';
+import { PER_DOLLAR, TAKEN, homeCurrency } from './currencies.js';
 import { replace } from './pages.js';
 import { BLOCK_SECONDS, DAY_BLOCKS, NOID } from './safe.js';
 
@@ -154,43 +155,52 @@ export const noid = (micro, places = 2) => `${money(micro, micro < NOID / 100 ? 
 const DAY = 86_400_000;
 let price = null;
 
-/** What values can be shown in. gateway.js and the desktop app ask for the price in the same currencies. */
-export const CURRENCIES = [
-  ['USD', 'US dollar'],
-  ['EUR', 'Euro'],
-  ['GBP', 'British pound'],
-  ['JPY', 'Japanese yen'],
-  ['CNY', 'Chinese yuan'],
-  ['INR', 'Indian rupee'],
-  ['NGN', 'Nigerian naira'],
-  ['ZAR', 'South African rand'],
-  ['BRL', 'Brazilian real'],
-  ['AED', 'UAE dirham'],
-];
-/** With 'NOID' the real amount comes first, and the dollars go below it. */
+const isCurrency = (code) => code === 'USD' || Object.hasOwn(PER_DOLLAR, code);
+
+/** What values can be shown in: the person's own currency, the most used ones, NOID, and all others by name. */
+export function unitChoices() {
+  const names = new Intl.DisplayNames('en', { type: 'currency' });
+  const named = (code) => [code, names.of(code)];
+  const first = [...new Set([homeCurrency(), ...COMMON])];
+  const others = Object.keys(PER_DOLLAR)
+    .filter((code) => !first.includes(code))
+    .map(named)
+    .sort(([, a], [, b]) => a.localeCompare(b));
+  return [...first.map(named), ['NOID', 'NOID'], ...others];
+}
+const COMMON = ['USD', 'EUR', 'GBP', 'JPY', 'CNY', 'INR', 'KES', 'NGN', 'ZAR', 'BRL', 'AED'];
+
+/** With 'NOID' the real amount comes first, and its value goes below it. */
 let unit = 'USD';
 export const setUnit = (v) => {
-  unit = v === 'NOID' || CURRENCIES.some(([c]) => c === v) ? v : 'USD';
+  unit = v === 'NOID' || isCurrency(v) ? v : 'USD';
 };
-/** The price in the chosen currency, or in dollars where it is not known. */
+/** The price in the chosen currency. The price website knows some of them, the others follow from the dollar. */
 const rate = () => {
-  const v = price.rates?.[unit.toLowerCase()];
-  return v > 0 ? [unit, v] : ['USD', price.usd];
+  if (unit === 'NOID' || unit === 'USD') return ['USD', price.usd];
+  return [unit, price.rates?.[unit.toLowerCase()] ?? price.usd * PER_DOLLAR[unit]];
+};
+/** Which day the exchange rate is from, where it is one of ours. */
+export const rateDay = () => (PER_DOLLAR[unit] && !price?.rates?.[unit.toLowerCase()] ? TAKEN : null);
+
+/** “$”, “£” and “¥” alone are for the currency that most people know by them. */
+const sign = (currency) => {
+  const [short] = (0)
+    .toLocaleString('en-US', { style: 'currency', currency, currencyDisplay: 'narrowSymbol' })
+    .match(/^[^\d\s]+/);
+  return /[$£¥]|^kr$/.test(short) && !['USD', 'GBP', 'JPY'].includes(currency) ? 'symbol' : 'narrowSymbol';
 };
 const show = (v, currency, digits) =>
-  v.toLocaleString('en-US', {
-    style: 'currency',
-    currency,
-    currencyDisplay: currency === 'CNY' ? 'symbol' : 'narrowSymbol', // the yen has the same narrow sign
-    ...digits,
-  });
+  v.toLocaleString('en-US', { style: 'currency', currency, currencyDisplay: sign(currency), ...digits });
 export const rateText = () => {
   const [currency, v] = rate();
   return `1 NOID ≈ ${show(v, currency, { maximumSignificantDigits: 3 })}`;
 };
 
-/** Cents only matter for small amounts. */
-const dollars = (v) => {
+/** Cents only matter for small amounts. Long ones are cut short, as in 4.55M, and sooner where the currency is written in letters. */
+const digitsFor = (v, currency) => {
+  const long = /^[A-Z]{3}/.test(show(0, currency)) ? 100_000 : 1_000_000;
+  if (v >= long) return { notation: 'compact', maximumSignificantDigits: 3 };
   const digits = v >= 1000 ? 0 : 2;
   return { maximumFractionDigits: digits, minimumFractionDigits: digits };
 };
@@ -207,7 +217,9 @@ export function usdText(micro) {
       : '';
 
   return (
-    (v > 0 && v < 0.01 ? `≈ under ${show(0.01, currency, dollars(0.01))}` : `≈ ${show(v, currency, dollars(v))}`) + old
+    (v > 0 && v < 0.01
+      ? `≈ under ${show(0.01, currency, digitsFor(0.01, currency))}`
+      : `≈ ${show(v, currency, digitsFor(v, currency))}`) + old
   );
 }
 

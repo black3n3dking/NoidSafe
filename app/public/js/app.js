@@ -38,6 +38,7 @@ import { getPage } from './get.js';
 import { footer, helpPage, privacyPage } from './help.js';
 import { canScan } from './scan.js';
 import { byShortId, followLinks, open as openPage, parts, replace, shortId } from './pages.js';
+import { homeCurrency } from './currencies.js';
 import { askPrice } from './gateway.js';
 import { elsewhere, inApp, isFront, noteWallet } from './place.js';
 import { explorerLink, txDetails } from './explorer.js';
@@ -96,7 +97,8 @@ import {
   setPrice,
   setUnit,
   rateText,
-  CURRENCIES,
+  rateDay,
+  unitChoices,
   short,
   span,
   spinner,
@@ -1088,7 +1090,7 @@ const appearance = () => [
       'label',
       {},
       'Show values in',
-      choose([...CURRENCIES, ['NOID', 'NOID']], unitNow(), (v) => {
+      choose(unitChoices(), unitNow(), (v) => {
         store.write('unit', v);
         setUnit(v);
         route();
@@ -4021,18 +4023,31 @@ function createPage() {
 }
 
 /* ---------- what the money is worth ---------- */
-/** Whoever had switched dollars off, when that was possible, sees NOID first. */
-const unitNow = () => store.read('unit', store.read('dollars', true) ? 'USD' : 'NOID');
+/** Until somebody chooses, it is the currency of their country. Whoever had switched values off, when that was possible, sees NOID. */
+const unitNow = () => store.read('unit', store.read('dollars', true) ? homeCurrency() : 'NOID');
 
 function priceNote() {
   const p = store.read('price', null);
-  return p ? `${rateText()}, CoinGecko, ${moment(p.at)}` : 'No price could be reached yet. NoidSafe keeps trying.';
+  if (!p) return 'No price could be reached yet. NoidSafe keeps trying.';
+  const day = rateDay();
+  return [
+    `${rateText()}, CoinGecko, ${moment(p.at)}.`,
+    day && `Exchange rate of ${new Date(day).toLocaleDateString(undefined, { dateStyle: 'medium', timeZone: 'UTC' })}.`,
+  ]
+    .filter(Boolean)
+    .join(' ');
 }
+
+/** The last price. The example on the front page always has one, if need be that of 27 December 2026. */
+const lastPrice = () => {
+  const p = store.read('price', null);
+  return isFront(location) ? { usd: 0.133, ...p, at: Date.now() } : p;
+};
 
 let askedDirectly = 0;
 async function followPrice() {
   setUnit(unitNow()); // it may have been changed in another tab
-  setPrice(store.read('price', null));
+  setPrice(lastPrice());
   let p = await gateway('price').catch(() => null);
   // The price website often refuses servers, because many of them share an address. Then this device asks it.
   if (!desktop && Date.now() - (p?.at ?? 0) > 15 * 60_000 && Date.now() - askedDirectly > 5 * 60_000) {
@@ -4041,7 +4056,7 @@ async function followPrice() {
   }
   if (p && p.at >= (store.read('price', null)?.at ?? 0)) {
     store.write('price', p);
-    setPrice(p);
+    setPrice(lastPrice());
   }
 }
 

@@ -2,22 +2,44 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { PER_DOLLAR, TAKEN, ZONES, homeCurrency } from '../public/js/currencies.js';
 import { askPrice } from '../public/js/gateway.js';
 import { noteWallet, walletNoted } from '../public/js/place.js';
 
 const read = (path) => readFileSync(new URL(path, import.meta.url), 'utf8');
 
-test('every currency on offer has a price', () => {
-  const list = read('../public/js/ui.js').match(/CURRENCIES = \[([\s\S]*?)\n\];/)[1];
-  const offered = [...list.matchAll(/\['([A-Z]{3})'/g)].map(([, c]) => c.toLowerCase()).join();
-  for (const file of ['../public/js/gateway.js', '../../desktop/src/main.rs'])
-    assert.equal(read(file).match(/vs_currencies=([a-z,]+)/)[1], offered, file);
+test('the web and the desktop app ask for the same prices', () => {
+  const [web, desktop] = ['../public/js/gateway.js', '../../desktop/src/main.rs'].map(
+    (file) => read(file).match(/vs_currencies=([a-z,]+)/)[1],
+  );
+  assert.equal(web, desktop);
+  assert.match(web, /^usd,/);
 });
 
-test('the example on the front page always shows dollars, also without a price', () => {
-  const page = read('../public/js/mywallet.js');
-  assert.match(page, /shown\(bigValue\(125_000 \* NOID, '125,000 NOID'\), '≈ \$[\d,]+'\)/);
-  assert.match(page, /shown\(dollarsFirst\(1000 \* NOID, '1,000 NOID'\), '≈ \$[\d,]+'\)/);
+test('every currency has a rate and a time zone, and no time zone has two', () => {
+  assert.deepEqual(Object.keys(PER_DOLLAR), Object.keys(ZONES));
+  for (const [code, rate] of Object.entries(PER_DOLLAR)) assert.ok(rate > 0 && Number.isFinite(rate), code);
+  const zones = Object.values(ZONES).flatMap((z) => z.split(' '));
+  assert.equal(new Set(zones).size, zones.length);
+  assert.match(TAKEN, /^20\d\d-\d\d-\d\d$/);
+});
+
+test('the time zone says which currency comes first', () => {
+  for (const [zone, code] of Object.entries({
+    'Africa/Nairobi': 'KES',
+    'Africa/Lagos': 'NGN',
+    'Asia/Calcutta': 'INR',
+    'Asia/Kolkata': 'INR',
+    'Europe/Kiev': 'UAH',
+    'Europe/Kyiv': 'UAH',
+    'Europe/Berlin': 'EUR',
+    'Europe/London': 'GBP',
+    'America/New_York': 'USD',
+    'America/Panama': 'USD',
+    UTC: 'USD',
+    'Nowhere/Known': 'USD',
+  }))
+    assert.equal(homeCurrency(zone), code, zone);
 });
 
 test('a price is only taken when it is recent and complete', async () => {

@@ -19,6 +19,7 @@ const FILES = [
     'config',
     'contacts',
     'contract',
+    'currencies',
     'demo',
     'downloads',
     'explorer',

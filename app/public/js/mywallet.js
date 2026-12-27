@@ -490,15 +490,9 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
 
   /**
    * One safe as the app shows it, in a phone on a phone and in a window on a computer. It opens the demo.
-   * The dollars follow the market price, and without one they stay as on 27 December 2026. The demo safe has the same NOID.
+   * The values follow the market price, and without one they stay as on 27 December 2026. The demo safe has the same NOID.
    */
   const example = (app) => {
-    const shown = (value, otherwise) => {
-      const dollars = value.querySelector('.main-usd');
-      dollars.dataset.real = otherwise;
-      dollars.textContent ||= otherwise;
-      return value;
-    };
     const menu = (...items) =>
       items.map(([pic, name], i) => h('span', { class: i ? null : 'on' }, icon(pic), h('small', {}, name)));
     const [home, moves, people, settings] = [
@@ -520,7 +514,7 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
           'div',
           { class: 'card' },
           h('h3', {}, 'Total balance'),
-          shown(bigValue(125_000 * NOID, '125,000 NOID'), '≈ $16,600'),
+          bigValue(125_000 * NOID, '125,000 NOID'),
           h('small', { class: 'muted' }, 'Locked for 10 years'),
         ),
         h(
@@ -531,7 +525,7 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
             'div',
             { class: 'gauge' },
             ring(1, icon('out')),
-            h('span', {}, shown(dollarsFirst(1000 * NOID, '1,000 NOID'), '≈ $133'), h('small', {}, 'Every 30 days')),
+            h('span', {}, dollarsFirst(1000 * NOID, '1,000 NOID'), h('small', {}, 'Every 30 days')),
           ),
         ),
         h(
