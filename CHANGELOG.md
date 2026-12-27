@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.6.1 (27 December 2026)
+
+### Fixed
+
+- The test of the Mac app no longer looks for a button that only the website has.
+
 ## 2.6.0 (27 December 2026)
 
 ### Added
