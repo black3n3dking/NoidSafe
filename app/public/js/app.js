@@ -38,7 +38,8 @@ import { getPage } from './get.js';
 import { footer, helpPage, privacyPage } from './help.js';
 import { canScan } from './scan.js';
 import { byShortId, followLinks, open as openPage, parts, replace, shortId } from './pages.js';
-import { elsewhere, inApp, isFront } from './place.js';
+import { askPrice } from './gateway.js';
+import { elsewhere, inApp, isFront, noteWallet } from './place.js';
 import { explorerLink, txDetails } from './explorer.js';
 import { buildTransactions, spreadsheet } from './history.js';
 import { Store, readSafe, settled, readShareCode, shareCode, validateRecord } from './store.js';
@@ -663,13 +664,8 @@ function drawFront(content) {
       'header',
       { class: 'front-top' },
       h('a', { class: 'home', href: '/' }, logo(32), 'NoidSafe'),
-      h(
-        'nav',
-        { 'aria-label': 'Main' },
-        h('a', { href: inApp(location, '/get') }, 'Get the app'),
-        h('a', { href: inApp(location, '/help') }, 'Help'),
-        h('a', { class: 'button primary', href: inApp(location) }, 'Open wallet'),
-      ),
+      // no buttons here: the card below has them, and twice is once too often
+      h('nav', { 'aria-label': 'Main' }, h('a', { href: inApp(location, '/help') }, 'Help')),
     ),
     h('main', { id: 'main', tabindex: '-1' }, content),
     footer({ settings: false, help: inApp(location, '/help'), privacy: inApp(location, '/privacy') }),
@@ -757,6 +753,8 @@ function draw(content) {
       inSafe ? tab !== 'send' && bottomBar(tab) : page !== 'new' && around[1],
     ].filter(Boolean),
   );
+  // the page itself offers the way to a wallet, and twice is once too often
+  if (guest() && $('main').querySelector('.welcome-card')) shell.querySelector('.top .pill')?.remove();
 }
 
 async function skip(blocks) {
@@ -765,13 +763,17 @@ async function skip(blocks) {
   toast(`Skipped ${span(blocks)}.`);
 }
 
-function setMode(next) {
-  if (next === mode) return;
+function changeMode(next) {
   mode = next;
   store.write('mode', mode);
   status = safe = view = stale = null;
   drafts = {};
   net = networks[mode];
+}
+
+function setMode(next) {
+  if (next === mode) return;
+  changeMode(next);
   go('');
 }
 
@@ -863,6 +865,10 @@ const WALLET_PAGES = {
   transactions: () => (guest() ? mine.welcome() : mine.transactionsPage()),
 };
 
+/** Also when the page is left, because a wallet may have been made or removed on it. */
+const tellFront = () => noteWallet(mine.exists() || store.wallets().length > 0);
+window.addEventListener('pagehide', () => !isFront(location) && tellFront());
+
 /** `moving` is true when somebody only went to another page. */
 async function route(moving = false) {
   const turn = ++ticket;
@@ -877,7 +883,9 @@ async function route(moving = false) {
     return mode === 'demo' ? route() : setMode('demo');
   }
   if (!ALONE.includes(page)) wanted = '';
-  if (['welcome', 'start'].includes(page) && !guest()) return go('');
+  else if (mode === 'demo') changeMode('node'); // these pages are for a real wallet
+  tellFront();
+  if (page === 'welcome' && !guest()) return go('');
   if (page === 'start' && away()) return replace('/welcome');
   if (page === 'new' && guest()) return needWallet('new');
   if (!page && guest() && !store.read('guest', false)) return replace('/welcome'); // the first page
@@ -902,9 +910,9 @@ async function route(moving = false) {
     safe = view = null;
     return frame(mine.entrance(REASONS[wanted]));
   }
-  if (page === 'start' && guest()) {
+  if (page === 'start') {
     safe = view = null;
-    return frame(mine.start());
+    return frame(guest() ? mine.start() : mine.already());
   }
   if (page === 'restore') {
     safe = view = null;
@@ -4021,10 +4029,16 @@ function priceNote() {
   return p ? `${rateText()}, CoinGecko, ${moment(p.at)}` : 'No price could be reached yet. NoidSafe keeps trying.';
 }
 
+let askedDirectly = 0;
 async function followPrice() {
   setUnit(unitNow()); // it may have been changed in another tab
   setPrice(store.read('price', null));
-  const p = await gateway('price').catch(() => null);
+  let p = await gateway('price').catch(() => null);
+  // The price website often refuses servers, because many of them share an address. Then this device asks it.
+  if (!desktop && Date.now() - (p?.at ?? 0) > 15 * 60_000 && Date.now() - askedDirectly > 5 * 60_000) {
+    askedDirectly = Date.now();
+    p = (await askPrice()) ?? p;
+  }
   if (p && p.at >= (store.read('price', null)?.at ?? 0)) {
     store.write('price', p);
     setPrice(p);

@@ -28,7 +28,11 @@ function appCard({ id, name, text, note }) {
     { class: 'stack tight' },
     h('h2', {}, name),
     h('p', { class: 'muted' }, text),
-    h('small', { class: 'hint' }, file ? `${note}, ${Math.ceil(file.size / 1_000_000)} MB` : 'Not published yet.'),
+    h(
+      'small',
+      { class: 'hint' },
+      file ? `${note}, ${Math.ceil(file.size / 1_000_000)} MB` : `${note}. Coming with the next version.`,
+    ),
   );
   if (!file) return card(null, null, about);
 
@@ -125,13 +129,13 @@ function device() {
 }
 
 export function getPage() {
-  const all = APPS.filter(({ id }) => ['windows', 'android'].includes(id) || DOWNLOADS[id]);
+  const all = APPS.filter(({ id }) => ['windows', 'macApple', 'android'].includes(id) || DOWNLOADS[id]);
   const here = device();
   const yours = all.filter(({ id }) => here && id.startsWith(here));
   const others = all.filter((app) => !yours.includes(app));
-  const without = `${DOWNLOADS.macApple ? 'iPhone, iPad and Linux' : 'iPhone, iPad, Mac and Linux'}: use the browser.`;
+  const without = 'iPhone, iPad and Linux: use the browser.';
   const macHelp = (apps) =>
-    apps.some(({ id }) => id.startsWith('mac')) && [
+    apps.some(({ id }) => id.startsWith('mac') && DOWNLOADS[id]) && [
       h('p', { class: 'hint inset' }, 'Which chip? Apple menu, About This Mac.'),
       h('p', { class: 'hint inset' }, 'First start: System Settings, Privacy & Security, Open Anyway.'),
     ];

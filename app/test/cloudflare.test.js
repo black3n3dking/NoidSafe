@@ -281,3 +281,23 @@ test('a busy server is told apart from a broken one, so the app keeps what it sh
   const fetcher = (path, init) => ask(path, init);
   await assert.rejects(nodeTransport({ fetcher })('getContractProtocol'), (e) => e.busy && !e.offline);
 });
+
+test('the last price is shared, so a copy that is refused still has one', async () => {
+  const shelf = new Map();
+  const refused = async () => new Response('{}', { status: 429 });
+  const old = globalThis.caches;
+  globalThis.caches = {
+    default: {
+      match: async (key) => shelf.get(key)?.clone(),
+      put: async (key, answer) => void shelf.set(key, answer),
+    },
+  };
+  try {
+    const kept = { usd: 0.14, rates: { usd: 0.14 }, at: Date.now() + 60_000 };
+    shelf.set(`${SITE}/last-price`, new Response(JSON.stringify(kept)));
+    const [answer] = await (await cloud({ fetcher: refused }).post('/rpc', [{ method: 'price', params: [] }])).json();
+    assert.deepEqual(answer.result, kept);
+  } finally {
+    globalThis.caches = old;
+  }
+});

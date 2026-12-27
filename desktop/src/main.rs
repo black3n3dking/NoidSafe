@@ -277,7 +277,8 @@ async fn rpc(
     }
     Ok(futures_util::future::join_all(calls.iter().map(|c| async {
         if c["method"] == "price" || c["method"] == "tokenInfo" {
-            if node.alone.load(Relaxed) {
+            // the price says nothing about anybody, but the name of a token tells who holds it
+            if c["method"] == "tokenInfo" && node.alone.load(Relaxed) {
                 return json!({ "result": null });
             }
             extra(&net, &price, c).await

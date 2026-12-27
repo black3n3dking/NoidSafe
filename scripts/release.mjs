@@ -1,11 +1,11 @@
 // Records the finished apps of a release in app/public/js/downloads.js, so the website links to them and can check them.
 // It also writes latest.json, which tells the installed desktop apps about the new version. Publish that file too.
-//   node scripts/release.mjs owner/repository <folder with the files>
+//   node scripts/release.mjs owner/repository <folder with the files> [--without-mac]
 // The folder holds, for one version:
 //   NoidSafe_<version>_x64-setup.exe and .exe.sig          Windows, with the signature from `npx tauri signer sign`
 //   NoidSafe_<version>_mac-apple.dmg and _mac-intel.dmg    to download, and for updates _mac-apple.app.tar.gz and so on, each with its .sig
 //   NoidSafe-Lite_<version>.apk and NoidSafe_<version>_node.apk
-// Without any file for a Mac the release is made without the Mac app, and the website does not offer it.
+// The Mac belongs to every release, so that no list falls behind. With --without-mac the website does not offer it.
 // The name of a file becomes part of its link, so never rename one.
 import { createHash } from 'node:crypto';
 import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
@@ -18,7 +18,7 @@ const stop = (text) => {
   process.exit(2);
 };
 
-const [repository, folder] = process.argv.slice(2);
+const [repository, folder, option] = process.argv.slice(2);
 if (!/^[\w.-]+\/[\w.-]+$/.test(repository ?? '') || !folder)
   stop('node scripts/release.mjs owner/repository <folder with the files>');
 if (/[\\/]debug([\\/]|$)/.test(folder))
@@ -37,7 +37,9 @@ const ALL = {
   android: `NoidSafe-Lite_${now}.apk`,
   androidNode: `NoidSafe_${now}_node.apk`,
 };
-const mac = there.some((file) => file.includes('_mac-'));
+const mac = option !== '--without-mac';
+if (mac && !there.some((file) => file.includes('_mac-')))
+  stop(`The Mac files are missing in ${folder}. Load them from the Mac workflow, or add --without-mac.`);
 const NAMES = Object.fromEntries(Object.entries(ALL).filter(([id]) => mac || !id.startsWith('mac')));
 /** What the desktop apps load to update themselves, by the names the updater gives to computers. */
 const UPDATES = {

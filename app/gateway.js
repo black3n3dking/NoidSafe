@@ -9,7 +9,7 @@ export const HEADERS = {
     "script-src 'self' 'wasm-unsafe-eval'",
     "style-src 'self'",
     "img-src 'self'",
-    "connect-src 'self'",
+    "connect-src 'self' https://api.coingecko.com", // the price, when our server is refused there
     "worker-src 'self'",
     "manifest-src 'self'",
     "base-uri 'none'",

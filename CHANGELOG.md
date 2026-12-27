@@ -1,5 +1,23 @@
 # Changelog
 
+## 2.6.3 (27 December 2026)
+
+### Added
+
+- The Mac is in the list of apps for everybody.
+- The front page knows whether this browser has a wallet, and then says “Continue to your wallet”.
+
+### Changed
+
+- Each button is on a page once. “Open wallet” at the top of the front page is gone, and so is “Add wallet” where the page itself offers it.
+- “Create a new wallet” asks first when there is already a wallet, instead of opening it.
+- A release cannot be prepared without its Mac files by mistake.
+
+### Fixed
+
+- “Create a new wallet” and “Import wallet” no longer open the demo after somebody has tried it.
+- Dollar values also appear when the price website refuses our server, and with “Only my built-in node” in the desktop app.
+
 ## 2.6.2 (27 December 2026)
 
 ### Added

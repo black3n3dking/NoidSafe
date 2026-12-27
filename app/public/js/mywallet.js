@@ -34,7 +34,7 @@ import {
 import { movingCode } from './moving.js';
 import { canScan, scan } from './scan.js';
 import { parts } from './pages.js';
-import { STORY } from './place.js';
+import { STORY, walletNoted } from './place.js';
 import { readShareCode, validateRecord, written } from './store.js';
 import { isAddress } from './address.js';
 import { choose, pickedName, suggest } from './picker.js';
@@ -490,9 +490,15 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
 
   /**
    * One safe as the app shows it, in a phone on a phone and in a window on a computer. It opens the demo.
-   * The NOID is fixed, the dollars follow the market price. The demo safe has the same numbers.
+   * The dollars follow the market price, and without one they stay as on 27 December 2026. The demo safe has the same NOID.
    */
   const example = (app) => {
+    const shown = (value, otherwise) => {
+      const dollars = value.querySelector('.main-usd');
+      dollars.dataset.real = otherwise;
+      dollars.textContent ||= otherwise;
+      return value;
+    };
     const menu = (...items) =>
       items.map(([pic, name], i) => h('span', { class: i ? null : 'on' }, icon(pic), h('small', {}, name)));
     const [home, moves, people, settings] = [
@@ -509,18 +515,12 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
       h(
         'div',
         { class: 'mock-page' },
-        h(
-          'div',
-          { class: 'mock-head' },
-          logo(28),
-          h('strong', {}, 'Sam’s safe'),
-          h('span', { class: 'live' }, 'Live price'),
-        ),
+        h('div', { class: 'mock-head' }, logo(28), h('strong', {}, 'Sam’s safe')),
         h(
           'div',
           { class: 'card' },
           h('h3', {}, 'Total balance'),
-          bigValue(125_000 * NOID, '125,000 NOID'),
+          shown(bigValue(125_000 * NOID, '125,000 NOID'), '≈ $16,600'),
           h('small', { class: 'muted' }, 'Locked for 10 years'),
         ),
         h(
@@ -531,7 +531,7 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
             'div',
             { class: 'gauge' },
             ring(1, icon('out')),
-            h('span', {}, dollarsFirst(1000 * NOID, '1,000 NOID'), h('small', {}, 'Every 30 days')),
+            h('span', {}, shown(dollarsFirst(1000 * NOID, '1,000 NOID'), '≈ $133'), h('small', {}, 'Every 30 days')),
           ),
         ),
         h(
@@ -576,12 +576,7 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
           'a',
           { class: 'get-app', href: get },
           icon('download'),
-          h(
-            'span',
-            {},
-            h('strong', {}, 'Get the app'),
-            h('small', {}, DOWNLOADS.macApple ? 'For Windows, Mac and Android' : 'For Windows and Android'),
-          ),
+          h('span', {}, h('strong', {}, 'Get the app'), h('small', {}, 'For Windows, Mac and Android')),
           icon('right'),
         ),
     );
@@ -612,9 +607,14 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
     told(
       app,
       wayIn(
-        'Get started',
+        walletNoted() ? 'Welcome back' : 'Get started',
         [
-          h('a', { class: 'button primary wide', href: `${app}start` }, 'Create a new wallet'),
+          walletNoted() && h('a', { class: 'button primary wide', href: app }, 'Continue to your wallet'),
+          h(
+            'a',
+            { class: `button wide ${walletNoted() ? '' : 'primary'}`, href: `${app}start` },
+            'Create a new wallet',
+          ),
           h('a', { class: 'button wide', href: `${app}restore` }, 'Import wallet'),
           h('a', { class: 'button plain', href: `${app}demo` }, 'Try the demo'),
         ],
@@ -704,6 +704,15 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
       back,
     ]);
   };
+
+  /** Somebody who already has a wallet here and wants a new one. */
+  const already = () =>
+    page('You have a wallet here', [
+      h('a', { class: 'button primary wide', href: '/' }, 'Continue to your wallet'),
+      action('Create a new wallet', another('start'), { kind: 'wide' }),
+      action('Import another wallet', another('restore'), { kind: 'wide' }),
+      h('p', { class: 'hint' }, 'Your wallet stays on this device.'),
+    ]);
 
   /* ---------- first run ---------- */
   /** What the home page shows in place of the wallet, until there is one or its owner logs in. */
@@ -2850,6 +2859,7 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
     unlock,
     ensureOpen,
     entrance,
+    already,
     story,
     welcome,
     start,

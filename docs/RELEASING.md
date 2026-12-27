@@ -10,7 +10,7 @@ A release consists of these files. Installed desktop apps read `latest.json` fro
 | Android | `NoidSafe-Lite_<version>.apk` | the same file |
 | Android with node | `NoidSafe_<version>_node.apk` | the same file |
 
-A release can also be made without the Mac app. Then the website does not offer it.
+The Mac belongs to every release. Only `--without-mac` makes one without it, and then the website does not offer it.
 
 The buttons on the website lead to the GitHub release through `/download/…` on our own address. The website stores only the fingerprints, in [`downloads.js`](../app/public/js/downloads.js). For Android, the page loads the file in small pieces through `/download/…/data`, goes on after a broken connection, and saves it only when the fingerprint is right. The apps load their updates the same way.
 

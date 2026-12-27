@@ -138,7 +138,7 @@ const askWindows =
     fetcher: async (_, { body }) => ({ status: 200, json: () => native.invoke('rpc', { calls: JSON.parse(body) }) }),
   });
 
-/** Without the NoidSafe server. On Windows: nothing but the built-in node, so no public nodes and no price website either.
+/** Without the NoidSafe server. On Windows: nothing but the built-in node, so no public nodes. Only the price comes from elsewhere.
  *  On Android: the nodes below. */
 export const alone = {
   get: () => installed && localStorage.getItem('noidsafe.alone') === 'true',

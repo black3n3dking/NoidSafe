@@ -31,6 +31,16 @@ const PRICE =
   env.NOIDSAFE_PRICE_URL ??
   'https://api.coingecko.com/api/v3/simple/price?ids=parano1d&vs_currencies=usd,eur,gbp,jpy,cny,inr,ngn,zar,brl,aed&include_last_updated_at=true';
 
+/** The market price in every currency on offer, or null. A web page cannot give the name of its program, a server has to. */
+export const askPrice = (fetcher = (...a) => fetch(...a), headers = {}) =>
+  fetcher(PRICE, { headers, signal: AbortSignal.timeout(8000) })
+    .then((r) => r.json())
+    .then(({ parano1d: { last_updated_at: at, ...all } }) => {
+      const rates = Object.fromEntries(Object.entries(all).filter(([, v]) => v > 0 && Number.isFinite(v)));
+      return rates.usd && Date.now() / 1000 - at < 86_400 ? { usd: rates.usd, rates, at: at * 1000 } : null;
+    })
+    .catch(() => null);
+
 const MEDIA = env.NOIDSAFE_MEDIA_URL ?? 'https://tradedata.parano1d.org';
 const EXPLORER = env.NOIDSAFE_EXPLORER_URL ?? 'https://noidexplorer.org/api/v1';
 const HOUR = 3_600_000;
@@ -199,17 +209,11 @@ export function createGateway({
       Date.now() - memory.triedAt > (memory.gotAt === memory.triedAt && memory.triedAt ? 5 * 60_000 : 30_000)
     ) {
       memory.triedAt = Date.now();
-      asking = fetcher(PRICE, { headers: { 'user-agent': 'price-reader/1.0' }, signal: AbortSignal.timeout(8000) })
-        .then((r) => r.json())
-        .then(({ parano1d: p }) => {
-          if (p.usd > 0 && Number.isFinite(p.usd) && Date.now() / 1000 - p.last_updated_at < 86_400) {
-            const { last_updated_at: at, ...all } = p;
-            const rates = Object.fromEntries(Object.entries(all).filter(([, v]) => v > 0 && Number.isFinite(v)));
-            memory.price = { usd: p.usd, rates, at: at * 1000 };
-            memory.gotAt = memory.triedAt;
-          }
-        })
-        .catch(() => {});
+      asking = askPrice(fetcher, { 'user-agent': 'price-reader/1.0' }).then((found) => {
+        if (!found) return;
+        memory.price = found;
+        memory.gotAt = memory.triedAt;
+      });
     }
     await asking;
     return { result: memory.price }; // with its date, so an old price is shown as old

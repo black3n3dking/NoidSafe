@@ -81,8 +81,23 @@ export function worker(
       who,
       calls.reduce((n, c) => n + (Object.hasOwn(COSTLY, c?.method) ? COSTLY[c.method] : 0), 0),
     );
-    const { call } = createGateway({ nodeUrls: env.NOID_RPC.split(','), shared: false, memory });
-    return Promise.all(calls.map((c) => call(c, who)));
+    const { call } = createGateway({ nodeUrls: env.NOID_RPC.split(','), shared: false, memory, fetcher });
+    // Every copy of the Worker shares the last price, because the price website answers few of them.
+    const shelf = calls.some((c) => c?.method === 'price') && globalThis.caches?.default;
+    const place = `${new URL(request.url).origin}/last-price`;
+    const kept =
+      shelf &&
+      (await shelf
+        .match(place)
+        .then((r) => r?.json())
+        .catch(() => null));
+    if (kept?.at > (memory.price?.at ?? 0)) memory.price = kept;
+    const answers = await Promise.all(calls.map((c) => call(c, who)));
+    if (shelf && memory.price && memory.price.at > (kept?.at ?? 0))
+      await shelf
+        .put(place, new Response(JSON.stringify(memory.price), { headers: { 'cache-control': 'max-age=86400' } }))
+        .catch(() => {});
+    return answers;
   }
 
   async function app(file, env, who) {

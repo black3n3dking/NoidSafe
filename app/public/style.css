@@ -745,11 +745,11 @@ button.get-app {
   align-items: center;
   gap: 1.5rem;
 }
-.front-top nav a:not(.button) {
+.front-top nav a {
   color: var(--muted);
   text-decoration: none;
 }
-.front-top nav a:not(.button):hover {
+.front-top nav a:hover {
   color: inherit;
 }
 .front main > .stack {
@@ -907,29 +907,8 @@ button.get-app {
     stroke-dasharray: 0 100;
   }
 }
-.live {
-  margin-left: auto;
-  display: inline-flex;
-  align-items: center;
-  gap: 0.4375rem;
-  font-size: 0.8125rem;
-  color: var(--muted);
-}
-.live::before {
-  content: '';
-  width: 0.5rem;
-  height: 0.5rem;
-  border-radius: 50%;
-  background: var(--accent);
-  animation: breathe 2.4s ease-in-out infinite;
-}
-/* no price, nothing live */
-.mock:has(.main-usd:empty) .live {
-  display: none;
-}
 @media (prefers-reduced-motion: reduce) {
-  .mock .filled,
-  .live::before {
+  .mock .filled {
     animation: none;
   }
 }
@@ -2239,12 +2218,6 @@ dialog button.plain:not(.primary, .danger, .icon-button),
   }
   .front-top {
     padding: 0.75rem 1rem;
-  }
-  .front-top nav {
-    gap: 0.875rem;
-  }
-  .front-top nav a:not(.button) {
-    display: none; /* both are further down the page */
   }
   .only-small,
   .home.only-small {
