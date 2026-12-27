@@ -127,7 +127,7 @@ const TOPICS = [
     'Is it safe?',
     'lock',
     [
-      ['Has NoidSafe been audited?', 'Not yet. Only put in what you can afford to lose.'],
+      ['Has NoidSafe been audited?', 'So far only by the latest AI models. Only put in what you can afford to lose.'],
       ['What if NoidSafe shuts down?', 'Your safes are on the blockchain. The apps work without us.'],
       ['What can NoidSafe see?', 'Which addresses and safes your app asks about. Never your key or your list.'],
       [

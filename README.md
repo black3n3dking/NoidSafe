@@ -23,7 +23,7 @@ flowchart LR
   Safe -->|end date| Rest[Remaining funds]
 ```
 
-> **Early software, not audited.** Only put in what you can afford to lose. See [SECURITY.md](SECURITY.md).
+> **Early software.** So far only the latest AI models have audited it. Only put in what you can afford to lose. See [SECURITY.md](SECURITY.md).
 
 ## Features
 

@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.6.9 (28 December 2026)
+
+### Changed
+
+- The website, the help page and the README say who has audited NoidSafe so far: the latest AI models.
+
+### Fixed
+
+- The line above the page says “Offline” the moment the internet goes, also while an own node is starting.
+
 ## 2.6.8 (28 December 2026)
 
 ### Fixed

@@ -2,7 +2,7 @@
 
 Found a problem? Write to info@noidsafe.com and allow time for a fix before telling others. Never send recovery words.
 
-**No outside expert has audited NoidSafe yet.** Everything below comes from the project's own tests. Until an independent audit is done, only put in what you can afford to lose.
+**So far only the latest AI models have audited NoidSafe.** Everything below comes from those reviews and the project's own tests. Until independent experts have audited it as well, only put in what you can afford to lose.
 
 ## In short
 
@@ -34,7 +34,7 @@ Safes share nothing. Each one is its own contract, with an address made from its
 |                                    | Safe                                                    | NoidSafe                                                                 |
 | ---------------------------------- | ------------------------------------------------------- | ------------------------------------------------------------------------ |
 | In use since                       | 2018, with very large sums                              | 2026, almost no real use                                                 |
-| Outside audits                     | Many, plus formal verification and a bug bounty         | **None yet**                                                             |
+| Outside audits                     | Many, plus formal verification and a bug bounty         | **Only by the latest AI models so far**                                  |
 | Contract code                      | Shared by all safes, extendable with modules and guards | Separate rules in each safe, at most 16 steps, nothing to add or replace |
 | Changing owners after a stolen key | Yes                                                     | **No. The rules are fixed for good**                                     |
 | Approvals                          | Any number out of the owners                            | Every guardian, one after another                                        |

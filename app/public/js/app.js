@@ -4331,6 +4331,11 @@ setInterval(() => {
   if ($('main').querySelector('.connecting')) return ++beat % 2 === 0 ? retry() : undefined;
   if (++beat % 4 === 0 || (safe && confirming()) || (!away() && onTheWay())) follow();
 }, 3000);
+// The line above the page follows the internet at once, not with the next question.
+window.addEventListener('offline', () => {
+  if (mode === 'node' && status) setStale({ at: store.read('last.node', null)?.at, offline: true });
+});
+window.addEventListener('online', () => stale && setStale({ ...stale, offline: false }));
 for (const event of ['online', 'focus'])
   window.addEventListener(event, () => {
     // Coming back to the window must not clear the words or the password somebody is typing or writing down.
