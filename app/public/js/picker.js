@@ -9,8 +9,9 @@ let closeOpen = () => {}; // only one list is open at a time
 export const closeList = () => closeOpen();
 
 /** Shows `items` under `anchor`, or above it when there is no room below. Each item is { value, label, note, face },
- *  or has a `picture` of its own in place of the face that belongs to an address. */
-function openList(anchor, items, { picked, onpick, onclose = () => {} }) {
+ *  or has a `picture` of its own in place of the face that belongs to an address. A `code` stands at the end of the line.
+ *  With `search`, a field above the list leaves only what fits. It also looks in the `words` of an item, which are not shown. */
+function openList(anchor, items, { picked, onpick, onclose = () => {}, search = '' }) {
   closeOpen();
 
   const id = `list-${++last}`;
@@ -25,10 +26,30 @@ function openList(anchor, items, { picked, onpick, onclose = () => {} }) {
         h('strong', {}, item.label),
         item.note && h('small', { class: item.picture ? 'num' : 'mono' }, item.note),
       ),
+      item.code && h('small', { class: 'code' }, item.code),
       item.value === picked && icon('check'),
     ),
   );
-  const list = h('div', { class: 'options', id, role: 'listbox', popover: 'manual', 'aria-label': 'Choices' }, lines);
+  const none = h('p', { class: 'menu-note', role: 'status', hidden: true }, 'Nothing found');
+  const field =
+    search &&
+    h('input', {
+      type: 'search',
+      placeholder: search,
+      'aria-label': search,
+      'aria-controls': id,
+      autocomplete: 'off',
+      spellcheck: 'false',
+      oninput: () => filter(field.value),
+    });
+  const box = h('div', { id, role: 'listbox', 'aria-label': 'Choices' }, lines);
+  const list = h(
+    'div',
+    { class: `options ${search ? 'searched' : ''}`, popover: 'manual' },
+    field,
+    box,
+    search && none,
+  );
   let at = -1;
   let closed = false;
 
@@ -37,8 +58,41 @@ function openList(anchor, items, { picked, onpick, onclose = () => {} }) {
     at = Math.max(0, Math.min(lines.length - 1, i));
     lines[at].classList.add('on');
     lines[at].scrollIntoView({ block: 'nearest' });
-    anchor.setAttribute('aria-activedescendant', lines[at].id);
+    for (const e of [anchor, field]) if (e) e.setAttribute('aria-activedescendant', lines[at].id);
   }
+
+  /** The words somebody types may begin any word of a line. What fits best is marked, so that Enter takes it. */
+  const plain = (text) => text.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
+  const texts = search && items.map((x) => ` ${plain([x.label, x.code, x.words].filter(Boolean).join(' '))}`);
+  function filter(text) {
+    const typed = plain(text).trim();
+    lines.forEach((line, i) => (line.hidden = !texts[i].includes(` ${typed}`)));
+    const fits = lines.flatMap((line, i) => (line.hidden ? [] : [i]));
+    none.hidden = fits.length > 0;
+    if (!fits.length) return;
+    const best =
+      fits.find((i) => plain(items[i].code ?? '') === typed) ??
+      fits.find((i) => plain(items[i].label).startsWith(typed));
+    mark(typed ? (best ?? fits[0]) : fits[0]);
+    place();
+  }
+
+  /** The next line that is shown, up or down. */
+  function step(by) {
+    let i = at + by;
+    while (lines[i]?.hidden) i += by;
+    if (lines[i]) mark(i);
+  }
+
+  field?.addEventListener?.('keydown', (e) => {
+    if (e.key === 'ArrowDown') step(1);
+    else if (e.key === 'ArrowUp') step(-1);
+    else if (e.key === 'Enter') none.hidden && pick(at);
+    else if (e.key === 'Escape' || e.key === 'Tab') close();
+    else return;
+    e.preventDefault();
+    e.stopPropagation();
+  });
 
   function place() {
     if (!anchor.isConnected) return close();
@@ -46,7 +100,7 @@ function openList(anchor, items, { picked, onpick, onclose = () => {} }) {
     const height = window.visualViewport?.height ?? innerHeight; // without the phone's keyboard
     const below = height - box.bottom - 12;
     const above = box.top - 12;
-    const up = below < Math.min(list.scrollHeight, 200) && above > below;
+    const up = below < (search ? 200 : Math.min(list.scrollHeight, 200)) && above > below;
 
     list.style.left = `${box.left}px`;
     list.style.width = `${Math.max(box.width, 128)}px`;
@@ -60,17 +114,20 @@ function openList(anchor, items, { picked, onpick, onclose = () => {} }) {
   };
 
   const moved = (e) => {
-    if (e.target !== list) place();
+    if (!list.contains(e.target)) place();
   };
 
   function close() {
     if (closed) return;
     closed = true;
+    const back = list.contains(document.activeElement);
     list.remove();
+    if (back) anchor.focus();
     closeOpen = () => {};
     document.removeEventListener('pointerdown', outside, true);
     removeEventListener('scroll', moved, true);
     removeEventListener('resize', place);
+    window.visualViewport?.removeEventListener('resize', place);
     removeEventListener('moved', close);
     anchor.setAttribute('aria-expanded', 'false');
     anchor.removeAttribute('aria-activedescendant');
@@ -83,8 +140,10 @@ function openList(anchor, items, { picked, onpick, onclose = () => {} }) {
     onpick(items[i]);
   };
 
-  list.addEventListener('pointerdown', (e) => e.preventDefault()); // the field keeps the focus
-  list.addEventListener('mousedown', (e) => e.preventDefault());
+  // the field keeps the focus, unless somebody wants to search
+  const keep = (e) => e.target !== field && e.preventDefault();
+  list.addEventListener('pointerdown', keep);
+  list.addEventListener('mousedown', keep);
   lines.forEach((line, i) => line.addEventListener('click', () => pick(i)));
 
   (anchor.closest('dialog') ?? document.body).append(list);
@@ -96,12 +155,19 @@ function openList(anchor, items, { picked, onpick, onclose = () => {} }) {
   document.addEventListener('pointerdown', outside, true);
   addEventListener('scroll', moved, true);
   addEventListener('resize', place);
+  window.visualViewport?.addEventListener('resize', place); // the phone's keyboard
   addEventListener('moved', close);
-  return { mark, pick, close, current: () => at };
+  const look = (text = '') => {
+    field.focus();
+    field.value = text;
+    if (text) filter(text);
+  };
+  return { mark, pick, close, look, current: () => at };
 }
 
-/** A field that opens a list. `options` are [value, label, address], where the address is for people and may be left out, or whole items. */
-export function choose(options, value, onchange) {
+/** A field that opens a list. `options` are [value, label, address], where the address is for people and may be left out, or whole items.
+ *  `search` is for long lists, and says what to search for. */
+export function choose(options, value, onchange, search = '') {
   const items = options.map((option) => {
     if (!Array.isArray(option)) return option;
     const [v, label, address] = option;
@@ -129,6 +195,7 @@ export function choose(options, value, onchange) {
   function open() {
     list = openList(field, items, {
       picked,
+      search,
       onpick: (item) => {
         picked = item.value;
         show();
@@ -139,6 +206,7 @@ export function choose(options, value, onchange) {
       },
     });
     list.mark(Math.max(0, where()));
+    if (search && matchMedia('(pointer: fine)').matches) list.look(); // on a phone the keyboard would cover the list
   }
 
   field.addEventListener('click', () => (list ? list.close() : open()));
@@ -148,6 +216,10 @@ export function choose(options, value, onchange) {
       if (!letter && !['ArrowDown', 'ArrowUp'].includes(e.key)) return; // Enter and Space already click
       open();
       if (!letter) return e.preventDefault();
+    }
+    if (letter && search) {
+      list.look(e.key);
+      return e.preventDefault();
     }
     if (letter) {
       typed = Date.now() - typedAt < 800 ? typed + e.key : e.key;

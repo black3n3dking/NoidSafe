@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { PER_DOLLAR, TAKEN, ZONES, homeCurrency } from '../public/js/currencies.js';
+import { COUNTRIES, PER_DOLLAR, TAKEN, ZONES, homeCurrency } from '../public/js/currencies.js';
 import { askPrice } from '../public/js/gateway.js';
 import { noteWallet, walletNoted } from '../public/js/place.js';
 
@@ -21,6 +21,8 @@ test('every currency has a rate and a time zone, and no time zone has two', () =
   for (const [code, rate] of Object.entries(PER_DOLLAR)) assert.ok(rate > 0 && Number.isFinite(rate), code);
   const zones = Object.values(ZONES).flatMap((z) => z.split(' '));
   assert.equal(new Set(zones).size, zones.length);
+  assert.deepEqual(Object.keys(COUNTRIES).sort(), ['USD', ...Object.keys(ZONES)].sort());
+  assert.ok(COUNTRIES.KES === 'KE' && COUNTRIES.EUR.includes('DE'));
   assert.match(TAKEN, /^20\d\d-\d\d-\d\d$/);
 });
 

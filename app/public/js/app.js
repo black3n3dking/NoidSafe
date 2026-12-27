@@ -1090,11 +1090,16 @@ const appearance = () => [
       'label',
       {},
       'Show values in',
-      choose(unitChoices(), unitNow(), (v) => {
-        store.write('unit', v);
-        setUnit(v);
-        route();
-      }),
+      choose(
+        unitChoices(),
+        unitNow(),
+        (v) => {
+          store.write('unit', v);
+          setUnit(v);
+          route();
+        },
+        'Search currency or country',
+      ),
     ),
     h('p', { class: 'hint' }, priceNote()),
   ),

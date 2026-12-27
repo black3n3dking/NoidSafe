@@ -35,9 +35,11 @@ const add = (country, zone) => {
     (found[code] ??= new Set()).add(zone);
 };
 const countries = new Set();
+const used = {};
 for (const line of zones.split('\n')) {
   if (!line || line.startsWith('#')) continue;
   const [country, , zone] = line.split('\t');
+  if (!countries.has(country) && currencyOf(country)) (used[currencyOf(country)] ??= []).push(country);
   countries.add(country);
   add(country, zone);
 }
@@ -60,6 +62,11 @@ ${lines((c) => Number(rates.usd[c.toLowerCase()].toPrecision(4)))}
 /** The time zones where each currency is used. Everywhere else it is the US dollar. */
 export const ZONES = {
 ${lines((c) => `'${[...found[c]].sort().join(' ')}'`)}
+};
+
+/** The countries that use each currency, for the search in Settings. */
+export const COUNTRIES = {
+${['USD', ...codes].map((c) => `  ${c}: '${used[c].join(' ')}',`).join('\n')}
 };
 
 /** The currency of the country whose time zone this device is set to. Nothing is asked, and nothing is sent. */

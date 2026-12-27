@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.6.5 (28 December 2026)
+
+### Added
+
+- The list of currencies has a search field. It finds a currency by its name, its code or a country, for example “Kenya” or “KES”.
+
 ## 2.6.4 (28 December 2026)
 
 ### Added

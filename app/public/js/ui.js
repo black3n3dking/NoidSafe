@@ -1,6 +1,6 @@
 // Small building blocks: elements, icons, avatars, menus, dialogs and number formats.
 import { copyText } from './platform.js';
-import { PER_DOLLAR, TAKEN, homeCurrency } from './currencies.js';
+import { COUNTRIES, PER_DOLLAR, TAKEN, homeCurrency } from './currencies.js';
 import { replace } from './pages.js';
 import { BLOCK_SECONDS, DAY_BLOCKS, NOID } from './safe.js';
 
@@ -160,12 +160,21 @@ const isCurrency = (code) => code === 'USD' || Object.hasOwn(PER_DOLLAR, code);
 /** What values can be shown in: the person's own currency, the most used ones, NOID, and all others by name. */
 export function unitChoices() {
   const names = new Intl.DisplayNames('en', { type: 'currency' });
-  const named = (code) => [code, names.of(code)];
+  const places = new Intl.DisplayNames('en', { type: 'region' });
+  const named = (code) => ({
+    value: code,
+    label: names.of(code),
+    code,
+    words: COUNTRIES[code]
+      .split(' ')
+      .map((c) => places.of(c))
+      .join(' '),
+  });
   const first = [...new Set([homeCurrency(), ...COMMON])];
   const others = Object.keys(PER_DOLLAR)
     .filter((code) => !first.includes(code))
     .map(named)
-    .sort(([, a], [, b]) => a.localeCompare(b));
+    .sort((a, b) => a.label.localeCompare(b.label));
   return [...first.map(named), ['NOID', 'NOID'], ...others];
 }
 const COMMON = ['USD', 'EUR', 'GBP', 'JPY', 'CNY', 'INR', 'KES', 'NGN', 'ZAR', 'BRL', 'AED'];
