@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.5.7 (27 December 2026)
+
+### Changed
+
+- Every push builds and tries the Mac apps on GitHub.
+
+### Fixed
+
+- The icon of the Mac app was missing in the repository.
+
 ## 2.5.6 (27 December 2026)
 
 ### Changed

@@ -1,7 +1,9 @@
-# Builds the Mac apps from this source, starts them, and keeps them for a week. Nothing is published.
-# Start it by hand: Actions, Mac, Run workflow. The release workflow uses it too.
+# Builds the Mac apps from this source, starts them, and keeps them for a month. Nothing is published.
+# It runs with every push to main, by hand (Actions, Mac, Run workflow), and as a part of the release.
 name: Mac
 on:
+  push:
+    branches: [main]
   workflow_dispatch:
   workflow_call:
 permissions:
@@ -44,6 +46,7 @@ jobs:
           TARGET: ${{ matrix.target }}
           CHIP: ${{ matrix.chip }}
         run: |
+          rustup toolchain install # the version in rust-toolchain.toml
           rustup target add "$TARGET"
           npm ci
           ./build.sh --target "$TARGET"
@@ -80,10 +83,10 @@ jobs:
         with:
           name: mac-${{ matrix.chip }}
           path: desktop/out/*
-          retention-days: 7
+          retention-days: 30
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: pictures-${{ matrix.chip }}
           path: desktop/shown/*
-          retention-days: 7
+          retention-days: 30

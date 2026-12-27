@@ -50,7 +50,7 @@ This way the keys stay on your own computer. Every app has to come from the same
    android/build.sh https://your-server node
    ```
 
-3. For the Mac, run the **Mac** workflow on GitHub (Actions, Mac, Run workflow). It builds both kinds, clicks through each on a Mac of that kind, and adds the pictures. Download `mac-apple` and `mac-intel` from its page and unpack them.
+3. For the Mac, push the commit. The **Mac** workflow on GitHub starts by itself, builds both kinds, clicks through each on a Mac of that kind, and adds the pictures. Download `mac-apple` and `mac-intel` from its page and unpack them.
 4. Put all files into one folder, with the names from the table. Sign the updates of the desktop apps, and both Android apps with the same key.
 
    ```sh
