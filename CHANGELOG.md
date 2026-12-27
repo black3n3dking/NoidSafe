@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.5.8 (27 December 2026)
+
+### Changed
+
+- The Mac app has a rounded icon, and it says why macOS asks about the local network.
+
+### Fixed
+
+- The window of the desktop app no longer opens larger than the screen.
+
 ## 2.5.7 (27 December 2026)
 
 ### Changed

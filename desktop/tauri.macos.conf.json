@@ -9,7 +9,8 @@
         "height": 840,
         "minWidth": 380,
         "minHeight": 600,
-        "center": true
+        "center": true,
+        "preventOverflow": true
       }
     ]
   },

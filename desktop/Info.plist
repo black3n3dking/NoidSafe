@@ -4,5 +4,7 @@
 <dict>
 	<key>NSCameraUsageDescription</key>
 	<string>Only while you scan a QR code.</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>The built-in Parano1d node looks for other nodes near you. NoidSafe also works without it.</string>
 </dict>
 </plist>

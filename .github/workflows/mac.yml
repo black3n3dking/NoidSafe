@@ -69,7 +69,7 @@ jobs:
           n=1
           for name in "Continue as guest" "Settings" "Network" "Get the app" "Help"; do
             n=$((n + 1))
-            osascript ../scripts/press.applescript "$name" || echo "::warning::Could not press $name."
+            why=$(osascript ../scripts/press.applescript "$name" 2>&1) || echo "::warning::Could not press $name. $(echo "$why" | tr '\n' ' ' | cut -c1-900)"
             sleep 3
             screencapture -x "shown/$n-$name.png" || true
           done
