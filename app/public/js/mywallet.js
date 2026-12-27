@@ -470,10 +470,9 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
   });
 
   const HEADLINE = 'Look after them, even when you’re gone';
-  /** What a safe is, and then what NoidSafe is. */
+  /** What a safe is for. */
   const SAFE =
     'A timelock safe with periodic releases like a salary makes a lot of sense, especially for long term holders who do not want to sell everything at once.';
-  const PLAIN = 'A wallet and safe for NOID, a cryptocurrency.';
 
   /** The same moment as a picture: what Sam sees at the till. */
   const till = () =>
@@ -532,14 +531,7 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
     h(
       'div',
       { class: 'entrance' },
-      h(
-        'div',
-        { class: 'opening stack' },
-        own && brand(),
-        h('h2', {}, HEADLINE),
-        h('p', { class: 'moment' }, SAFE),
-        h('p', { class: 'muted' }, PLAIN),
-      ),
+      h('div', { class: 'opening stack' }, own && brand(), h('h2', {}, HEADLINE), h('p', { class: 'moment' }, SAFE)),
       way,
       example(),
       h(

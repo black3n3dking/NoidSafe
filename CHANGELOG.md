@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.5.6 (27 December 2026)
+
+### Changed
+
+- The start page is one line shorter.
+
 ## 2.5.5 (27 December 2026)
 
 ### Added

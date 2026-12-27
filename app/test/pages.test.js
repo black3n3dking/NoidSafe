@@ -116,7 +116,6 @@ test('whoever reads without JavaScript finds the same words as on the front page
   const front = at('js/mywallet.js');
   for (const words of [
     'Look after them, even when you’re gone',
-    'A wallet and safe for NOID, a cryptocurrency',
     'A timelock safe with periodic releases like a salary makes a lot of sense, especially for long term holders who do not want to sell everything at once.',
     '3,650 NOID locked for Sam.',
     'Sam can spend up to 30 NOID.',
