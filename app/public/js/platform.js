@@ -279,10 +279,12 @@ const near = () => (remote ? SERVER : '');
 
 /** What the installed apps do outside the page to update themselves. The website is always the newest version. */
 export const updater = mac
-  ? SERVER && {
+  ? {
       // Without a certificate from Apple a Mac asks the person about every new version. So they load it like the first one.
       check: async () => {
-        const answer = await fetch(`${SERVER}/downloads`, { signal: AbortSignal.timeout(15_000) });
+        const answer = await fetch(`${SERVER || 'https://app.noidsafe.com'}/downloads`, {
+          signal: AbortSignal.timeout(15_000),
+        });
         if (!answer.ok) throw new Error('No answer.');
         return (await answer.json()).macApple?.version;
       },
@@ -308,11 +310,13 @@ export const updater = mac
       : null;
 
 /** The person's own node, in place of the public ones. Only the apps that ask nodes themselves. */
-export const ownNode = installed &&
-  !builtIn && {
-    get: () => localStorage.getItem('noidsafe.node') ?? '',
-    set: (v) => (v ? localStorage.setItem('noidsafe.node', v) : localStorage.removeItem('noidsafe.node')),
-  };
+export const ownNode =
+  installed && !builtIn
+    ? {
+        get: () => localStorage.getItem('noidsafe.node') ?? '',
+        set: (v) => (v ? localStorage.setItem('noidsafe.node', v) : localStorage.removeItem('noidsafe.node')),
+      }
+    : null;
 
 /** Asks these nodes with the phone's own network code. */
 function phoneNodes(nodeUrls, fetcher = phoneFetch) {

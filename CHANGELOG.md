@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.7.1 (28 December 2026)
+
+### Fixed
+
+- Settings, Network opens in the Windows app and in the Mac app with a node. In 2.7.0, which was never released, it did not.
+
 ## 2.7.0 (28 December 2026)
 
 ### Added
