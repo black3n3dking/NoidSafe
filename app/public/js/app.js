@@ -106,6 +106,7 @@ import {
   bigValue,
   usd,
   usdText,
+  worthOf,
   waiting,
 } from './ui.js';
 
@@ -1889,7 +1890,7 @@ function checkImport(r) {
             guest() ? 'Watch only. Do not pay into it.' : 'Watch only. Do not pay into it.',
           ),
       rows([
-        ['Limit', `${noid(t.limit)} ${periodText(t.period)}`],
+        ['Limit', h('span', {}, `${noid(t.limit)} ${periodText(t.period)}`, usd(t.limit))],
         ['Ends', dayText(t.endHeight)],
       ]),
       h(
@@ -3692,17 +3693,20 @@ function createPage() {
       showPlan();
     },
   });
+  const cap = text('cap', { inputmode: 'decimal', placeholder: 'No maximum' });
+  const limitWorth = worthOf(limitBox, () => limitNow());
   const plan = h(
     'div',
     { class: 'plan' },
     gauge,
-    h('label', {}, 'Spending limit', h('span', { class: 'suffix' }, limitBox, 'NOID'), lasts),
+    h('label', {}, 'Spending limit', h('span', { class: 'suffix' }, limitBox, 'NOID'), limitWorth, lasts),
   );
 
   function showPlan() {
     clear();
     worth.textContent = usdText(parseMoney(d.deposit) ?? undefined) || '';
     if (!d.limit.trim()) limitBox.value = auto();
+    limitWorth.show();
     const [deposit, limit, total] = [parseMoney(d.deposit), limitNow(), lockBlocks()];
     plan.hidden = !(deposit && d.period && total);
     if (plan.hidden) return;
@@ -3882,12 +3886,7 @@ function createPage() {
             { class: 'more-options', open: d.rest !== 'them' || !!d.cap.trim() },
             h('summary', {}, 'Advanced'),
             d.guards &&
-              h(
-                'label',
-                {},
-                'Maximum per transaction',
-                text('cap', { inputmode: 'decimal', placeholder: 'No maximum' }),
-              ),
+              h('label', {}, 'Maximum per transaction', h('span', { class: 'suffix' }, cap, 'NOID'), worthOf(cap)),
             h('h3', {}, 'Remaining funds go to'),
             pick('rest', d.rest === 'them', taker(), 'At the end date', () => {
               d.rest = 'them';
@@ -3941,7 +3940,7 @@ function createPage() {
           rows([
             ['Safe name', r.name],
             ['Above the limit', t.signers.length ? 'Every guardian approves' : 'Not allowed'],
-            t.signers.length > 0 && t.maxRequest !== NO_CAP && ['Maximum per transaction', noid(t.maxRequest, 6)],
+            t.signers.length > 0 && t.maxRequest !== NO_CAP && ['Maximum per transaction', both(t.maxRequest, 6)],
             t.recovery === t.beneficiary && ['Remaining funds go to', nameOf(t.recovery, r)],
           ]),
           h(

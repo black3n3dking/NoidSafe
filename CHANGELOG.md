@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.6.6 (28 December 2026)
+
+### Changed
+
+- Every field for an amount shows below it, in small, roughly what that is worth while you type. New are the spending limit, the maximum per transaction and payment requests.
+
 ## 2.6.5 (28 December 2026)
 
 ### Added

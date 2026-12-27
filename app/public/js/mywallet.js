@@ -67,6 +67,7 @@ import {
   bigValue,
   usd,
   usdText,
+  worthOf as estimate,
   dollarsFirst,
   ring,
   waiting,
@@ -1596,6 +1597,7 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
             'div',
             { class: 'stack center' },
             h('p', { class: 'headline num' }, noid(asked)),
+            usd(asked),
             picture(said, 'QR code of your request'),
             h('p', { class: 'hint' }, net ? `Works offline until ${clock(until)}.` : 'The payer needs internet.'),
             canScan() && h('button', { type: 'button', onclick: () => scanAny() }, icon('scan'), 'Scan payment'),
@@ -1611,7 +1613,7 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
     onEnter(value, () => go);
     openDialog(
       'Request NOID',
-      [h('label', {}, 'Amount', h('span', { class: 'suffix' }, value, 'NOID')), problem],
+      [h('label', {}, 'Amount', h('span', { class: 'suffix' }, value, 'NOID'), estimate(value)), problem],
       button('Back', receive),
       go,
     );
@@ -1664,6 +1666,7 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
         title,
         [
           h('p', { class: 'headline num' }, noid(p.amount)),
+          usd(p.amount),
           h('p', { class: 'muted' }, `From ${app.payerName(p.from)}`),
           live(look),
         ],
@@ -1699,6 +1702,7 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
         { class: 'stack center' },
         h('div', { class: 'qr moving' }, canvas),
         h('p', { class: 'headline num' }, noid(amount, 6)),
+        usd(amount),
         h('p', { class: 'muted' }, `To ${app.nameOf(to)}`),
         live(() => {
           const b = book.read();

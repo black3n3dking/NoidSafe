@@ -233,6 +233,18 @@ export function usdText(micro) {
 }
 
 export const usd = (micro) => h('small', { class: 'usd num', 'data-micro': String(micro ?? 'none') }, usdText(micro));
+/** Roughly what the amount in a field is worth, small below it, while somebody types. */
+export function worthOf(input, amount = () => parseMoney(input.value)) {
+  const line = usd();
+  line.show = () => {
+    const micro = amount();
+    line.dataset.micro = String(micro || 'none');
+    line.textContent = micro ? usdText(micro) : '';
+  };
+  input.addEventListener('input', line.show);
+  line.show();
+  return line;
+}
 /** Dollars as the main figure. It is empty without a price, and then style.css shows the amount below it in its place. */
 const mainUsd = (micro, name) =>
   h('span', { class: `${name} num main-usd`, 'data-micro': String(micro) }, usdText(micro));
