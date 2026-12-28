@@ -53,9 +53,20 @@ jobs:
           npm ci
           mkdir out
           version=$(node ../scripts/version.mjs)
-          LITE=1 ./build.sh --target "$TARGET"
+          # Packing the disk image fails now and then on GitHub's Macs. Another try only repeats the end of the work.
+          set -o pipefail
+          build() {
+            for try in 1 2 3; do
+              if ./build.sh --target "$TARGET" 2>&1 | tee build.log; then return; fi
+              echo "::warning::Build, try $try: $(tail -n 8 build.log | tr '\n' ' ' | cut -c 1-900)"
+              for disk in /Volumes/dmg.*; do hdiutil detach "$disk" -force || true; done
+              sleep 20
+            done
+            return 1
+          }
+          LITE=1 build
           cp "target/$TARGET"/release/bundle/dmg/"NoidSafe Lite"_*.dmg "out/NoidSafe-Lite_${version}_mac-$CHIP.dmg"
-          ./build.sh --target "$TARGET"
+          build
           cp "target/$TARGET"/release/bundle/dmg/NoidSafe_*.dmg "out/NoidSafe_${version}_mac-$CHIP.dmg"
       - name: Start both
         working-directory: desktop

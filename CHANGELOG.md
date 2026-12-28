@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.7.3 (28 December 2026)
+
+### Fixed
+
+- Building the Mac apps is tried up to three times, because packing them sometimes fails on GitHub's Macs. The reason is shown on the page of the run.
+
 ## 2.7.2 (28 December 2026)
 
 ### Changed
