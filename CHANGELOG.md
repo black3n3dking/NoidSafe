@@ -1,5 +1,16 @@
 # Changelog
 
+## 2.7.7 (28 December 2026)
+
+### Added
+
+- A safe can start with nothing, or with a part. Enter the full amount as the goal, and add money until it is reached.
+
+### Changed
+
+- Money added with Receive no longer raises what can be spent at a time. It lasts longer instead: every deposit starts where the one before it ends. Every device finds it, also a deposit from somebody else.
+- Later deposits are in the list of transactions.
+
 ## 2.7.6 (28 December 2026)
 
 ### Added

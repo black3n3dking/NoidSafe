@@ -46,7 +46,7 @@ import { askPrice } from './gateway.js';
 import { elsewhere, inApp, isFront, noteWallet } from './place.js';
 import { explorerLink, txDetails } from './explorer.js';
 import { buildTransactions, spreadsheet } from './history.js';
-import { Store, readSafe, settled, readShareCode, shareCode, validateRecord } from './store.js';
+import { Store, paidIn, readSafe, settled, readShareCode, shareCode, validateRecord } from './store.js';
 import {
   BLOCK_SECONDS,
   DAY_BLOCKS,
@@ -63,6 +63,7 @@ import { windowFrame } from './frame.js';
 import { pullToRefresh } from './pull.js';
 import { dateField, dayFrom, daysUntil } from './calendar.js';
 import { findSafe } from './find.js';
+import { leastDeposit, nextTurn, turnAddress, turnAt, turnDefinition, turnOf } from './turns.js';
 import { isSafesBackup } from './keys.js';
 import { isAddress } from './address.js';
 import { choose, closeList, pickedName, suggest } from './picker.js';
@@ -136,6 +137,7 @@ const isSafe = (a) =>
       address,
       ...gates.map((g) => g.address),
       ...store.known(r).map((s) => contractAddress(withState(definition, s))),
+      ...store.read(`asked.${r.id}`, []).map((turn) => turnAddress(r.terms, turn)),
     ].includes(a);
   });
 
@@ -258,11 +260,14 @@ const link = (tab) => `/${at(safe.id, tab)}`;
 /* ---------- people ---------- */
 const book = () => store.read(`book.${mode}`, {});
 
+/** A later deposit went to an address of its own. */
+const paidTo = (r, address) => store.read(`funding.${r.network}.${r.id}`, []).some((f) => f.to === address);
+
 function nameOf(address, record = safe) {
   return (
     (mode === 'node' && status?.addresses.find((a) => a.address === address)?.name) ||
     store.ownNames(mode, record)[address] ||
-    store.read('safes', []).find((r) => r.id === address)?.name ||
+    store.read('safes', []).find((r) => r.id === address || paidTo(r, address))?.name ||
     record?.names[address] ||
     (!record && store.list(mode).find((r) => r.names[address])?.names[address]) ||
     status?.addresses.find((a) => a.address === address)?.name ||
@@ -294,7 +299,7 @@ const safeNote = (address) => {
     'p',
     { class: 'notice warn' },
     icon('lock'),
-    `A safe. ${nameOf(beneficiary, r)} can spend ${noid(limit)} more ${periodText(period)}. No refund.`,
+    `A safe. ${nameOf(beneficiary, r)} can spend ${noid(limit)} more ${periodText(period)}. To keep one limit, use Receive in the safe.`,
   );
 };
 
@@ -475,6 +480,8 @@ function startTransaction() {
       h('p', {}, `${nameOf(safe.terms.recovery)} can collect what is left.`),
       button('Close', closeDialog),
     );
+  if (view.place === 'empty')
+    return openDialog('Send', h('p', {}, 'This safe is still empty.'), button('Close', closeDialog));
   if (guest() && owns(safe.terms.beneficiary)) return needWallet(`safe/${safe.id}/send`);
   if (!isBeneficiary())
     return needPerson(
@@ -485,53 +492,169 @@ function startTransaction() {
   go(at(safe.id, 'send'));
 }
 
-/** More money for this safe, from this wallet or from anywhere else. */
-function addMoney() {
-  const { beneficiary, limit, period } = safe.terms;
-  const who = beneficiary === status.active ? 'You' : nameOf(beneficiary);
+/* ---------- adding money: each deposit follows the ones before it, so the limit stays the same (turns.js) ---------- */
+const deposits = () => paidIn(store, safe, mode === 'node' ? mine.book.read() : undefined);
+const sum = (list) => list.reduce((n, x) => n + x.amount, 0);
+
+/** How much of the goal is still missing. Without a goal there is always room. */
+const missing = () => (safe.goal ? Math.max(0, safe.goal - Math.max(view.total, sum(deposits()))) : Infinity);
+const reached = () => missing() < leastDeposit(safe.terms);
+
+const nextDeposit = (amount) =>
+  nextTurn(safe.terms, { coins: view.coins, noted: deposits(), height: status.height, amount });
+const fromText = (turn) =>
+  turn > turnAt(safe.terms, status.height)
+    ? `Can be spent from ${dayText(safe.terms.start + turn * safe.terms.period)}.`
+    : 'Can be spent at once.';
+
+/** This device looks there from now on, whoever pays it in. */
+const expect = (turn) => {
+  const key = `asked.${safe.id}`;
+  if (turn > 0) store.write(key, [...new Set([turn, ...store.read(key, [])])].slice(0, 6));
+};
+
+const tooLate = () =>
+  openDialog('Receive', h('p', {}, 'This safe ends too soon for another deposit.'), button('Close', closeDialog));
+
+/** The address for the next deposit, from this wallet or from anywhere else. */
+function receiveInto() {
+  const { turn, turns } = nextDeposit();
+  if (!turns) return tooLate();
+  const address = turnAddress(safe.terms, turn);
+  expect(turn);
   openDialog(
     'Receive',
     h(
       'div',
       { class: 'stack center' },
-      mine.picture(safe.id, 'QR code of the address of this safe'),
-      h('p', { class: 'mono wrap' }, safe.id),
+      mine.picture(address, 'QR code of the address for the next deposit'),
+      h('p', { class: 'mono wrap' }, address),
       h(
         'div',
         { class: 'buttons receive' },
-        !guest() &&
-          button('From my wallet', () => mine.send(knownPeople(), { scanned: { address: safe.id } }), 'primary'),
+        !guest() && button('From my wallet', topUp, 'primary'),
         action(
           'Copy address',
           async () => {
-            await copyText(safe.id);
+            await copyText(address);
             toast('Address copied.');
           },
           { kind: guest() ? 'primary' : '', lead: 'copy' },
         ),
       ),
-      view.coins.length > 0 &&
-        h(
-          'p',
-          { class: 'hint' },
-          `Each deposit has its own limit. ${who} can spend `,
-          inUsd(limit),
-          ` more ${periodText(period)}.`,
-        ),
-      h('p', { class: 'hint' }, 'Only NOID, no tokens.'),
+      h('p', { class: 'hint' }, `For one deposit of at least ${noid(leastDeposit(safe.terms), 6)}. ${fromText(turn)}`),
+      h('p', { class: 'hint' }, 'The next deposit gets a new address. Only NOID, no tokens.'),
     ),
   );
+}
+
+function topUp() {
+  const record = safe;
+  const least = leastDeposit(safe.terms);
+  const left = missing();
+  const problem = h('p', { class: 'bad', role: 'alert' });
+  const input = h('input', {
+    inputmode: 'decimal',
+    placeholder: '0',
+    autocomplete: 'off',
+    value: left < status.balance ? money(left, 6).replace(/,/g, '') : '',
+  });
+  const info = h('p', { class: 'hint' });
+  const about = () => {
+    problem.textContent = '';
+    const value = parseMoney(input.value);
+    if (!value || value < least) return (info.textContent = `At least ${noid(least, 6)}.`);
+    const { turn, turns, late } = nextDeposit(value);
+    const rest =
+      late > 0 && turns
+        ? ` ${noid(late, 2)} comes too late and goes to ${nameOf(safe.terms.recovery)} at the end.`
+        : '';
+    info.textContent = `${fromText(turn)}${rest}`;
+  };
+  input.addEventListener('input', about);
+  about();
+
+  const form = () =>
+    openDialog(
+      'Add money',
+      [
+        h('label', {}, 'Amount', h('span', { class: 'suffix' }, input, 'NOID'), worthOf(input)),
+        h('p', { class: 'hint' }, `You have ${mine.haveText()}`),
+        info,
+        problem,
+      ],
+      button('Cancel', closeDialog),
+      action('Next', look, { kind: 'primary', problem, busy: 'Checking…' }),
+    );
+
+  async function look() {
+    const value = parseMoney(input.value);
+    if (!value || value < least) throw new Error(`Enter at least ${noid(least, 6)}.`);
+    if (value > left) throw new Error(`Only ${noid(left, 6)} is missing.`);
+    if (left < Infinity && value !== left && left - value < least)
+      throw new Error(`Add all ${noid(left, 6)}, or leave at least ${noid(least, 6)} for later.`);
+    const { turn, turns, late } = nextDeposit(value);
+    if (!turns) throw new Error('This safe ends too soon for another deposit.');
+    const definition = turnDefinition(safe.terms, turn);
+    await net.register(definition);
+    const seen = await net.previewPay(contractAddress(definition), value);
+    await ready();
+    openDialog(
+      'Review',
+      [
+        h('p', { class: 'headline num' }, `Add ${noid(value, 6)}`),
+        usd(value),
+        h(
+          'div',
+          { class: 'person boxed' },
+          avatar(record.id, 36),
+          h('span', {}, h('strong', {}, record.name), h('small', {}, fromText(turn))),
+        ),
+        rows([
+          ['Limit', limitOf(record.terms)],
+          late > 0 && ['Too late to spend', noid(late, 2)],
+          ['Network fee', noid(seen.fee, 6)],
+        ]),
+        h('p', { class: 'hint' }, 'No undo.'),
+        problem,
+      ],
+      button('Back', form),
+      action(
+        'Add money',
+        async () => {
+          // Another deposit may have come in while this window was open.
+          if (safe?.id !== record.id || nextDeposit(value).turn !== turn)
+            throw new Error('Something changed meanwhile. Go back and look again.');
+          expect(turn); // written down first, so the money is found even if the answer is lost
+          const { txid } = await net.pay(seen);
+          const key = `funding.${record.network}.${record.id}`;
+          const to = contractAddress(definition);
+          const note = { amount: value, height: status.height + 1, txid, by: status.active, turn, to };
+          store.write(key, [...store.read(key, []), note]);
+          store.addState(record, definition.state);
+          mine.lists.soon(); // the others in this safe hear of it
+          closeDialog();
+          toast(mode === 'demo' ? 'Money added.' : 'Sent. It is confirmed in about a minute.');
+          await route();
+        },
+        { kind: 'primary', problem, busy: 'Sending…' },
+      ),
+    );
+  }
+  form();
 }
 
 /** The same two buttons as for the wallet. After the end nobody can spend, and new money would only go to whoever collects it. */
 function safeButtons(left) {
   if (ended() || lost()) return null;
   const mayPay = owns(safe.terms.beneficiary) && left > 0;
+  const empty_ = view.place === 'empty';
   return h(
     'div',
     { class: 'buttons' },
     h('button', { type: 'button', class: mayPay ? 'primary' : '', onclick: startTransaction }, icon('out'), 'Send'),
-    h('button', { type: 'button', onclick: addMoney }, icon('in'), 'Receive'),
+    !reached() &&
+      h('button', { type: 'button', class: empty_ ? 'primary' : '', onclick: receiveInto }, icon('in'), 'Receive'),
   );
 }
 
@@ -1860,9 +1983,10 @@ async function accountsPage() {
   return h('div', { class: side ? 'columns' : 'stack' }, main, side);
 }
 
+/** `result` is the payment, or null if the money comes later. */
 function saveNew(record, deposit, by, result) {
   store.save(record);
-  const funding = [{ amount: deposit, height: status.height + 1, txid: result.txid, by }];
+  const funding = result ? [{ amount: deposit, height: status.height + 1, txid: result.txid, by }] : [];
   store.write(`funding.${record.network}.${record.id}`, funding);
   store.write(`handed.${record.id}`, false);
   // Opens at once, before the network has answered anything.
@@ -2263,6 +2387,7 @@ function overview() {
 
   const resets = () => {
     if (ended()) return 'Ended';
+    if (view.place === 'empty') return 'Starts with the first deposit';
     if (!coin) return arriving() ? 'Pending' : 'Unknown';
     return coin.resetsAt ? `Resets in ${span(coin.resetsAt - status.height)}` : 'Available now';
   };
@@ -2296,6 +2421,7 @@ function overview() {
               {},
               h('h2', {}, 'Total balance'),
               arriving() && !view.total ? h('p', { class: 'headline' }, 'Pending') : bigValue(view.total),
+              goalLine(),
             ),
             safeButtons(left),
           ),
@@ -2314,7 +2440,7 @@ function overview() {
                 h(
                   'small',
                   {},
-                  `${money(left, 2)} of ${noid(t.limit)}${view.coins.length > 1 ? ', in one payment' : ''}`,
+                  `${money(left, 2)} of ${noid(t.limit)}${view.coins.filter((c) => c.available > MAX_FEE).length > 1 ? ', in one payment' : ''}`,
                 ),
                 h('small', {}, resets()),
               ),
@@ -2326,7 +2452,10 @@ function overview() {
               rows([
                 ['Limit', limitOf(t)],
                 ['Above the limit', t.signers.length ? 'Guardians approve' : 'Not allowed'],
-                view.coins.length > 1 && ['Deposits', `${view.coins.length}, one limit each`],
+                view.coins.length > 1 && [
+                  'Deposits',
+                  `${view.coins.length}, ${view.coins.some((c) => turnOf(t, c.definition.state) > 0) ? 'one after the other' : 'one limit each'}`,
+                ],
                 !ended() && view.total > left && ['Locked now', dollarsFirst(view.total - left)],
                 ['Ends', ended() ? 'Ended' : dayText(t.endHeight)],
               ]),
@@ -2363,6 +2492,22 @@ function overview() {
         h('small', {}, membersText(t)),
       ),
     ),
+  );
+}
+
+/** How far the saving has come. Whoever did not pay in cannot tell once something was spent. */
+function goalLine() {
+  if (!safe.goal) return null;
+  const saved = safe.goal - Math.min(safe.goal, missing());
+  if (!deposits().length && view.history.some((x) => x.kind !== 'deposit')) return null;
+  if (reached()) return h('p', { class: 'hint' }, 'Goal reached: ', inUsd(safe.goal));
+  const bar = h('i');
+  bar.style.width = `${(saved / safe.goal) * 100}%`;
+  return h(
+    'div',
+    { class: 'goal' },
+    h('div', { class: 'meter' }, bar),
+    h('small', {}, inUsd(saved), ' of ', inUsd(safe.goal), ' saved'),
   );
 }
 
@@ -3580,15 +3725,17 @@ const lockedSum = (record, deposit, done = false) =>
   );
 
 /** The moment it is done. */
-const lockedPage = (record, deposit) =>
+const lockedPage = (record, amount_, paid) =>
   h(
     'section',
     { class: 'card focus locked-page' },
     h('h1', {}, 'Safe created'),
     h('p', { class: 'muted' }, record.name),
-    lockedSum(record, deposit, true),
-    record.network === 'node' && h('p', { class: 'hint' }, 'Confirming, about a minute.'),
-    onChain('tx', store.read(`funding.${record.network}.${record.id}`, [])[0]?.txid),
+    lockedSum(record, amount_, true),
+    record.goal &&
+      h('p', { class: 'hint' }, paid ? [inUsd(paid), ' is in. Add the rest with Receive.'] : 'Add money with Receive.'),
+    paid > 0 && record.network === 'node' && h('p', { class: 'hint' }, 'Confirming, about a minute.'),
+    paid > 0 && onChain('tx', store.read(`funding.${record.network}.${record.id}`, [])[0]?.txid),
     h('a', { class: 'button primary wide', href: `/${at(record.id)}` }, 'Open safe'),
   );
 
@@ -3606,6 +3753,7 @@ function createPage() {
     days: '',
     period: 0,
     deposit: '',
+    now: null, // how much of it is paid in right away, once somebody has typed that
     months: '',
     cap: '',
     guards: null,
@@ -3749,6 +3897,13 @@ function createPage() {
 
   const limitNow = () => (d.limit.trim() ? parseMoney(d.limit) : share());
 
+  /** What is paid in at once: everything if the wallet has it, unless somebody types something else. */
+  const payNow = () => {
+    const goal = parseMoney(d.deposit) ?? 0;
+    if (d.now === null) return goal < status.balance ? goal : 0;
+    return d.now.trim() ? parseMoney(d.now) : 0;
+  };
+
   /** The person who can take money out, as a sentence starts with them. */
   const taker = () => d.spender.name.trim() || 'The recipient';
 
@@ -3759,6 +3914,7 @@ function createPage() {
     const rest = d.rest === 'them' ? d.spender : d.recovery;
     const names = {};
     const limit = limitNow();
+    const goal = parseMoney(d.deposit);
 
     // “Account 1” means nothing to the others, who have an Account 1 of their own.
     for (const p of [d.spender, rest, ...signers])
@@ -3768,6 +3924,7 @@ function createPage() {
       network: mode,
       names,
       states: [],
+      goal: payNow() < goal ? goal : undefined,
       terms: {
         beneficiary: d.spender.address,
         signers: signers.map((s) => s.address),
@@ -3938,14 +4095,6 @@ function createPage() {
         need(limit, 'Enter a spending limit, for example 10.');
         need(limit > MAX_FEE, `The limit must be more than the network fee of ${noid(MAX_FEE)}.`);
         need(deposit > limit, 'The amount must be more than one limit.');
-        need(
-          deposit < status.balance,
-          status.total > status.balance
-            ? `Only ${noid(status.balance)} is free until your last payment is confirmed. Try again in a minute.`
-            : status.balance
-              ? `This wallet has ${noid(status.balance)}. Enter a smaller amount.`
-              : 'This wallet is empty. Add NOID under Home, Receive.',
-        );
       },
     ],
     [
@@ -4050,6 +4199,7 @@ function createPage() {
 
         return [
           lockedSum(r, parseMoney(d.deposit)),
+          nowField(leastDeposit(t)),
           h(
             'div',
             {},
@@ -4073,9 +4223,49 @@ function createPage() {
           ),
         ];
       },
-      () => {},
+      () => {
+        const goal = parseMoney(d.deposit);
+        const now = payNow();
+        const least = leastDeposit(collect().terms);
+        need(now !== null, 'Enter the deposit as a number, or leave it empty.');
+        need(now <= goal, `The safe is for ${noid(goal, 6)}. Deposit that much or less.`);
+        if (now && now < goal) {
+          need(now >= least, `Deposit at least ${noid(least, 6)}, or nothing for now.`);
+          need(goal - now >= least, `Deposit all of it, or leave at least ${noid(least, 6)} for later.`);
+        }
+        need(
+          !now || now < status.balance,
+          status.total > status.balance
+            ? `Only ${noid(status.balance)} is free until your last payment is confirmed. Try again in a minute.`
+            : `This wallet has ${noid(status.balance)}. Deposit less, or leave it empty.`,
+        );
+      },
     ],
   ];
+
+  function nowField(least) {
+    const input = h('input', {
+      inputmode: 'decimal',
+      placeholder: '0',
+      autocomplete: 'off',
+      value: d.now ?? (payNow() ? money(payNow(), 6).replace(/,/g, '') : ''),
+      oninput: (e) => {
+        d.now = e.target.value;
+        clear();
+        about();
+      },
+    });
+    const note = h('small', { class: 'hint' });
+    const about = () => {
+      const now = payNow();
+      note.textContent =
+        now === parseMoney(d.deposit)
+          ? `Balance ${mine.haveText()}`
+          : `Rest later, at least ${noid(least, 6)} each time.`;
+    };
+    about();
+    return h('label', {}, 'Deposit now', h('span', { class: 'suffix' }, input, 'NOID'), worthOf(input), note);
+  }
 
   function clear() {
     problem.textContent = '';
@@ -4129,12 +4319,14 @@ function createPage() {
             }
 
             const record = collect();
-            const deposit = parseMoney(d.deposit);
+            const deposit = payNow();
 
             store.save(record); // saved first, so the rules are never lost if the answer is
-            saveNew(record, deposit, sender, await net.fund(buildSafe(record.terms).definition, deposit));
+            const paid = deposit ? await net.fund(buildSafe(record.terms).definition, deposit) : null;
+            saveNew(record, deposit, sender, paid);
+            const all = parseMoney(d.deposit);
             delete drafts.create;
-            frame(lockedPage(record, deposit));
+            frame(lockedPage(record, all, deposit));
           },
           { kind: 'primary', problem, busy: last ? 'Creating…' : 'Checking…' },
         ),

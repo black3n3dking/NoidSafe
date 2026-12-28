@@ -8,8 +8,9 @@ import { available, createChain } from './chain.js';
 import { loadCore } from '../public/js/signer.js';
 import { emptyBook, walletTransport } from '../public/js/wallet.js';
 import { Network, nodeTransport, remoteProver } from '../public/js/network.js';
-import { Store, readSafe, validateRecord } from '../public/js/store.js';
+import { Store, paidIn, readSafe, readShareCode, settled, shareCode, validateRecord } from '../public/js/store.js';
 import { findSafe } from '../public/js/find.js';
+import { nextTurn, turnDefinition, turnState } from '../public/js/turns.js';
 import { paymentFile, readPaymentFile, readRequest, requestText } from '../public/js/offline.js';
 import {
   lockKey,
@@ -303,6 +304,109 @@ run('lost records: the words, the backup and the blockchain are enough', { skip 
   v = await fresh();
   assert.ok(v.coins[0].available < 0.4 * NOID && v.total > 384 * NOID);
   child.store.save(record);
+});
+
+run('a safe with a goal is filled bit by bit, and the limit stays the same', { skip }, async (t) => {
+  const { chain, member } = await world(t);
+  const [saver, child, friend, shop] = await Promise.all([1, 2, 3, 4].map(member));
+  for (let i = 0; i < 2; i++) chain.give(saver.address, 50 * NOID);
+  chain.give(friend.address, 50 * NOID);
+
+  const start = chain.height();
+  const terms = {
+    beneficiary: child.address,
+    recovery: saver.address,
+    signers: [],
+    start,
+    period: DAY_BLOCKS,
+    endHeight: start + 20 * DAY_BLOCKS,
+    limit: 10 * NOID,
+    maxFee: NOID / 10,
+    maxRequest: 10 * NOID,
+    rules: 2,
+  };
+  const goal = 100 * NOID;
+  const made = validateRecord({ name: 'House', network: 'node', terms, names: {}, states: [], goal });
+  const code = shareCode(made);
+  /** A device that was only given the code when the safe was made. */
+  const join = (m) => {
+    const record = readShareCode(code);
+    assert.equal(record.goal, goal);
+    m.store.save(record);
+    return record;
+  };
+  const look = async (m, record) => {
+    const { height } = await m.net.status();
+    return settled(m.store, record, await readSafe(m.net, m.store, record, height), height, m.book());
+  };
+  const mine = join(saver);
+  const theirs = join(child);
+  assert.equal((await look(child, theirs)).place, 'empty', 'an empty safe is not a lost one');
+
+  const add = async (m, record, amount) => {
+    const v = await look(m, record);
+    const noted = paidIn(m.store, record, m.book());
+    const { turn } = nextTurn(terms, { coins: v.coins, noted, height: chain.height(), amount });
+    const { txid } = await m.net.fund(turnDefinition(terms, turn), amount);
+    const key = `funding.node.${record.id}`;
+    m.store.write(key, [...m.store.read(key, []), { amount, height: chain.height() + 1, txid, turn }]);
+    return turn;
+  };
+  assert.equal(await add(saver, mine, 20 * NOID), 0);
+  assert.equal(await add(saver, mine, 30 * NOID), 2, 'also before the first one is confirmed');
+  await chain.mine();
+  chain.forget(); // the server knows nothing either
+
+  // The other device was told nothing about the second deposit.
+  child.store.swept.clear();
+  let v = await look(child, theirs);
+  assert.equal(v.place, 'here');
+  assert.equal(v.total, 50 * NOID);
+  assert.deepEqual(
+    v.coins.map((c) => c.available),
+    [10 * NOID, 0],
+    'only the first one can be spent',
+  );
+  const pay = async (coin, amount) => {
+    const act = { payout: { address: shop.address, amount } };
+    const { successor } = await child.net.submit(coin, act, await child.net.preview(coin, act));
+    child.store.addState(theirs, successor.state);
+    await chain.mine();
+  };
+  await assert.rejects(pay(v.coins[1], NOID));
+  await pay(v.coins[0], 9 * NOID);
+  v = await look(child, theirs);
+  for (const coin of v.coins) await assert.rejects(pay(coin, 2 * NOID));
+
+  // A friend with a device of their own adds some, and it goes behind the others.
+  const known = join(friend);
+  friend.store.swept.clear();
+  assert.equal(await add(friend, known, 20 * NOID), 5);
+  await chain.mine(2 * DAY_BLOCKS + 5);
+
+  // The second deposit has its turn now. The official checker accepts the payment.
+  child.store.swept.clear();
+  v = await look(child, theirs);
+  const second = v.coins.find((c) => c.amount === 30 * NOID);
+  assert.equal(second.available, 10 * NOID);
+  await pay(second, 9 * NOID);
+  assert.equal((await shop.net.status()).balance, 18 * NOID);
+
+  // A new computer with nothing but the code and a node that saw no payment.
+  chain.forget();
+  const node = `http://127.0.0.1:${chain.server.address().port}`;
+  const gateway = async (method, params) =>
+    (await (await fetch(node, { method: 'POST', body: JSON.stringify({ id: 1, method, params }) })).json()).result;
+  const height = chain.height();
+  const states = await findSafe({ gateway, signer: child.signer, record: readShareCode(code), height });
+  assert.equal(states.length, 3);
+  assert.ok(states.some((x) => x.join() === turnState(terms, 5).join()));
+  const store = new Store(memory());
+  const again = readShareCode(code);
+  store.save(again);
+  for (const x of states) store.addState(again, x);
+  const all = await readSafe(child.net, store, again, height);
+  assert.ok(all.total > 51.9 * NOID && all.total < 52 * NOID);
 });
 
 run('payments settle, expire honestly and never spend the same coin twice', { skip }, async (t) => {

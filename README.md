@@ -30,6 +30,7 @@ flowchart LR
 | | |
 | --- | --- |
 | **Spending limits** | Per day, week, month or year |
+| **Savings goal** | Start a safe with nothing or a part, and add money until the goal is reached |
 | **Guardians** | Approve larger amounts |
 | **Built-in wallet** | Made with a passkey or a password. 24 words, also open the official wallet |
 | **Several accounts** | Add more for free, all with the same recovery phrase |
@@ -134,7 +135,7 @@ Tests that need real proofs are skipped when the programs from `core` have not b
 
 - A safe cannot be edited, cancelled or closed early.
 - Every guardian must approve. If one never answers, that money waits for the end date.
-- Each new deposit has its own limit.
+- Money added with Receive follows what is there, so the limit stays the same. Money sent to a safe's first address in any other way has a limit of its own.
 - NOID only. Other tokens stay in the wallet.
 - Above 20,000 NOID per period, keep a backup file: these safes cannot be found from the blockchain.
 - Dates are estimates, counted in blocks of about 30 seconds.

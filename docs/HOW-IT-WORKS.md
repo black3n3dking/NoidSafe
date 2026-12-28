@@ -9,6 +9,13 @@ The rules are in [`app/public/js/safe.js`](../app/public/js/safe.js): one contra
 - Safes made before version 2.4.1 follow the first rules for good. The app knows both (`rules` in [`safe.js`](../app/public/js/safe.js)).
 - After the end date, the person chosen for it collects what is left.
 
+**Adding money** ([`turns.js`](../app/public/js/turns.js)). The network counts a limit for every deposit, so two deposits side by side could be spent twice as fast. NoidSafe therefore puts them one after the other. The life of a safe is a row of periods, and Receive gives the address of the next free ones. That address says that nothing is left of the limit before its first period begins, and the network refuses every payment until then. Guardians can release more at any time.
+
+- The address follows from the rules and the number of the period, so every device finds the money by itself. The app looks at the next 24 periods and a part of the others about once an hour, and at once when the online list tells it to.
+- What somebody did not spend stays theirs. So after a pause two deposits can be used side by side, but never more in total than one limit for each period since the start, give or take one.
+- The goal is a note of the app, not a rule of the network. The app stops offering an address once it is reached, but nobody can keep others from sending money.
+- The end date does not move. The app says when a deposit comes too late to be spent before it.
+
 The app works out every contract address and result itself and compares them with the network's answers before anything is signed. The recipient, amount and fee are read back from the finished transaction and compared with what you asked for. The current block is checked against the clock, or against your own node.
 
 **Reaching the blockchain** ([`platform.js`](../app/public/js/platform.js)).

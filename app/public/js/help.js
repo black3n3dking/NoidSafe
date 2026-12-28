@@ -78,7 +78,14 @@ const TOPICS = [
       ['How do I send more than the limit?', 'Send it. Every guardian must approve.'],
       ['Why not the full limit in one payment?', 'The network fee counts too.'],
       ['A guardian does not answer', 'The limit still works. Larger amounts stay locked.'],
-      ['Can I add money later?', 'Yes. Each deposit has its own limit, so more can be spent.'],
+      [
+        'Can I add money later?',
+        'Yes. Open the safe, then Receive. The limit stays the same: the new money lasts longer.',
+      ],
+      [
+        'Can I start with nothing?',
+        'Yes. Enter the full amount as your goal, and add money when you have it. Each time at least one limit.',
+      ],
       ['What happens at the end date?', 'The chosen person collects what is left.'],
     ],
   ],

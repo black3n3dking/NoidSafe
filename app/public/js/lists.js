@@ -111,6 +111,8 @@ export const supported = async () => {
 
 /** `ask(question)` reaches the server. `introduce(index, anchor)` signs a card, and needs an open wallet. */
 export function myLists({ store, ask, signer, introduce, accounts, addAccounts, changed = () => {} }) {
+  /** A note about a safe that is here already may mean new money in it. Nothing in the note is taken over: the blockchain is asked. */
+  const again = (id) => store.swept.delete(id);
   let none = false; // this server keeps no lists
   const on = () => !!ask && !none && !!store.read('list.key', null) && !store.read('list.off', false);
   const safes = () => store.list('node');
@@ -165,7 +167,9 @@ export function myLists({ store, ask, signer, introduce, accounts, addAccounts, 
       ...Object.fromEntries(names.map(([a, n]) => [a, n.slice(0, 40)])),
       ...store.read('book.node', {}),
     });
-    store.write('list.sent', { ...data.sent, ...store.read('list.sent', {}) });
+    const sent = store.read('list.sent', {});
+    for (const [k, n] of Object.entries(data.sent ?? {})) if (!(sent[k] >= n)) sent[k] = Number(n) || 1;
+    store.write('list.sent', sent);
     for (const code of data.invites ?? []) invite(code);
     addAccounts(data.accounts ?? []);
   }
@@ -181,7 +185,10 @@ export function myLists({ store, ask, signer, introduce, accounts, addAccounts, 
       return true;
     }
     if (record.network !== 'node' || !people(record).some((a) => mine.includes(a))) return true;
-    if (known(record.id)) return true;
+    if (known(record.id)) {
+      again(record.id);
+      return true;
+    }
 
     const now = waiting();
     if (now.some((r) => r.id === record.id)) return true;
@@ -277,9 +284,11 @@ export function myLists({ store, ask, signer, introduce, accounts, addAccounts, 
     for (const record of safes()) {
       if (store.read(`handed.${record.id}`, null) === null) continue; // made by somebody else
       const others = people(record).filter((a) => !mine.includes(a));
+      // Once when it is made, and again with every later deposit, so that they look for the money.
+      const times = Math.max(1, store.read(`funding.node.${record.id}`, []).length);
 
       for (const address of others) {
-        if (sent[`${record.id}:${address}`]) continue;
+        if (sent[`${record.id}:${address}`] >= times) continue;
         for (const text of await ask({ do: 'card.get', address })) {
           const card = await readCard(signer, address, text);
           if (!card) continue;
@@ -287,7 +296,7 @@ export function myLists({ store, ask, signer, introduce, accounts, addAccounts, 
           const arrived = await ask({ do: 'inbox.add', box: card.box, note }).catch(() => false); // full: tried again later
           ask.check();
           if (!arrived) break;
-          sent[`${record.id}:${address}`] = 1;
+          sent[`${record.id}:${address}`] = times;
           store.write('list.sent', sent);
           break;
         }

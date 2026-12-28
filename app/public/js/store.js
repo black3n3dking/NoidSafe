@@ -1,6 +1,7 @@
 // Saved safes and settings on this device. Safes hold public terms only. The wallet key is stored encrypted, by keys.js.
 import { DAY_BLOCKS, allowance, buildSafe, withState } from './safe.js';
 import { buildTransactions } from './history.js';
+import { turnAddress, turnState, turnsToLook } from './turns.js';
 
 const KEEP_STATES = 40;
 
@@ -53,6 +54,8 @@ export function validateRecord(raw) {
     terms,
     names,
     states,
+    // How much the owner wants to save in it, if it was not all there at the start. The contract does not know it.
+    ...(Number.isSafeInteger(raw.goal) && raw.goal > 0 && { goal: raw.goal }),
   };
 }
 
@@ -81,6 +84,7 @@ export class Store {
     this.storage = storage;
     this.onChange = onChange;
     this.swept = new Map(); // when every known address of a safe was last looked at
+    this.rounds = new Map(); // and how often, see turnsToLook
   }
 
   read(key, fallback) {
@@ -233,6 +237,10 @@ export class Store {
       this.forget(record); // notes from an earlier time would vouch for the names in this code
       return this.save(record);
     }
+    if (record.goal && !old.goal) {
+      old.goal = record.goal;
+      this.save(old);
+    }
     for (const s of record.states) if (!old.states.some((x) => x.join() === s.join())) this.addState(old, s);
   }
 
@@ -254,7 +262,8 @@ export class Store {
 
   /** What this device noted about a safe besides its rules: amounts, names of payments and where it was last seen. */
   forget({ id, network }) {
-    for (const k of ['handed', 'last', 'place', 'coins', 'sent', `funding.${network}`]) this.drop(`${k}.${id}`);
+    for (const k of ['handed', 'last', 'place', 'coins', 'sent', 'asked', `funding.${network}`])
+      this.drop(`${k}.${id}`);
   }
 
   remove(record) {
@@ -279,9 +288,9 @@ const CODE = 'noidsafe1:';
 const SHARED = 6; // states in a code
 
 export function shareCode(record) {
-  const { name, network, terms, names, states } = written(record);
+  const { name, network, terms, names, states, goal } = written(record);
   const bytes = new TextEncoder().encode(
-    JSON.stringify({ name, network, terms, names, states: states.slice(-SHARED) }),
+    JSON.stringify({ name, network, terms, names, states: states.slice(-SHARED), goal }),
   );
 
   return (
@@ -312,7 +321,8 @@ export function readShareCode(code) {
 }
 
 /** Where a safe's money is. A coin that cannot be seen is rarely lost: it may still be on its way in, or a block may have arrived between two questions.
- *  here: visible (or collected). arriving: sent, not in a block yet. failed: never went in. settling: gone for a moment. lost: moved on without this device. */
+ *  here: visible (or collected). arriving: sent, not in a block yet. failed: never went in. settling: gone for a moment. lost: moved on without this device.
+ *  empty: made to be filled later, and nothing has come in yet. */
 const ARRIVE = 20;
 const SETTLE = 3; // blocks
 
@@ -320,6 +330,8 @@ export function placeOf(store, record, view, height, book = {}) {
   const key = `place.${record.id}`;
   const known = store.read(key, {});
 
+  if (!view.total && !known.seen && record.goal && !record.states.length && !paidIn(store, record, book).length)
+    return 'empty';
   if (record.network !== 'node' || view.history.some((t) => t.kind === 'collect')) return 'here';
   // Anybody can send a speck to a safe. Real money of a safe is never less than its fee ceiling, which the contract keeps back.
   if (view.coins.some((c) => c.amount >= record.terms.maxFee)) {
@@ -330,10 +342,16 @@ export function placeOf(store, record, view, height, book = {}) {
     if (known.missing == null || known.missing > height) store.write(key, { seen: true, missing: height });
     return height < (known.missing ?? height) + SETTLE ? 'settling' : 'lost';
   }
-  const [paid] = store.read(`funding.node.${record.id}`, []);
+  const [paid] = paidIn(store, record, book);
   if (!paid) return !record.states.length && height < record.terms.start + ARRIVE ? 'arriving' : 'lost'; // a code shared right after creating
   if (book.activity?.some((a) => a.txid === paid.txid && a.status === 'expired')) return 'failed';
   return book.pending?.some((p) => p.txid === paid.txid) || height < paid.height + ARRIVE ? 'arriving' : 'lost';
+}
+
+/** What this device has paid into a safe. A later deposit that never went in does not count. */
+export function paidIn(store, record, book = {}) {
+  const gone = (f) => book.activity?.some((a) => a.txid === f.txid && a.status === 'expired');
+  return store.read(`funding.${record.network}.${record.id}`, []).filter((f, i) => (!i && !record.goal) || !gone(f));
 }
 
 /** The same view, filled in so that nobody sees an empty safe while the network catches up. */
@@ -342,11 +360,21 @@ export function settled(store, record, view, height, book) {
   const last = place === 'settling' && store.read(`last.${record.id}`, null);
 
   if (last?.coins?.length) return { ...view, coins: last.coins, total: last.total, place };
-  if (place !== 'arriving' && place !== 'failed') return { ...view, place };
+  if (place !== 'arriving' && place !== 'failed') {
+    const paid = paidIn(store, record, book).map((f) => f.txid);
+    const onWay = (t) => book?.pending?.some((p) => p.txid === t.txid);
+    return {
+      ...view,
+      place,
+      history: view.history
+        .filter((t) => t.kind !== 'deposit' || paid.includes(t.txid))
+        .map((t) => (t.kind === 'deposit' && onWay(t) ? { ...t, status: 'arriving' } : t)),
+    };
+  }
   return {
     ...view,
     place,
-    total: place === 'arriving' ? store.read(`funding.node.${record.id}`, []).reduce((n, f) => n + f.amount, 0) : 0,
+    total: place === 'arriving' ? paidIn(store, record, book).reduce((n, f) => n + f.amount, 0) : 0,
     history: view.history.map((t) => (t.kind === 'deposit' ? { ...t, status: place } : t)),
   };
 }
@@ -372,7 +400,23 @@ export async function readSafe(network, store, record, height) {
   const named = told.filter((s) => possible(s, record.terms)).slice(0, 64);
   const all = !(Date.now() - store.swept.get(record.id) < SWEEP);
   const noted = Object.keys(store.held(record)).map((k) => k.split(','));
-  const candidates = [built.definition.state, ...record.states.slice(all ? 0 : -NEWEST), ...noted, ...named];
+  const funding = store.read(`funding.${record.network}.${record.id}`, []);
+  // Deposits that wait for their turn: those made here, and now and then those that somebody else may have made.
+  const turns = new Set([...funding.map((f) => f.turn), ...store.read(`asked.${record.id}`, [])].filter((n) => n > 0));
+  let looked = true;
+  if (all && record.network === 'node') {
+    const round = store.rounds.get(record.id) ?? 0;
+    const places = turnsToLook(record.terms, height, round);
+    const address = (n) => turnAddress(record.terms, n);
+    try {
+      for (const n of await network.filled(places, address, record.terms.maxFee)) turns.add(n);
+      store.rounds.set(record.id, round + 1);
+    } catch {
+      looked = false; // a busy server does not keep anybody from their safe, and the next look tries again
+    }
+  }
+  const queued = [...turns].map((n) => turnState(record.terms, n));
+  const candidates = [built.definition.state, ...record.states.slice(all ? 0 : -NEWEST), ...noted, ...named, ...queued];
   const unique = [...new Map(candidates.map((s) => [s.join(), s])).values()];
 
   const places = [...unique.map((s) => withState(built.definition, s)), ...built.gates.map((g) => g.definition)];
@@ -397,7 +441,7 @@ export async function readSafe(network, store, record, height) {
       record.states = [...fresh.slice(0, room), ...record.states]; // what this device knows itself stays the newest
       store.save(record);
     }
-    if (all) store.swept.set(record.id, Date.now());
+    if (all && looked) store.swept.set(record.id, Date.now());
   }
   const coins = pockets
     .flat()
@@ -413,13 +457,6 @@ export async function readSafe(network, store, record, height) {
     total: coins.reduce((n, c) => n + c.amount, 0),
     requests: waiting,
     more: money.some((l) => l.more), // too many small payments to look at them all
-    ...buildTransactions(
-      record,
-      built,
-      safeCalls,
-      gateCalls,
-      waiting,
-      store.read(`funding.${record.network}.${record.id}`, []),
-    ),
+    ...buildTransactions(record, built, safeCalls, gateCalls, waiting, funding),
   };
 }

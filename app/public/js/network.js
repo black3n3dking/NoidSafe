@@ -313,6 +313,12 @@ export class Network {
     return Object.assign(found, { heights, more: from !== null });
   }
 
+  /** Which of these places hold at least so much? One plain question for each, and nothing is registered anywhere. */
+  async filled(places, addressOf, least) {
+    const lists = await Promise.all(places.map((p) => this.rpc('getSlotsByOwner', [addressOf(p)])));
+    return places.filter((_, i) => lists[i].some((c) => !c.empty && c.value >= least));
+  }
+
   async knownStates(definition) {
     const r = await this.optional('walletListObjectStates', [await this.register(definition), null, 64], {
       states: [],

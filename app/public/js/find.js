@@ -3,6 +3,7 @@
 // leaves a trail that anyone who holds the rules can follow (see `trail` in safe.js), so no server or old device is needed.
 import { TRAIL, buildSafe, trailRange, withState } from './safe.js';
 import { contractAddress, encodeOpening, toHex } from './contract.js';
+import { turnAddress, turnState, turnsIn } from './turns.js';
 
 const STEP = 60; // questions to the node at the same time
 /** Returns the counters of every coin, the largest first. A safe can hold several, and somebody who knows its rules can place small ones, so
@@ -20,6 +21,19 @@ export async function findSafe({ gateway, signer, record, height, progress = () 
   };
 
   const found = new Map();
+
+  // Deposits that nobody has touched since are where the rules say, one place for each turn. The first is always looked at.
+  const turns = Array.from({ length: turnsIn(terms) - 1 }, (_, i) => i + 1);
+  while (turns.length) {
+    const some = turns.splice(0, STEP);
+    const lists = await Promise.all(some.map((t) => gateway('getSlotsByOwner', [turnAddress(terms, t)])));
+    lists.forEach((coins, i) => {
+      const value = coins.reduce((n, c) => n + (c.empty ? 0 : c.value), 0);
+      if (value >= terms.maxFee)
+        found.set(turnState(terms, some[i]).join(), { state: turnState(terms, some[i]), value });
+    });
+    if (progress(0) === false) return [];
+  }
   for (let high = to; high > from; high -= STEP) {
     const low = Math.max(from, high - STEP);
     const slots = await Promise.all(Array.from({ length: high - low }, (_, i) => gateway('getSlot', [low + i])));

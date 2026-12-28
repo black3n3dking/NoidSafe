@@ -1297,6 +1297,14 @@ input::-ms-reveal {
 #account-worth .main-usd:not(:empty) + small {
   display: none;
 }
+.goal {
+  display: grid;
+  gap: 0.375rem;
+  margin-top: 0.75rem;
+}
+.goal small {
+  color: var(--muted);
+}
 #stale .offline + .hint {
   margin-top: 0.5rem;
 }

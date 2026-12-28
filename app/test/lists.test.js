@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { fileStore } from '../list-files.js';
 import { emptyBook } from '../public/js/wallet.js';
 import { openNote, sealNote } from '../public/js/lists.js';
+import { NOID } from '../public/js/safe.js';
 import { validateRecord } from '../public/js/store.js';
 import { answer, family, make, skip, world } from './people.js';
 
@@ -96,6 +97,37 @@ test('the others in a safe hear about it, however late they join', { skip }, asy
   assert.ok(await aunt.lists.sync());
   assert.equal(aunt.lists.waiting().length, 0);
   assert.equal(stranger.lists.waiting().length, 0);
+});
+
+test('the others hear about every later deposit, and only look at the blockchain', { skip }, async (t) => {
+  const { device } = await world(t);
+  const [saver, child] = [await device(), await device()];
+  const record = { ...family(child.address, saver.address, saver.address), goal: 100 * NOID };
+  record.terms.signers = [];
+  record.terms.maxRequest = record.terms.limit;
+  const safe = validateRecord(record);
+  make(saver, safe);
+  await child.lists.sync();
+  await saver.lists.sync();
+  await child.lists.sync();
+  const [invite] = child.lists.waiting();
+  assert.equal(invite.goal, 100 * NOID);
+  child.store.merge(invite);
+  child.store.swept.set(safe.id, Date.now());
+
+  const key = `funding.node.${safe.id}`;
+  for (const n of [1, 2]) {
+    saver.store.write(key, [
+      ...saver.store.read(key, []),
+      { amount: 20 * NOID, height: 424_100, txid: `${n}`, turn: n },
+    ]);
+    child.store.swept.set(safe.id, Date.now());
+    const before = JSON.stringify(child.store.list('node'));
+    await saver.lists.sync();
+    await child.lists.sync();
+    assert.equal(child.store.swept.has(safe.id), n === 1, `deposit ${n}`);
+    assert.equal(JSON.stringify(child.store.list('node')), before, 'the note itself changes nothing');
+  }
 });
 
 test('switching the online list off deletes it', { skip }, async (t) => {

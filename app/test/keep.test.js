@@ -7,6 +7,7 @@ import { contractAddress, decodeOpening } from '../public/js/contract.js';
 import { findSafe } from '../public/js/find.js';
 import { Network } from '../public/js/network.js';
 import { DAY_BLOCKS, NOID, buildSafe, withState } from '../public/js/safe.js';
+import { turnAddress, turnState } from '../public/js/turns.js';
 import { Store, readSafe, readShareCode, settled, shareCode, validateRecord, written } from '../public/js/store.js';
 
 const START = 423_000;
@@ -43,6 +44,7 @@ function chain(height, named = []) {
     }
     if (method === 'walletListObjectStates')
       return { states: named.map((state) => ({ object: { state }, has_balance: true })) };
+    if (method === 'getSlotsByOwner') return coins.filter((c) => c.owner === first);
     if (method === 'getSlot') return coins.find((c) => c.slot_index === first) ?? { empty: true };
     throw Object.assign(new Error('No history.'), { code: 'unsupported' });
   };
@@ -138,4 +140,25 @@ test('the search finds every payment into a safe, not only the newest', async ()
   };
   const found = await findSafe({ gateway: c.rpc, signer, record: device().record(), height });
   assert.deepEqual(found, [old, decoy], 'the largest first');
+
+  // One that waits for its turn, 300 days ahead, and a speck in another turn.
+  c.add(turnAddress(terms, 300), 5000 * NOID);
+  c.add(turnAddress(terms, 200), 50);
+  const all = await findSafe({ gateway: c.rpc, signer, record: device().record(), height });
+  assert.deepEqual(all, [turnState(terms, 300), old, decoy]);
+});
+
+test('a deposit from somebody else is seen without being told, and a busy server costs nothing', async () => {
+  const c = chain(START + 100);
+  c.add(address, 100 * NOID);
+  c.add(turnAddress(terms, 10), 40 * NOID);
+  const { store, view } = device();
+  assert.equal((await view(c)).total, 140 * NOID);
+  assert.equal((await view(c)).total, 140 * NOID, 'and it stays on the screen');
+
+  const busy = { ...c, rpc: (m, p) => (m === 'getSlotsByOwner' ? Promise.reject(new Error('busy')) : c.rpc(m, p)) };
+  const other = device();
+  assert.equal((await other.view(busy)).total, 100 * NOID);
+  assert.equal((await other.view(c)).total, 140 * NOID, 'the next look finds it');
+  assert.ok(store.held({ id: address }));
 });
