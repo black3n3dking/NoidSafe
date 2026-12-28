@@ -950,30 +950,25 @@ button.get-app {
   margin: 0;
   padding: 0;
   list-style: none;
-  animation: passing 45s linear infinite;
+  justify-content: space-around;
+  min-width: 100%; /* so that the second row starts where the first one ends */
+  animation: passing 40s linear infinite;
 }
 .passing:hover ul {
   animation-play-state: paused;
 }
 .passing li {
-  display: flex;
-  align-items: center;
-  gap: 0.625rem;
-  padding: 0.5rem 1.5rem;
+  padding: 0.5rem 1.625rem;
   color: var(--muted);
-  font-weight: 600;
-  white-space: nowrap;
 }
 .passing :is(svg, img) {
-  width: 1.5rem;
-  height: 1.5rem;
+  display: block;
+  width: 2rem;
+  height: 2rem;
   fill: currentColor;
 }
 .passing img {
   filter: grayscale(1);
-}
-.passing .icon {
-  fill: none;
 }
 @keyframes passing {
   to {

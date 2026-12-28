@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.8.1 (28 December 2026)
+
+### Changed
+
+- The row “Built alongside” shows the marks without the names.
+
 ## 2.8.0 (28 December 2026)
 
 ### Added

@@ -1,6 +1,6 @@
 // What NoidSafe is built on and connects to, for the front page and the first page of the wallet. These are the names of others. None of them is a partner of NoidSafe,
 // so the page does not say so. The marks come from Simple Icons (CC0), in one quiet colour.
-import { h, icon, svg } from './ui.js';
+import { h, svg } from './ui.js';
 
 const MARKS = [
   [
@@ -41,17 +41,17 @@ const MARKS = [
   ],
 ];
 
-/** `first` is the mark of Parano1d. The row is there twice, so that it can move on without an end. Readers hear it once. */
+/** `first` is the mark of Parano1d. Only the marks are seen, and readers hear the names. The row is there twice, so that it can move on
+ *  without an end. */
 export function builtWith(first) {
-  const one = (picture, name) => h('li', {}, picture, h('span', {}, name));
+  const one = (name, picture) => h('li', { role: 'img', 'aria-label': name, title: name }, picture);
   const mark = (d) => svg('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true' }, svg('path', { d }));
   const row = (again) =>
     h(
       'ul',
       again ? { 'aria-hidden': 'true' } : {},
-      one(first(), 'Parano1d'),
-      MARKS.map(([name, d]) => one(mark(d), name)),
-      one(icon('coins'), 'CoinGecko'),
+      one('Parano1d', first()),
+      MARKS.map(([name, d]) => one(name, mark(d))),
     );
   return h('div', { class: 'built' }, h('h2', {}, 'Built alongside'), h('div', { class: 'passing' }, row(), row(true)));
 }
