@@ -147,7 +147,7 @@ const TOPICS = [
     [
       [
         'Can I have several accounts?',
-        'Yes. Open the wallet menu and choose Add account. One recovery phrase brings them all back.',
+        'Yes, for free. On Home, tap your account, then Add account. All of them use the same recovery phrase.',
       ],
       [
         'Can I run my own node?',

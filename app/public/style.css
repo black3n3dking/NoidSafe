@@ -1319,6 +1319,9 @@ input::-ms-reveal {
 #account-worth .main-usd:not(:empty) + small {
   display: none;
 }
+.everything:has(.account-now) + .hint {
+  margin-top: 0.625rem;
+}
 .account-now {
   gap: 0.625rem;
   margin-top: 0.5rem;

@@ -3,6 +3,9 @@
 
 /** So many empty addresses in a row end the search. The official wallet looks as far. */
 export const AHEAD = 20;
+/** Would the search still find account `next`, when `held` are the numbers of the accounts that hold something? */
+export const reachable = (next, held) => next <= Math.min(LAST, Math.max(0, ...held) + AHEAD);
+
 const TOGETHER = 5;
 const LAST = 1000;
 const MOST = 50; // accounts from one search, in case a server claims that every address is in use

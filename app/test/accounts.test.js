@@ -1,7 +1,7 @@
 // A wallet that comes from the official app brings all its addresses along.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { findAccounts } from '../public/js/accounts.js';
+import { AHEAD, findAccounts, reachable } from '../public/js/accounts.js';
 
 const coin = { slot_index: 7, creation_id: '9', value: 5, empty: false };
 const nothing = { slot_index: 0, creation_id: 0, value: 0, empty: false };
@@ -63,4 +63,12 @@ test('what could not be asked is never taken for empty', async () => {
 test('a wallet that is locked meanwhile ends the search', async () => {
   const address = async (i) => (i > 6 ? Promise.reject(new Error('locked')) : `a${i}`);
   await assert.rejects(findAccounts({ gateway: network({ noid: [1] }).gateway, address, known: [0] }), /locked/);
+});
+
+test('a new account is only offered where a recovery phrase alone would find it again', async () => {
+  assert.equal(reachable(1, [0]), true);
+  assert.equal(reachable(AHEAD, [0]), true);
+  assert.equal(reachable(AHEAD + 1, [0]), false);
+  assert.equal(reachable(AHEAD + 1, [0, 3]), true);
+  assert.equal(reachable(1001, [1000]), false);
 });

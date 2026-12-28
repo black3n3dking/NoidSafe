@@ -32,6 +32,7 @@ flowchart LR
 | **Spending limits** | Per day, week, month or year |
 | **Guardians** | Approve larger amounts |
 | **Built-in wallet** | Made with a passkey or a password. 24 words, also open the official wallet |
+| **Several accounts** | Add more for free, all with the same recovery phrase |
 | **Guest and demo** | Look around without a wallet |
 | **Your currency** | Balances in the money of your country, 151 to choose from, with the NOID below |
 | **Tokens** | See and send Parano1d tokens from the wallet |

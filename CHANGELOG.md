@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.7.4 (28 December 2026)
+
+### Added
+
+- Home shows the account in use, also when there is only one. Tap it to see all accounts, and to add another one with the same recovery phrase.
+
+### Changed
+
+- A new account is refused after 20 empty ones, because a recovery phrase alone would not find it again.
+
 ## 2.7.3 (28 December 2026)
 
 ### Fixed

@@ -1,6 +1,6 @@
 // The person's own wallet: first run, recovery words, password, sending and receiving.
 import { emptyBook, tokenWorth } from './wallet.js';
-import { AHEAD, findAccounts } from './accounts.js';
+import { AHEAD, findAccounts, reachable } from './accounts.js';
 import {
   isSafesBackup,
   lockKey,
@@ -2241,14 +2241,16 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
         ...((open || missing) && !app.offline()
           ? [h('p', { class: 'hint' }, missing ? 'Some balances could not be loaded.' : 'Adding your other accounts…')]
           : []),
-        ...(list.length > 1 && here
+        // Also with a single account, because this is where more are added. Its value is the total above.
+        ...((list.length > 1 || !app.demo()) && here
           ? [
               h(
                 'button',
                 { type: 'button', class: 'account-now', onclick: accountValues },
                 avatar(active, 26),
                 h('span', {}, app.nameOf(active)),
-                here.noids === null ? h('strong', {}, '—') : dollarsFirst(worthHere(here), heldText([here])),
+                list.length > 1 &&
+                  (here.noids === null ? h('strong', {}, '—') : dollarsFirst(worthHere(here), heldText([here]))),
                 icon('right'),
               ),
             ]
@@ -2298,6 +2300,7 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
         ),
       ],
       button('Close', closeDialog),
+      !app.demo() && h('button', { type: 'button', onclick: addAccount }, icon('plus'), 'Add account'),
     );
   }
 
@@ -2664,6 +2667,10 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
         if (!typed) throw new Error('Enter a name.');
         await ensureOpen();
         const index = next();
+        // Accounts nobody has asked about yet count as used, so that this never stops anybody without a reason.
+        const empty = (a) => a.noids === 0 && store.read(`tokens.${a.address}`, null)?.length === 0;
+        const used = holdings().map((a, i) => (empty(a) ? 0 : book.read().accounts[i].index));
+        if (!reachable(index, used)) throw new Error(`You have ${AHEAD} empty accounts. Use one of them first.`);
         const address = await signer.address(index);
 
         const now = book.read();
