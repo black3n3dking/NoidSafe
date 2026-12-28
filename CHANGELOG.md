@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.7.8 (28 December 2026)
+
+### Added
+
+- noidsafe.com shows the technology that NoidSafe is built alongside.
+
 ## 2.7.7 (28 December 2026)
 
 ### Added

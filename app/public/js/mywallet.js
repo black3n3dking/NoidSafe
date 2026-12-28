@@ -1,6 +1,7 @@
 // The person's own wallet: first run, recovery words, password, sending and receiving.
 import { emptyBook, tokenWorth } from './wallet.js';
 import { AHEAD, findAccounts, reachable } from './accounts.js';
+import { builtWith } from './built.js';
 import {
   isSafesBackup,
   lockKey,
@@ -586,6 +587,7 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
       way,
       example(app),
       promises(),
+      builtWith(() => noidIcon(24)),
     );
 
   /** The first page of the wallet is only the way in, because noidsafe.com tells the rest. */

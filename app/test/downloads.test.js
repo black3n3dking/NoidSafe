@@ -118,6 +118,10 @@ test('nothing sent to visitors names the repository', () => {
   const root = new URL('../public/', import.meta.url);
   for (const name of readdirSync(root, { recursive: true })) {
     const file = new URL(name.replaceAll('\\', '/'), root);
-    if (statSync(file).isFile()) assert.ok(!/github|black3n3dking/i.test(readFileSync(file, 'latin1')), name);
+    if (!statSync(file).isFile()) continue;
+    const text = readFileSync(file, 'latin1');
+    assert.ok(!/github\.(com|io)|black3n3dking/i.test(text), name);
+    // Only its mark stands in the row “Built alongside”.
+    if (!name.endsWith('built.js')) assert.ok(!/github/i.test(text), name);
   }
 });
