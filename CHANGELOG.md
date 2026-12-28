@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.7.9 (28 December 2026)
+
+### Changed
+
+- Send, Receive and Scan are round on large screens too, as they are on a phone.
+
 ## 2.7.8 (28 December 2026)
 
 ### Added
