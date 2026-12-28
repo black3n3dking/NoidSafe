@@ -1,4 +1,4 @@
-// What NoidSafe is built on and connects to, for the front page. These are the names of others. None of them is a partner of NoidSafe,
+// What NoidSafe is built on and connects to, for the front page and the first page of the wallet. These are the names of others. None of them is a partner of NoidSafe,
 // so the page does not say so. The marks come from Simple Icons (CC0), in one quiet colour.
 import { h, icon, svg } from './ui.js';
 

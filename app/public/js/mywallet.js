@@ -591,13 +591,14 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
     );
 
   /** The first page of the wallet is only the way in, because noidsafe.com tells the rest. */
-  const page = (title, content) =>
+  const page = (title, content, below = null) =>
     h(
       'div',
       { class: 'entrance alone' },
       brand(),
       wayIn(title, content, '/get'),
       h('a', { class: 'muted', href: STORY }, 'What is NoidSafe?'),
+      below,
     );
 
   /** The page of noidsafe.com. Every button leads to the wallet at `app`. */
@@ -686,12 +687,16 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
       : button('Continue as guest', asGuest, 'plain');
 
     if (!known.length)
-      return page('Get started', [
-        reason,
-        h('a', { class: 'button primary wide', href: '/start' }, 'Create a new wallet'),
-        h('a', { class: 'button wide', href: '/restore' }, 'Import wallet'),
-        back,
-      ]);
+      return page(
+        'Get started',
+        [
+          reason,
+          h('a', { class: 'button primary wide', href: '/start' }, 'Create a new wallet'),
+          h('a', { class: 'button wide', href: '/restore' }, 'Import wallet'),
+          back,
+        ],
+        builtWith(() => noidIcon(24)),
+      );
     return page('Welcome back', [
       reason,
       h('div', { class: 'wallet-rows' }, known.map(walletRow)),

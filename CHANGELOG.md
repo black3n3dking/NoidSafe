@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.8.0 (28 December 2026)
+
+### Added
+
+- The first page of the wallet shows what NoidSafe is built alongside, also in the apps.
+
+### Changed
+
+- Send, Receive and Scan are larger, and grow with the screen.
+
 ## 2.7.9 (28 December 2026)
 
 ### Changed
