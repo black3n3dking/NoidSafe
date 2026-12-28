@@ -122,7 +122,7 @@ test('whoever reads without JavaScript finds the same words as on the front page
     'Guardians approve',
     'Someone you choose',
     'Nobody can change the rules',
-    'Source available',
+    '100% public code',
   ])
     for (const text of [plain, front]) assert.ok(text.includes(words), words);
 

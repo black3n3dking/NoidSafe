@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.7.6 (28 December 2026)
+
+### Added
+
+- Every safe has Send and Receive right under its balance. Receive shows its address, and adds money from the wallet.
+
+### Changed
+
+- The website offers the 2.7.5 apps for Windows and Android.
+
 ## 2.7.5 (28 December 2026)
 
 ### Added

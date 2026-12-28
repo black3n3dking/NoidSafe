@@ -444,15 +444,6 @@ function sidebar(tab) {
       h('a', { class: 'home', href: '/', 'aria-label': 'NoidSafe, home' }, logo(28), h('span', {}, 'NoidSafe')),
       foldButton(),
     ),
-    // Filled only where it is what to do next. A guardian approves, and the form for sending has its own button.
-    owns(safe.terms.beneficiary) && (guest() || isBeneficiary())
-      ? h(
-          'button',
-          { type: 'button', class: tab === 'send' ? 'wide' : 'primary wide', onclick: startTransaction },
-          icon('out'),
-          'Send',
-        )
-      : h('a', { class: 'button wide', href: link('data') }, icon('share'), 'Share'),
     h('nav', { 'aria-label': 'Safe' }, NAV.map(item)),
     h(
       'nav',
@@ -474,20 +465,7 @@ function bottomBar(tab) {
       label,
     );
 
-  return h(
-    'nav',
-    { class: 'bottom', 'aria-label': 'Safe' },
-    NAV.slice(0, 2).map(item),
-    owns(safe.terms.beneficiary) && (guest() || isBeneficiary())
-      ? h('button', { type: 'button', class: 'main', onclick: startTransaction }, h('span', {}, icon('out')), 'Send')
-      : h(
-          'button',
-          { type: 'button', class: 'main quiet', onclick: () => go(at(safe.id, 'data')) },
-          h('span', {}, icon('share')),
-          'Share',
-        ),
-    NAV.slice(2).map(item),
-  );
+  return h('nav', { class: 'bottom', 'aria-label': 'Safe' }, NAV.map(item));
 }
 
 function startTransaction() {
@@ -505,6 +483,56 @@ function startTransaction() {
       `Only ${nameOf(safe.terms.beneficiary)} can spend from this safe.`,
     );
   go(at(safe.id, 'send'));
+}
+
+/** More money for this safe, from this wallet or from anywhere else. */
+function addMoney() {
+  const { beneficiary, limit, period } = safe.terms;
+  const who = beneficiary === status.active ? 'You' : nameOf(beneficiary);
+  openDialog(
+    'Receive',
+    h(
+      'div',
+      { class: 'stack center' },
+      mine.picture(safe.id, 'QR code of the address of this safe'),
+      h('p', { class: 'mono wrap' }, safe.id),
+      h(
+        'div',
+        { class: 'buttons receive' },
+        !guest() &&
+          button('From my wallet', () => mine.send(knownPeople(), { scanned: { address: safe.id } }), 'primary'),
+        action(
+          'Copy address',
+          async () => {
+            await copyText(safe.id);
+            toast('Address copied.');
+          },
+          { kind: guest() ? 'primary' : '', lead: 'copy' },
+        ),
+      ),
+      view.coins.length > 0 &&
+        h(
+          'p',
+          { class: 'hint' },
+          `Each deposit has its own limit. ${who} can spend `,
+          inUsd(limit),
+          ` more ${periodText(period)}.`,
+        ),
+      h('p', { class: 'hint' }, 'Only NOID, no tokens.'),
+    ),
+  );
+}
+
+/** The same two buttons as for the wallet. After the end nobody can spend, and new money would only go to whoever collects it. */
+function safeButtons(left) {
+  if (ended() || lost()) return null;
+  const mayPay = owns(safe.terms.beneficiary) && left > 0;
+  return h(
+    'div',
+    { class: 'buttons' },
+    h('button', { type: 'button', class: mayPay ? 'primary' : '', onclick: startTransaction }, icon('out'), 'Send'),
+    h('button', { type: 'button', onclick: addMoney }, icon('in'), 'Receive'),
+  );
 }
 
 function topbar() {
@@ -2262,9 +2290,14 @@ function overview() {
             ),
           h(
             'section',
-            { class: 'card' },
-            h('h2', {}, 'Total balance'),
-            arriving() && !view.total ? h('p', { class: 'headline' }, 'Pending') : bigValue(view.total),
+            { class: 'card balance' },
+            h(
+              'div',
+              {},
+              h('h2', {}, 'Total balance'),
+              arriving() && !view.total ? h('p', { class: 'headline' }, 'Pending') : bigValue(view.total),
+            ),
+            safeButtons(left),
           ),
           h(
             'section',

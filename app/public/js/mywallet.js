@@ -550,7 +550,7 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
       { class: 'tale promises' },
       [
         ['lock', 'Nobody can change the rules', 'Not even us'],
-        ['eye', 'Source available', 'Anyone can read the code'],
+        ['eye', '100% public code', 'Anyone can read it'],
         ['scan', 'Pay without internet', 'Scan a QR code. Confirmed once online.'],
       ].map(([pic, what, more]) =>
         h(
@@ -2877,6 +2877,7 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
     start,
     restore,
     receive,
+    picture,
     takePayment,
     send,
     haveText,
