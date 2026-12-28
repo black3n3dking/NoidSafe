@@ -1,21 +1,21 @@
 // The published apps. Written by scripts/release.mjs, never by hand.
 export const DOWNLOADS = {
   windows: {
-    version: '2.5.7',
-    file: 'NoidSafe_2.5.7_x64-setup.exe',
-    size: 97161575,
-    sha256: 'c24b6986aa1929cad54eac200a4aacb1e0e0f26ae36ff4328a0f9a83d8243a23',
+    version: '2.7.1',
+    file: 'NoidSafe_2.7.1_x64-setup.exe',
+    size: 97179576,
+    sha256: '0b73031ed60af5146781065329e262033c3d1dc1ca3a5957a22e7d303117a680',
   },
   android: {
-    version: '2.5.7',
-    file: 'NoidSafe-Lite_2.5.7.apk',
-    size: 1091870,
-    sha256: '213c41bf50300b1d8fc069a908426fc06d964c0b78be8e32987d5c76976d569b',
+    version: '2.7.1',
+    file: 'NoidSafe-Lite_2.7.1.apk',
+    size: 1108329,
+    sha256: '772a88bb488dd08977043a44a7ee8c5b33bd78d55e6dc657d6afc05d4a1b61ed',
   },
   androidNode: {
-    version: '2.5.7',
-    file: 'NoidSafe_2.5.7_node.apk',
-    size: 102467941,
-    sha256: '959dba9b3ae93755bf0cc352829051e076df752d11a2cebbbee7e2369d07dc63',
+    version: '2.7.1',
+    file: 'NoidSafe_2.7.1_node.apk',
+    size: 102484401,
+    sha256: '8045ddf83c64be283620208667319a4f6e3875fd284c20e8979585ad7ac53e8c',
   },
 };

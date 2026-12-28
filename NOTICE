@@ -4,9 +4,9 @@ Copyright 2026 The NoidSafe authors
 NoidSafe is free for noncommercial use (LICENSE), and for commercial use with a visible credit (LICENSE-COMMERCIAL.md).
 Versions up to 2.2.4 were published under the Apache License 2.0 and stay available under it.
 
-The wallet core (core/, app/public/core.wasm, and the Windows app) contains compiled code of Parano1d, and the Windows app
-comes with the Parano1d node. The Android app comes with the same node, built from its source with the changes in
-android/node/android.patch. Both are used under the Apache License 2.0, which stays in force for them. The notices of
+The wallet core (core/, app/public/core.wasm, and the desktop apps) contains compiled code of Parano1d. The Windows app and
+the Mac app with a node come with the Parano1d node. The Android app with a node comes with the same one, built from its
+source with the changes in android/node/android.patch. Both are used under the Apache License 2.0, which stays in force for them. The notices of
 Parano1d and of the works it is based on are in desktop/bin/PARANO1D-NOTICE, and its licence is in
 desktop/bin/PARANO1D-LICENSE. The apps carry both files.
 

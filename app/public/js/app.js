@@ -1966,7 +1966,7 @@ function checkImport(r) {
             guest() ? 'Watch only. Do not pay into it.' : 'Watch only. Do not pay into it.',
           ),
       rows([
-        ['Limit', h('span', {}, `${noid(t.limit)} ${periodText(t.period)}`, usd(t.limit))],
+        ['Limit', limitOf(t)],
         ['Ends', dayText(t.endHeight)],
       ]),
       h(
@@ -3521,8 +3521,9 @@ const lockedSum = (record, deposit, done = false) =>
         'span',
         {},
         h('small', {}, 'Spending limit'),
-        h('strong', { class: 'num' }, noid(record.terms.limit, 6)),
-        usd(record.terms.limit),
+        done
+          ? dollarsFirst(record.terms.limit, noid(record.terms.limit, 6))
+          : [h('strong', { class: 'num' }, noid(record.terms.limit, 6)), usd(record.terms.limit)],
         h('small', {}, periodText(record.terms.period)),
       ),
       h(

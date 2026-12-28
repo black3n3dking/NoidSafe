@@ -10,7 +10,7 @@ A release consists of these files. The installed Windows app reads `latest.json`
 
 ## The Mac publishes itself
 
-After every push to `main`, the **Mac** workflow runs all tests, builds four disk images (with a node and Lite, for Apple and Intel chips), starts each on a Mac of that kind, and publishes them as a release called `mac-v<version>` with a signed proof of origin. The website looks for the newest one every ten minutes, so nothing has to be committed. If anything fails, nothing is published and the website keeps offering the version before. **Re-run failed jobs** on the page of the run tries again, for example when GitHub had no Mac free.
+After every push to `main`, the **Mac** workflow runs all tests, builds four disk images (with a node and Lite, for Apple and Intel chips), starts each on a Mac of that kind, and publishes them as a release called `mac-v<version>` with a signed proof of origin. The website looks for the newest one every ten minutes, so nothing has to be committed. If anything fails, nothing is published and the website keeps offering the version before. When GitHub only had no Mac free, [`again.yml`](../.github/workflows/again.yml) starts it again by itself, up to six times within six hours.
 
 These releases are never marked as the latest one, because installed Windows and Android apps look there for their updates. When you publish those by hand, leave “Set as the latest release” switched on.
 
@@ -46,8 +46,8 @@ Keep offline copies of both keys. Without them, installed apps can never be upda
 This way the keys stay on your own computer. Both kinds of apps have to come from the same commit.
 
 1. `node scripts/currencies.mjs` renews the exchange rates of the currencies that CoinGecko does not know. Commit the result.
-1. Build the node once per version of Parano1d: `android/node/build.sh` lists what it needs.
-2. Build the apps, with the address of your server:
+2. Build the node once per version of Parano1d: `android/node/build.sh` lists what it needs.
+3. Build the apps, with the address of your server:
 
    ```sh
    SERVER=https://your-server desktop/build.sh
@@ -55,22 +55,22 @@ This way the keys stay on your own computer. Both kinds of apps have to come fro
    android/build.sh https://your-server node
    ```
 
-3. Push the commit. The Mac apps of the same version follow by themselves.
-4. Put all files into one folder, with the names from the table. Sign the Windows app for updates, and both Android apps with the same key.
+4. Push the commit. The Mac apps of the same version follow by themselves.
+5. Put all files into one folder, with the names from the table. Sign the Windows app for updates, and both Android apps with the same key.
 
    ```sh
    cd desktop && npx tauri signer sign -f update.key --app-version <version> <file>
    java -jar "$ANDROID_HOME/build-tools/36.0.0/lib/apksigner.jar" sign --ks noidsafe.keystore --ks-key-alias noidsafe <file>.apk
    ```
 
-5. Try the files. Then record the fingerprints. This checks the folder and also writes `latest.json` into it:
+6. Try the files. Then record the fingerprints. This checks the folder and also writes `latest.json` into it:
 
    ```sh
    node scripts/release.mjs owner/repository <folder>
    ```
 
-6. Create a release on GitHub with the tag `v<version>` and upload everything in the folder.
-7. Commit `downloads.js`. The website offers the new version after the next deployment.
+7. Create a release on GitHub with the tag `v<version>` and upload everything in the folder.
+8. Commit `downloads.js`. The website offers the new version after the next deployment.
 
 The name of a file is part of its link, so files must not be renamed.
 

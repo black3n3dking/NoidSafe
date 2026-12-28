@@ -65,6 +65,7 @@ import {
   svg,
   toast,
   bigValue,
+  inUsd,
   usd,
   usdText,
   worthOf as estimate,
@@ -1596,8 +1597,7 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
           h(
             'div',
             { class: 'stack center' },
-            h('p', { class: 'headline num' }, noid(asked)),
-            usd(asked),
+            bigValue(asked),
             picture(said, 'QR code of your request'),
             h('p', { class: 'hint' }, net ? `Works offline until ${clock(until)}.` : 'The payer needs internet.'),
             canScan() && h('button', { type: 'button', onclick: () => scanAny() }, icon('scan'), 'Scan payment'),
@@ -1664,12 +1664,7 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
       };
       openDialog(
         title,
-        [
-          h('p', { class: 'headline num' }, noid(p.amount)),
-          usd(p.amount),
-          h('p', { class: 'muted' }, `From ${app.payerName(p.from)}`),
-          live(look),
-        ],
+        [bigValue(p.amount), h('p', { class: 'muted' }, `From ${app.payerName(p.from)}`), live(look)],
         button('Done', closeDialog, 'primary'),
       );
     } catch (e) {
@@ -1701,8 +1696,7 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
         'div',
         { class: 'stack center' },
         h('div', { class: 'qr moving' }, canvas),
-        h('p', { class: 'headline num' }, noid(amount, 6)),
-        usd(amount),
+        bigValue(amount, noid(amount, 6)),
         h('p', { class: 'muted' }, `To ${app.nameOf(to)}`),
         live(() => {
           const b = book.read();
@@ -2081,8 +2075,8 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
           {},
           everything(),
           waiting > 0 && h('p', { class: 'hint' }, `${waiting} payment${waiting > 1 ? 's' : ''} being confirmed`),
-          signedOnes > 0 && h('p', { class: 'hint' }, `${noid(signedOnes)} signed, not sent yet`),
-          promised > 0 && h('p', { class: 'hint' }, `${noid(promised)} promised to you, not confirmed`),
+          signedOnes > 0 && h('p', { class: 'hint' }, inUsd(signedOnes), ' signed, not sent yet'),
+          promised > 0 && h('p', { class: 'hint' }, inUsd(promised), ' promised to you, not confirmed'),
           !some &&
             !s.unknown &&
             !waiting &&

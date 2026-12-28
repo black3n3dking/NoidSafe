@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.7.2 (28 December 2026)
+
+### Changed
+
+- The value also comes first, and the NOID small below it, for the limit of a new or an added safe, for payment requests and for payments without internet. What you type or sign still shows the exact amount first.
+- When GitHub has no Mac free, the Mac apps are tried again by themselves, up to six times within six hours.
+- The README has pictures of the current app, and the documents describe the two Mac apps, currencies and opening without internet.
+
 ## 2.7.1 (28 December 2026)
 
 ### Fixed

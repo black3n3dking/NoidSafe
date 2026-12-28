@@ -2551,6 +2551,9 @@ dialog button.plain:not(.primary, .danger, .icon-button),
   gap: 0.75rem;
   width: 100%;
 }
+.tiles .both {
+  justify-items: center;
+}
 .tiles > span {
   display: grid;
   align-content: start;

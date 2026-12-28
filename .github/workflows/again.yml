@@ -1,0 +1,44 @@
+# GitHub does not always have a Mac free. Then the Mac workflow fails although no step of it failed, and this starts it again
+# every 20 minutes, up to six times within six hours. A test or a build that really failed is left alone, and so is a version
+# that has a newer one.
+name: Mac again
+on:
+  workflow_run:
+    workflows: [Mac]
+    types: [completed]
+permissions: {}
+jobs:
+  again:
+    # Only after the first attempt: this one job then looks after all the others.
+    if: >-
+      github.event.workflow_run.conclusion == 'failure' && github.event.workflow_run.head_branch == 'main' &&
+      github.event.workflow_run.event == 'push' && github.event.workflow_run.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 355
+    permissions:
+      actions: write
+      contents: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RUN: ${{ github.event.workflow_run.id }}
+      COMMIT: ${{ github.event.workflow_run.head_sha }}
+    steps:
+      - name: Start it again while only a Mac is missing
+        run: |
+          for try in 1 2 3 4 5 6; do
+            broken=$(gh api "repos/$GH_REPO/actions/runs/$RUN/jobs?per_page=100" \
+              --jq '[.jobs[] | select(any(.steps[]?; .conclusion == "failure"))] | length')
+            if [ "$broken" != 0 ]; then echo "::notice::A step really failed, so it is not tried again."; exit; fi
+            sleep 1200
+            newest=$(gh api "repos/$GH_REPO/commits/main" --jq .sha)
+            if [ "$newest" != "$COMMIT" ]; then echo "::notice::There is a newer version."; exit; fi
+            echo "Try $try"
+            gh run rerun "$RUN" --failed
+            sleep 60
+            until [ "$(gh api "repos/$GH_REPO/actions/runs/$RUN" --jq .status)" = completed ]; do sleep 60; done
+            result=$(gh api "repos/$GH_REPO/actions/runs/$RUN" --jq .conclusion)
+            if [ "$result" = success ]; then echo "The Mac apps are out."; exit; fi
+          done
+          echo "::error::GitHub had no Mac free six times. Start the Mac workflow again by hand."
+          exit 1
