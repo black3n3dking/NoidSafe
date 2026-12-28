@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createGateway } from '../public/js/gateway.js';
-import { withBackup } from '../public/js/network.js';
+import { lastResort, withBackup } from '../public/js/network.js';
 
 const offline = () => Object.assign(new Error('gone'), { offline: true });
 
@@ -145,4 +145,137 @@ test('a node cannot push the others aside with a height that is not possible yet
   t.mock.timers.enable({ apis: ['Date'], now: Date.UTC(2026, 11, 26, 16, 40) });
   const { make } = twoNodes({ stopped: 900_000 });
   assert.equal((await make().call({ method: 'getTx', params: ['a'] })).result.height, 430_660);
+});
+
+const TIP = 'getContractProtocol';
+
+/** A phone whose servers, node and clock the test controls. */
+function outage(options = {}) {
+  const s = { time: 1, up: true, ready: false, online: true, useless: false, did: [], asked: [] };
+  const answer = (who, can) => async () => {
+    s.asked.push(who);
+    if (!can()) throw offline();
+    return who;
+  };
+  s.ask = lastResort(
+    answer('others', () => s.up),
+    {
+      own: answer('own', () => s.ready),
+      start: () => s.did.push('start'),
+      stop: () => s.did.push('stop'),
+      useless: async (time) => s.useless && time > 180_000,
+      online: () => s.online,
+      now: () => s.time,
+      ...options,
+    },
+  );
+  /** Asks every ten seconds for so long, as the page does. */
+  s.pass = async (seconds) => {
+    for (let i = 0; i < seconds; i += 10) {
+      s.time += 10_000;
+      await s.ask(TIP).catch(() => {});
+    }
+  };
+  return s;
+}
+
+test('the node on the phone starts only after nobody has answered for a minute, and sleeps again afterwards', async () => {
+  const s = outage();
+  await s.pass(600);
+  assert.ok(!s.asked.includes('own'), 'it is never asked while others answer');
+
+  s.up = false;
+  await s.pass(50);
+  assert.deepEqual(s.did, [], 'a short break does not wake it');
+  await s.pass(30);
+  assert.deepEqual(s.did, ['start']);
+  await assert.rejects(s.ask(TIP), { offline: true });
+
+  s.ready = true;
+  assert.equal(await s.ask(TIP), 'own');
+  await s.pass(300);
+  assert.equal(await s.ask(TIP), 'own');
+
+  s.up = true;
+  await s.pass(80);
+  assert.deepEqual(s.did, ['start', 'stop']);
+  assert.equal(await s.ask(TIP), 'others');
+  assert.ok(!s.ask.down());
+});
+
+test('the minute counts from the first question that nobody answered, also when servers are silent', async () => {
+  let time = 1;
+  const did = [];
+  const silent = async () => {
+    time += 31_000;
+    throw offline();
+  };
+  const ask = lastResort(silent, { own: silent, start: () => did.push('start'), now: () => time });
+  await assert.rejects(ask(TIP));
+  assert.deepEqual(did, []);
+  await assert.rejects(ask(TIP));
+  assert.deepEqual(did, ['start']);
+});
+
+test('a phone that cannot run a node goes back to waiting at once', async () => {
+  const s = outage({ useless: async () => true });
+  s.up = false;
+  await s.pass(80);
+  assert.deepEqual(s.did, ['start', 'stop']);
+  assert.ok(!s.ask.started());
+  assert.ok(s.ask.down());
+});
+
+test('a price from elsewhere does not hide that nobody knows the blockchain', async () => {
+  let time = 1;
+  const others = async (method) => (method === 'price' ? 1 : Promise.reject(offline()));
+  const ask = lastResort(others, { now: () => time });
+  for (let i = 0; i < 8; i++) {
+    time += 10_000;
+    await ask(TIP).catch(() => {});
+    await ask('price');
+  }
+  assert.ok(ask.down());
+});
+
+test('without internet the node on the phone is left asleep, and one that finds nobody goes back to sleep', async () => {
+  const s = outage();
+  s.up = s.online = false;
+  await s.pass(600);
+  assert.deepEqual(s.did, []);
+  assert.ok(!s.ask.down());
+
+  s.online = s.useless = true;
+  await s.pass(100);
+  assert.deepEqual(s.did, ['start']);
+  await s.pass(200);
+  assert.deepEqual(s.did, ['start', 'stop']);
+  await s.pass(60);
+  assert.deepEqual(s.did, ['start', 'stop'], 'it rests before the next try');
+  await s.pass(80);
+  assert.deepEqual(s.did, ['start', 'stop', 'start']);
+});
+
+test('one failure after a long pause, and an honest refusal, wake nobody', async () => {
+  const s = outage();
+  s.up = false;
+  await s.pass(10);
+  s.time += 3_600_000;
+  await s.pass(10);
+  assert.deepEqual(s.did, []);
+
+  const refused = lastResort(async () => Promise.reject(new Error('The network said: no')), { patience: 0 });
+  await assert.rejects(refused(TIP), /no/);
+  assert.ok(!refused.down());
+});
+
+test('an app without a node only knows that everybody is gone', async () => {
+  const s = outage({ own: null });
+  s.up = false;
+  await s.pass(100);
+  assert.ok(s.ask.down());
+  assert.deepEqual(s.did, []);
+  s.up = true;
+  await s.pass(10);
+  assert.ok(!s.ask.down());
 });

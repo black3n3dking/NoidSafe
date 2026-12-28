@@ -151,7 +151,7 @@ const TOPICS = [
       ],
       [
         'Can I run my own node?',
-        'Yes. On a computer: built into the app. Android: in the app with a node. Choose it in Settings, Network. The phone needs 4 GB of memory.',
+        'Yes. On a computer: built into the app. Android: in the app with a node. It starts by itself when no server answers, or choose it in Settings, Network. The phone needs 4 GB of memory.',
       ],
       [
         'Android says “App not installed”',

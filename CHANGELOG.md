@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.7.5 (28 December 2026)
+
+### Added
+
+- Android with node: when neither our server nor a public node answers for a minute, the node on the phone starts by itself and takes over once it has caught up. It sleeps again as soon as one of them is back.
+- The Lite apps say when no server answers, and where to get the app with its own node.
+
 ## 2.7.4 (28 December 2026)
 
 ### Added

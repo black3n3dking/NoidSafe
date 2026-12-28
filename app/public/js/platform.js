@@ -3,7 +3,7 @@ import { browserPasskeys } from './passkey.js';
 import { LITE, SERVER } from './config.js';
 import { heightCheck } from './clock.js';
 import { createGateway } from './gateway.js';
-import { either, nodeTransport, remoteProver, withBackup } from './network.js';
+import { either, lastResort, nodeTransport, remoteProver, withBackup } from './network.js';
 import { workerSigner } from './signer.js';
 
 const native = globalThis.__TAURI__?.core;
@@ -339,8 +339,8 @@ export async function testNode(url) {
 }
 export const testServer = (base) => nodeTransport({ base })('getContractProtocol', []);
 
-/** The node inside the Android app NoidSafe, which NoidSafe Lite does without. It sleeps until somebody chooses it. Then the app asks nothing else, and it runs
- *  while the app is open. */
+/** The node inside the Android app NoidSafe, which NoidSafe Lite does without. It sleeps, so that the phone stays fast, until nobody else answers
+ *  or somebody chooses it. Whoever chose it asks nothing else. It only runs while the app is open. */
 const hasNode = !!phone?.hasNode();
 export const insideNode = hasNode && {
   on: () => alone.get() && localStorage.getItem('noidsafe.inside') === 'yes',
@@ -375,9 +375,32 @@ function insideOnly() {
   };
 }
 
-const nodes =
-  ownNode && (insideNode && insideNode.on() ? insideOnly() : phoneNodes(ownNode.get() ? [ownNode.get()] : PUBLIC));
-const phoneGateway = ownNode && (remote ? withBackup(remote, nodes) : nodes);
+const chosen = insideNode && insideNode.on();
+const nodes = ownNode && (chosen ? insideOnly() : phoneNodes(ownNode.get() ? [ownNode.get()] : PUBLIC));
+const others = ownNode && (remote ? withBackup(remote, nodes) : nodes);
+/** Our server first, then public nodes, and the phone's own node only when all of them are gone. */
+const phoneGateway =
+  ownNode && !chosen
+    ? lastResort(others, {
+        online: () => navigator.onLine,
+        // Whoever entered the address of a node wants that one and no other.
+        ...(insideNode &&
+          !ownNode.get() && {
+            own: insideOnly(),
+            start: () => phone.runNode(true),
+            stop: () => phone.runNode(false),
+            // Too little memory shows at once. To find others it gets three minutes.
+            useless: async (time) => {
+              const n = await insideNode.status().catch(() => ({}));
+              return !!n.problem || (!n.peers && time > 180_000);
+            },
+          }),
+      })
+    : others;
+/** Has nobody answered for a minute, although there is internet? */
+export const allDown = () => navigator.onLine && !!phoneGateway?.down?.();
+/** Has the phone's own node been started because of that? */
+export const steppedIn = () => !!phoneGateway?.started?.();
 
 const network = !builtIn
   ? phoneGateway || remote
@@ -424,7 +447,7 @@ export const askLists =
 const serverProof = remoteProver({ base: saved() });
 /** Without a server that answers, the device proves by itself. */
 export const prove = async (job) => {
-  if (alone.get() || phoneGateway?.resting?.()) throw new Error('No server to ask.');
+  if (alone.get() || others?.resting?.() || steppedIn()) throw new Error('No server to ask.');
   return serverProof(job);
 };
 export const signer = desktop ? nativeSigner() : workerSigner();

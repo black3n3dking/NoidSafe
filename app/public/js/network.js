@@ -119,6 +119,78 @@ export function withBackup(server, nodes, { wait = 3000, rest = 60_000, now = Da
   return Object.assign(ask, { resting: () => now() < until });
 }
 
+/**
+ * Notices when nobody has answered for a while. Where there is a node on the phone, it is started then, and only then, and answers
+ * once it has caught up. As soon as `others` answer again, it is stopped. `useless(time)` tells whether it got nowhere in this time.
+ */
+export function lastResort(
+  others,
+  { own = null, start, stop, useless, online = () => true, now = Date.now, patience = 60_000, rest = 120_000 } = {},
+) {
+  const TELLS = 'getContractProtocol'; // the page asks it every time, and only a node knows. A price also comes from elsewhere.
+  const LOOK = 60_000; // how often the others are tried while the own node answers
+  let since = 0; // nobody has answered from then on
+  let last = 0;
+  let started = 0;
+  let looked = 0;
+  let notBefore = 0;
+  const cannot = (e) => e?.offline || e?.code === 'offline';
+
+  const sleep = () => {
+    if (started) stop();
+    started = 0;
+  };
+  const back = () => {
+    since = last = 0;
+    sleep();
+  };
+  const down = () => !!since && now() - since >= patience;
+
+  /** `asked`: when the question was put. A silent server takes half a minute to fail, and that time counts too. */
+  function failed(asked) {
+    // Without internet there is nobody to reach. After a pause the count starts again, because the phone may have slept.
+    if (!online()) return started ? undefined : back();
+    if (!since || (!started && asked - last > 2 * patience)) since = asked;
+    last = now();
+    if (!own || started || !down() || now() < notBefore) return;
+    started = looked = now();
+    start();
+  }
+
+  async function giveUp() {
+    const from = started;
+    if (!(await useless(now() - from)) || started !== from) return;
+    sleep();
+    notBefore = now() + rest;
+  }
+
+  const ask = async (method, params = []) => {
+    if (started) {
+      try {
+        const answer = await own(method, params);
+        if (now() - looked >= LOOK) {
+          looked = now();
+          others(TELLS, []).then(back, () => {});
+        }
+        return answer;
+      } catch (e) {
+        if (!cannot(e)) throw e;
+        await giveUp();
+      }
+    }
+    const asked = now();
+    try {
+      const answer = await others(method, params);
+      if (method === TELLS) back();
+      return answer;
+    } catch (e) {
+      if (method === TELLS && cannot(e)) failed(asked);
+      throw e;
+    }
+  };
+  return Object.assign(ask, { down, started: () => !!started });
+}
+
 /** A server that can prove is quicker for most phones. One that cannot says so once, and is never sent a job. */
 export function remoteProver({ base = '', fetcher = (...a) => fetch(...a) } = {}) {
   let able = null;

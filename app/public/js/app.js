@@ -16,6 +16,8 @@ import {
   installed,
   saveFile,
   noNetwork,
+  allDown,
+  steppedIn,
   nodeStatus,
   ownNode,
   nodeSwitch,
@@ -757,14 +759,21 @@ function draw(content) {
 /** One line above every page while its numbers are not live. */
 function staleLine() {
   const own = navigator.onLine && alone.get(); // it asks nobody but its own node
-  const says = own ? 'Your node is starting.' : stale.offline ? 'Offline.' : 'Connecting…';
+  const says =
+    own || steppedIn()
+      ? 'Your node is starting.'
+      : !stale.offline
+        ? 'Connecting…'
+        : allDown()
+          ? 'No server answers.'
+          : 'Offline.';
   return h(
     'div',
     { id: 'stale' },
     h(
       'p',
       { class: 'offline', role: 'status' },
-      own || !stale.offline ? spinner(18) : icon('clock'),
+      own || steppedIn() || !stale.offline ? spinner(18) : icon('clock'),
       h('span', {}, stale.at ? `${says} Last updated ${moment(stale.at)}.` : says),
     ),
     stale.offline && ownWay(),
@@ -1111,18 +1120,19 @@ function drawSafe(tab) {
   frame((screens[tab] ?? overview)());
 }
 
-/** With internet, but without any server or node that answers, the phone can do it alone. */
-const ownWay = () =>
-  insideNode &&
-  navigator.onLine &&
-  !insideNode.on() &&
-  h(
+/** With internet, but without any server that answers. The app with a node goes on by itself, and the other one says where to get it. */
+const ownWay = () => {
+  if (!allDown()) return null;
+  if (!otherApp) return steppedIn() && h('p', { class: 'hint inset' }, 'No server answers, so this phone takes over.');
+  return h(
     'p',
     { class: 'hint inset' },
-    'No server answers. ',
-    h('a', { href: '/wallet/network' }, 'Use your own node'),
-    ' instead.',
+    'Your money is safe. ',
+    desktop
+      ? h('button', { type: 'button', class: 'small', onclick: () => openHelp('get') }, 'Get the app with its own node')
+      : h('a', { href: otherApp }, 'Get the app with its own node'),
   );
+};
 
 /** For the few things that this device never saw, so that there is nothing saved to show. */
 function offline() {
@@ -4345,7 +4355,20 @@ async function retry() {
   await route().catch(() => {});
   retrying = false;
 }
+/** Says it on the page as soon as it is known that no server answers, or that the phone takes over. */
+let outage = 'false false';
+function tellOutage() {
+  const now = `${allDown()} ${steppedIn()}`;
+  if (now === outage) return;
+  outage = now;
+  const waits = $('main').querySelector('.connecting');
+  if (waits) {
+    delete waits.dataset.at;
+    offline();
+  } else if (stale) setStale(stale);
+}
 setInterval(() => {
+  tellOutage();
   if ($('main').querySelector('.connecting')) return ++beat % 2 === 0 ? retry() : undefined;
   if (++beat % 4 === 0 || (safe && confirming()) || (!away() && onTheWay())) follow();
 }, 3000);
