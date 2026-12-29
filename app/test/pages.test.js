@@ -116,7 +116,7 @@ test('whoever reads without JavaScript finds the same words as on the front page
   const front = at('js/mywallet.js');
   for (const words of [
     'Let the blockchain keep you on budget',
-    'A wallet and a safe for NOID. Save for years, and spend a little every month.',
+    'A wallet and a safe for your assets. Save for years, spend a little every month, and pay offline.',
     'Send and receive NOID and tokens',
     'For you, or for someone you look after',
     'Pay by QR code. Confirmed once online.',

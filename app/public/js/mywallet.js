@@ -505,7 +505,7 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
   });
 
   const HEADLINE = 'Let the blockchain keep you on budget';
-  const WHAT = 'A wallet and a safe for NOID. Save for years, and spend a little every month.';
+  const WHAT = 'A wallet and a safe for your assets. Save for years, spend a little every month, and pay offline.';
 
   /**
    * One safe as the app shows it, in a phone on a phone and in a window on a computer. It opens the demo.

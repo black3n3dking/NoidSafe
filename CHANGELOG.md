@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.8.7 (29 December 2026)
+
+### Changed
+
+- The first sentence of noidsafe.com says that NoidSafe is for your assets, and that you can pay offline.
+
 ## 2.8.6 (29 December 2026)
 
 ### Changed
