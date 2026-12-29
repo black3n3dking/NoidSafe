@@ -1884,11 +1884,10 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
     const named = pickedName(field, people);
 
     const value = h('input', { inputmode: 'decimal', placeholder: '0', autocomplete: 'off' });
-    const unit = h('span', {});
+    const unit = h('span', { class: 'unit' }); // what is sent, next to how much
     const worth = h('small', { class: 'usd num' });
     const have = h('span', { class: 'hint' });
     const caution = h('p', { class: 'hint' }, 'Never send tokens to a safe.');
-    const assets = h('div', { class: 'field' });
 
     const showWorth = () => {
       const v = token ? tokenWorth(unitsOf(value.value), token.price) : parseMoney(value.value);
@@ -1906,26 +1905,28 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
       showWorth();
     });
 
-    /** Only shown when there is something to choose. */
+    /** Only what this account has, and a list only when there is something to choose. */
     function drawAssets() {
-      const list = app.demo() ? [] : tokensOf(active);
+      const list = app.demo() ? [] : tokensOf(active).filter((t) => BigInt(t.units) > 0n);
       token = list.find((t) => t.asset === asset) ?? null;
-      unit.textContent = label();
       have.textContent = `You have ${token ? units(token.units) : haveText()}`;
       caution.hidden = !token;
       showWorth();
 
-      assets.hidden = !list.length;
+      const { balance, total } = app.status();
       const items = [
-        { value: '', label: 'NOID', note: money(app.status().balance), picture: noidIcon },
+        (!token || (total ?? balance) > 0) && { value: '', label: 'NOID', note: money(balance), picture: noidIcon },
         ...list.map((t) => ({
           value: t.asset,
           label: tokenName(t),
           note: `${units(t.units)} · ${short(t.asset)}`, // names can be copied
           picture: (size) => tokenIcon(t, size),
         })),
-      ];
-      assets.replaceChildren(h('label', {}, 'Asset', choose(items, token?.asset ?? '', chooseAsset)));
+      ].filter(Boolean);
+      if (items.length < 2) return unit.replaceChildren(items[0].picture(22), label());
+      const picker = choose(items, token?.asset ?? '', chooseAsset);
+      picker.setAttribute('aria-label', `Asset: ${label()}`);
+      unit.replaceChildren(picker);
     }
 
     function chooseAsset(next) {
@@ -1934,7 +1935,7 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
       max = false;
       value.value = problem.textContent = '';
       drawAssets();
-      assets.querySelector('button').focus();
+      unit.querySelector('button')?.focus();
     }
 
     const fill = (found) => {
@@ -1969,7 +1970,6 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
       openDialog(
         'Send',
         [
-          assets,
           h('label', {}, 'To', to, named),
           canScan() &&
             !app.demo() &&
@@ -2128,8 +2128,8 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
     to.focus();
     // Whoever is quicker than the first list of tokens still gets to choose.
     if (!app.demo() && !store.read(`tokens.${active}`, null))
-      keepTrying(() => loadTokens(active), { here: () => assets.isConnected }).then(
-        () => assets.isConnected && drawAssets(),
+      keepTrying(() => loadTokens(active), { here: () => unit.isConnected }).then(
+        () => unit.isConnected && drawAssets(),
         () => {},
       );
   }

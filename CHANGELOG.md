@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.9.1 (29 December 2026)
+
+### Changed
+
+- Send: what to send is chosen inside the Amount field. The list shows only what the account has.
+
 ## 2.9.0 (29 December 2026)
 
 ### Changed

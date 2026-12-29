@@ -96,7 +96,7 @@ function openList(anchor, items, { picked, onpick, onclose = () => {}, search = 
 
   function place() {
     if (!anchor.isConnected) return close();
-    const box = anchor.getBoundingClientRect();
+    const box = (anchor.closest('.suffix') ?? anchor).getBoundingClientRect(); // a small button in a field: as wide as the field
     const height = window.visualViewport?.height ?? innerHeight; // without the phone's keyboard
     const below = height - box.bottom - 12;
     const above = box.top - 12;

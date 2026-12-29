@@ -1244,6 +1244,30 @@ textarea {
   font-size: 1.1875rem;
   font-weight: 650;
 }
+.unit {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 0.5rem;
+  max-width: min(100%, 11rem);
+}
+.suffix:has(.unit .select) {
+  flex-wrap: wrap; /* very large text */
+  justify-content: flex-end;
+  padding-right: 0.25rem;
+}
+.suffix:has(.unit .select) input {
+  flex: 1 1 6rem;
+}
+.unit .select {
+  width: auto;
+  min-width: 0;
+  min-height: 2.75rem;
+  padding: 0 0.625rem;
+  border: 0;
+  background: none;
+  font-weight: 650;
+}
 .password {
   position: relative;
   display: block;
