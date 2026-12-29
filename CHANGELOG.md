@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.8.5 (29 December 2026)
+
+### Changed
+
+- The website offers the 2.8.4 apps for Windows and Android.
+
 ## 2.8.4 (29 December 2026)
 
 ### Changed
