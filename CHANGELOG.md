@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.9.3 (29 December 2026)
+
+### Changed
+
+- The row of what NoidSafe is built alongside begins with Windows, Apple and Android, for which there are apps, and shows Docker.
+
 ## 2.9.2 (29 December 2026)
 
 ### Changed

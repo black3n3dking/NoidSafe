@@ -956,7 +956,7 @@ button.get-app {
   list-style: none;
   justify-content: space-around;
   min-width: 100%; /* so that the second row starts where the first one ends */
-  animation: passing 40s linear infinite;
+  animation: passing 52s linear infinite;
 }
 .passing:hover ul {
   animation-play-state: paused;
