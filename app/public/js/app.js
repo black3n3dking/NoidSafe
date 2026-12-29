@@ -1238,14 +1238,17 @@ async function route(moving = false) {
   } catch (e) {
     if (turn !== ticket) return;
     if (old && e.busy) return page === 'new' ? show() : undefined; // what is on the screen stays, and is updated in a moment
-    if (e.offline) {
+    // A busy network, or a node that refuses for a reason of its own, is no reason to take the wallet off the screen.
+    const later = e.busy || /^The network said/.test(e.message);
+    if (e.offline || later) {
+      const gone = !!e.offline;
       const first = !old || (page === 'new' && !stale);
       old ??= saved(id);
       if (!old) return offline();
       const already = !!stale;
       if (first) use();
-      if (!first && (already || busyHere())) return setStale({ at: old.at, offline: true });
-      stale = { at: old.at, offline: true };
+      if (!first && (already || busyHere())) return setStale({ at: old.at, offline: gone });
+      stale = { at: old.at, offline: gone };
       await show();
       return;
     }

@@ -54,7 +54,7 @@ export function nodeTransport({ base = '', fetcher = (...a) => fetch(...a) } = {
             Object.assign(new Error(a?.error ?? 'The server gave no answer.'), {
               code: a?.code,
               offline: a?.code === 'offline',
-              busy: a?.code === 'busy',
+              busy: a?.code === 'busy' || /rate limit/i.test(a?.error ?? ''),
             }),
           );
         else c.yes(a.result);

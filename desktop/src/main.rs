@@ -16,7 +16,7 @@ use std::{
         atomic::{AtomicBool, AtomicU64, Ordering::Relaxed},
         Mutex,
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 use tauri::{Manager, RunEvent, State};
 use zeroize::{Zeroize, Zeroizing};
@@ -65,10 +65,71 @@ struct Net {
     plain: reqwest::Client, // follows no address to another one
     id: AtomicU64,
     public: AtomicU64,
-    tips: tokio::sync::Mutex<(Option<std::time::Instant>, [Option<u64>; PUBLIC.len()])>, // the last height of each public node
+    tips: tokio::sync::Mutex<(Option<Instant>, [Option<u64>; PUBLIC.len()])>, // the last height of each public node
+    paces: [Pace; PUBLIC.len()],
+}
+/// How fast one public node may be asked. Nodes refuse whoever asks many questions in one moment. The same rule as in gateway.js.
+struct Pace {
+    room: Mutex<(f64, Instant)>, // questions it would take right now, and since when. After a refusal that moment lies ahead
+    at_once: tokio::sync::Semaphore,
+}
+const BURST: f64 = 20.0; // questions that a node takes in a moment, and then so many more in each second
+const EACH_SECOND: f64 = 8.0;
+const TIRED: Duration = Duration::from_secs(3); // a node that has refused is left alone for so long
+const WAITING: Duration = Duration::from_secs(25); // for a turn, before the page hears that the network is busy
+impl Default for Pace {
+    fn default() -> Self {
+        Self { room: Mutex::new((BURST, Instant::now())), at_once: tokio::sync::Semaphore::new(6) }
+    }
+}
+impl Pace {
+    /// Takes the room for one question, if there is any at this moment.
+    fn take(&self, now: Instant) -> bool {
+        let mut room = self.room.lock().unwrap();
+        if now < room.1 {
+            return false;
+        }
+        room.0 = (room.0 + (now - room.1).as_secs_f64() * EACH_SECOND).min(BURST);
+        room.1 = now;
+        if room.0 < 1.0 {
+            return false;
+        }
+        room.0 -= 1.0;
+        true
+    }
+    fn refused(&self, now: Instant) {
+        *self.room.lock().unwrap() = (1.0, now + TIRED);
+    }
+}
+/// Why a node gave nothing to go on.
+#[derive(Debug, PartialEq)]
+enum No {
+    Answer,
+    Time,
+}
+fn refusal(answer: &Value) -> Option<&str> {
+    let e = answer.get("error").filter(|e| !e.is_null())?;
+    Some(e["data"].as_str().or(e["message"].as_str()).unwrap_or("unknown error"))
+}
+/// Asks a public node when it has time, and again later when it says that it was asked too much.
+async fn ask_public(net: &Net, pace: &Pace, url: &str, method: &str, params: &Value) -> Result<Value, No> {
+    let turn = async {
+        loop {
+            while !pace.take(Instant::now()) {
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+            let _one = pace.at_once.acquire().await;
+            let answer = ask(net, url, method, params).await.map_err(|_| No::Answer)?;
+            if !refusal(&answer).is_some_and(|t| t.to_lowercase().contains("rate limit")) {
+                return Ok(answer);
+            }
+            pace.refused(Instant::now());
+        }
+    };
+    tokio::time::timeout(WAITING, turn).await.unwrap_or(Err(No::Time))
 }
 /// The last market price, and when to ask again.
-struct Price(tokio::sync::Mutex<(Option<std::time::Instant>, Value)>);
+struct Price(tokio::sync::Mutex<(Option<Instant>, Value)>);
 struct Key(Mutex<Option<Zeroizing<[u8; 32]>>>);
 
 /// Creation numbers can be larger than JavaScript can count, so they travel as text.
@@ -114,7 +175,7 @@ fn following(tips: &[Option<u64>], now: u64) -> Vec<usize> {
     (0..tips.len()).filter(|&i| tips[i].is_none_or(|t| t <= newest && newest - t <= 3)).collect()
 }
 /// The public nodes to ask, compared at most every fifteen seconds.
-async fn public(net: &Net) -> Vec<&'static str> {
+async fn public(net: &Net) -> Vec<usize> {
     let mut known = net.tips.lock().await;
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
     if known.0.is_none_or(|at| at.elapsed() > Duration::from_secs(15)) {
@@ -131,9 +192,9 @@ async fn public(net: &Net) -> Vec<&'static str> {
                 }
             }
         }
-        known.0 = Some(std::time::Instant::now());
+        known.0 = Some(Instant::now());
     }
-    following(&known.1, now).into_iter().map(|i| PUBLIC[i]).collect()
+    following(&known.1, now)
 }
 async fn call(net: &Net, node: &Node, c: &Value) -> Value {
     let (method, params) = (c["method"].as_str().unwrap_or(""), &c["params"]);
@@ -154,35 +215,35 @@ async fn call(net: &Net, node: &Node, c: &Value) -> Value {
     let to_all = method == "submitTxIntent" && !own;
     let pause = if to_all { 0 } else { 1000 };
     let mut refused = None;
+    let mut busy = false;
     // Ask the first at once and each next one a moment later. The first to answer wins, so a slow or broken node costs about a second.
     let mut race: futures_util::stream::FuturesUnordered<_> = (0..own as usize + others)
         .map(|i| async move {
             tokio::time::sleep(Duration::from_millis(pause * i as u64)).await;
             if own && i == 0 {
-                return (true, ask(net, &node.url, method, params).await);
+                return (true, ask(net, &node.url, method, params).await.map_err(|_| No::Answer));
             }
             let (nodes, turn) = (public(net).await, i - own as usize);
             if turn >= nodes.len() {
-                return (false, Err(()));
+                return (false, Err(No::Answer));
             }
-            (false, ask(net, nodes[(first + turn) % nodes.len()], method, params).await)
+            let at = nodes[(first + turn) % nodes.len()];
+            (false, ask_public(net, &net.paces[at], PUBLIC[at], method, params).await)
         })
         .collect();
     while let Some((mine, answer)) = futures_util::StreamExt::next(&mut race).await {
-        let Ok(mut answer) = answer else {
-            if !mine {
-                net.public.fetch_add(1, Relaxed);
+        let mut answer = match answer {
+            Ok(answer) => answer,
+            Err(why) => {
+                busy |= why == No::Time;
+                if !mine {
+                    net.public.fetch_add(1, Relaxed);
+                }
+                continue;
             }
-            continue;
         };
-        if let Some(e) = answer.get("error").filter(|e| !e.is_null()) {
-            let text: String = e["data"]
-                .as_str()
-                .or(e["message"].as_str())
-                .unwrap_or("unknown error")
-                .chars()
-                .take(300)
-                .collect();
+        if let Some(text) = refusal(&answer) {
+            let text: String = text.chars().take(300).collect();
             let said = json!({ "error": format!("The network said: {text}") });
             if !to_all {
                 return said;
@@ -201,6 +262,9 @@ async fn call(net: &Net, node: &Node, c: &Value) -> Value {
     }
     if let Some(said) = refused {
         return said;
+    }
+    if busy {
+        return json!({ "error": "The network is busy. Try again in a moment.", "code": "busy" });
     }
     if node.alone.load(Relaxed) {
         return json!({ "error": "Your own node is not ready. See Settings, Network.", "code": "offline" });
@@ -234,7 +298,7 @@ async fn extra(net: &Net, price: &Price, c: &Value) -> Value {
         return json!({ "result": fetch(net, &format!("{MEDIA}/{hash}.json")).await });
     }
     let mut p = price.0.lock().await;
-    if p.0.is_none_or(|t| std::time::Instant::now() > t) {
+    if p.0.is_none_or(|t| Instant::now() > t) {
         let v = fetch(net, PRICE).await.unwrap_or(Value::Null);
         let (mut usd, mut at) = (
             v["parano1d"]["usd"].as_f64().unwrap_or(0.0),
@@ -263,7 +327,7 @@ async fn extra(net: &Net, price: &Price, c: &Value) -> Value {
         if good {
             p.1 = json!({ "usd": usd, "rates": rates, "at": at });
         }
-        p.0 = Some(std::time::Instant::now() + Duration::from_secs(if good { 300 } else { 30 }));
+        p.0 = Some(Instant::now() + Duration::from_secs(if good { 300 } else { 30 }));
     }
     json!({ "result": p.1.clone() }) // with its date, so an old price is shown as old
 }
@@ -641,6 +705,7 @@ fn main() {
             id: AtomicU64::new(1),
             public: AtomicU64::new(0),
             tips: Default::default(),
+            paces: Default::default(),
         })
         .manage(update::Updating::default())
         .setup(|app| {
@@ -708,6 +773,47 @@ mod tests {
         assert_eq!(ask(Some(430_677), Some(900_000)), [0]); // not possible yet
         assert_eq!(ask(Some(430_677), None), [0, 1]); // nothing is known about the second one yet
         assert_eq!(ask(None, None), [0, 1]);
+    }
+
+    #[test]
+    fn a_node_is_never_asked_faster_than_it_allows() {
+        let (pace, start) = (Pace::default(), Instant::now());
+        let asked = |from: Duration| (0..100).filter(|_| pace.take(start + from)).count();
+        assert_eq!(asked(Duration::from_millis(1)), 20);
+        assert_eq!(asked(Duration::from_millis(1002)), 8);
+        pace.refused(start + Duration::from_secs(2));
+        assert_eq!(asked(Duration::from_secs(4)), 0); // left alone for three seconds
+        assert_eq!(asked(Duration::from_secs(5)), 1);
+    }
+
+    #[test]
+    fn a_busy_node_is_asked_again_instead_of_telling_the_person() {
+        use std::io::{Read, Write};
+        let node = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", node.local_addr().unwrap());
+        std::thread::spawn(move || {
+            for (i, stream) in node.incoming().enumerate() {
+                let mut stream = stream.unwrap();
+                let _ = stream.read(&mut [0; 4096]);
+                let text = if i == 0 {
+                    r#"{"error":{"code":-32005,"message":"Rate limit exceeded; retry shortly"}}"#
+                } else {
+                    r#"{"result":7}"#
+                };
+                let head = format!("HTTP/1.1 200 OK\r\nconnection: close\r\ncontent-length: {}\r\n\r\n", text.len());
+                let _ = stream.write_all((head + text).as_bytes());
+            }
+        });
+        let net = Net {
+            http: reqwest::Client::new(),
+            plain: reqwest::Client::new(),
+            id: AtomicU64::new(1),
+            public: AtomicU64::new(0),
+            tips: Default::default(),
+            paces: Default::default(),
+        };
+        let answer = tauri::async_runtime::block_on(ask_public(&net, &net.paces[0], &url, "getSlot", &json!([])));
+        assert_eq!(answer.unwrap()["result"], 7);
     }
 
     #[test]

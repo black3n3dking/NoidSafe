@@ -1,7 +1,7 @@
 // A connection that is bad or not ready: how long we wait, and what counts as "nobody answers".
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { Network, nodeTransport } from '../public/js/network.js';
+import { Network, nodeTransport, patient } from '../public/js/network.js';
 
 const failing = (name) => {
   const asked = [];
@@ -20,6 +20,19 @@ test('a connection that fails at once gets a second try, one that never answered
   const slow = failing('TimeoutError');
   await assert.rejects(slow.ask('getContractProtocol'), (e) => e.offline);
   assert.equal(slow.asked.length, 1);
+});
+
+test('a node that is asked too much counts as busy, so the question is asked again and nobody sees it', async () => {
+  let asked = 0;
+  const fetcher = async () => ({
+    status: 200,
+    json: async () => [
+      ++asked < 3 ? { error: 'The network said: Rate limit exceeded; retry shortly' } : { result: { tip_height: 7 } },
+    ],
+  });
+  const ask = patient(nodeTransport({ fetcher }), { sleep: async () => {} });
+  assert.equal((await ask('getContractProtocol')).tip_height, 7);
+  assert.equal(asked, 3);
 });
 
 test('a node that is still catching up counts as no answer, so what was saved stays on the screen', async () => {

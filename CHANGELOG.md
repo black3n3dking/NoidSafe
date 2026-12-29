@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.8.8 (29 December 2026)
+
+### Fixed
+
+- A busy network no longer replaces the wallet with an error. The last balances stay on the screen and NoidSafe keeps trying.
+- The apps for Windows and macOS with a node inside ask the public nodes at a steady pace, and wait or use another one when a node has too much to do.
+
 ## 2.8.7 (29 December 2026)
 
 ### Changed
