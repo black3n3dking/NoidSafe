@@ -1,6 +1,6 @@
 <p align="center"><img src="brand/noidsafe-logo.svg" width="96" alt=""></p>
 <h1 align="center">NoidSafe</h1>
-<p align="center">Look after them, even when you’re gone.</p>
+<p align="center">Let the blockchain keep you on budget.</p>
 <p align="center">
   <a href="https://noidsafe.com">Website</a> ·
   <a href="https://app.noidsafe.com">Open the wallet</a> ·

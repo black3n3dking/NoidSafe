@@ -115,13 +115,18 @@ test('whoever reads without JavaScript finds the same words as on the front page
   const plain = page.match(/<noscript>([^]*)<\/noscript>/)[1].replace(/\s+/g, ' ');
   const front = at('js/mywallet.js');
   for (const words of [
-    'Look after them, even when you’re gone',
-    'A timelock safe with periodic releases like a salary makes a lot of sense, especially for long term holders who do not want to sell everything at once.',
+    'Let the blockchain keep you on budget',
+    'A wallet and a safe for NOID. Save for years, and spend a little every month.',
+    'Send and receive NOID and tokens',
+    'For you, or for someone you look after',
+    'Pay by QR code. Confirmed once online.',
     '125,000 NOID',
     '1,000 NOID',
     'Guardians approve',
     'Someone you choose',
-    'Nobody can change the rules',
+    'Nobody can raise the limit',
+    'Not you, not us, not a thief',
+    'Your keys stay with you',
     '100% public code',
   ])
     for (const text of [plain, front]) assert.ok(text.includes(words), words);

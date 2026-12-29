@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.8.6 (29 December 2026)
+
+### Changed
+
+- noidsafe.com says in a few short lines what NoidSafe is: a wallet, a safe and payments without internet.
+- The picture shown with shared links has the same message.
+
 ## 2.8.5 (29 December 2026)
 
 ### Changed

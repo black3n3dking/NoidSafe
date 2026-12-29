@@ -504,10 +504,8 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
     app.route();
   });
 
-  const HEADLINE = 'Look after them, even when you’re gone';
-  /** What a safe is for. */
-  const SAFE =
-    'A timelock safe with periodic releases like a salary makes a lot of sense, especially for long term holders who do not want to sell everything at once.';
+  const HEADLINE = 'Let the blockchain keep you on budget';
+  const WHAT = 'A wallet and a safe for NOID. Save for years, and spend a little every month.';
 
   /**
    * One safe as the app shows it, in a phone on a phone and in a window on a computer. It opens the demo.
@@ -562,16 +560,24 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
     );
   };
 
-  /** What makes it worth trusting, each with a picture and a few words. */
-  const promises = () =>
+  /** What it does. */
+  const USES = [
+    ['wallet', 'Wallet', 'Send and receive NOID and tokens'],
+    ['lock', 'Safe', 'For you, or for someone you look after'],
+    ['scan', 'Offline', 'Pay by QR code. Confirmed once online.'],
+  ];
+  /** What makes it worth trusting. */
+  const TRUST = [
+    ['check', 'Nobody can raise the limit', 'Not you, not us, not a thief'],
+    ['key', 'Your keys stay with you', 'We never see them'],
+    ['eye', '100% public code', 'Anyone can read it'],
+  ];
+  /** Each with a picture and a few words. */
+  const points = (list) =>
     h(
       'div',
       { class: 'tale promises' },
-      [
-        ['lock', 'Nobody can change the rules', 'Not even us'],
-        ['eye', '100% public code', 'Anyone can read it'],
-        ['scan', 'Pay without internet', 'Scan a QR code. Confirmed once online.'],
-      ].map(([pic, what, more]) =>
+      list.map(([pic, what, more]) =>
         h(
           'p',
           {},
@@ -601,10 +607,11 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
     h(
       'div',
       { class: 'entrance' },
-      h('div', { class: 'opening stack' }, h('h2', {}, HEADLINE), h('p', { class: 'moment' }, SAFE)),
+      h('div', { class: 'opening stack' }, h('h2', {}, HEADLINE), h('p', { class: 'moment' }, WHAT)),
       way,
+      points(USES),
       example(app),
-      promises(),
+      points(TRUST),
       builtWith(() => noidIcon(24)),
     );
 
