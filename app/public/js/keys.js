@@ -1,5 +1,5 @@
 // The wallet key: 32 random bytes, written down as 24 words and stored encrypted with a password.
-import { weakPassword } from './password.js';
+import { badPassword } from './password.js';
 import { WORDS } from './words.js';
 
 /* Guessing a password means doing this much work for every try. Argon2id also needs this much memory each time, which graphics cards, the
@@ -132,8 +132,8 @@ async function seal(key, password, stretch) {
 }
 
 export async function lockKey(key, password, stretch) {
-  const weak = weakPassword(password);
-  if (weak) throw new Error(weak);
+  const bad = badPassword(password);
+  if (bad) throw new Error(bad);
   return seal(key, password, stretch);
 }
 

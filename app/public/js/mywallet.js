@@ -15,7 +15,7 @@ import {
   unlockKey,
 } from './keys.js';
 import { passkeys } from './passkey.js';
-import { weakPassword } from './password.js';
+import { badPassword } from './password.js';
 import { covered, safesState, wordsState } from './backup.js';
 import { myLists } from './lists.js';
 import { explorerLink, txDetails } from './explorer.js';
@@ -108,6 +108,7 @@ const passwordField = (label, input) => {
   input.setAttribute('aria-label', label);
   return h('label', {}, label, withEye(input));
 };
+const FREE_TRIES = 5; // wrong passwords in a row, before there is a pause
 const hexOf = (bytes) => Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
 
 const problemLine = () => h('p', { class: 'bad', role: 'alert' });
@@ -298,7 +299,23 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
   };
 
   /** The key of the wallet on this device. `pass` is only needed where it is locked with a password. */
-  const takeKey = (vault, pass) => (byPasskey(vault) ? passkey.open(vault) : unlockKey(vault, pass, signer.stretch));
+  const takeKey = (vault, pass) => (byPasskey(vault) ? passkey.open(vault) : tryPassword(vault, pass));
+
+  /* A simple password is fine as long as nobody can try them all. After a few wrong ones in a row there is a pause that grows. */
+  async function tryPassword(vault, pass) {
+    const { wrong = 0, at = 0 } = store.read('wrong', {});
+    const pause = wrong < FREE_TRIES ? 0 : Math.min(300, 10 * 2 ** (wrong - FREE_TRIES)) * 1000;
+    const left = Math.ceil((at + pause - Date.now()) / 1000);
+    if (left > 0 && left * 1000 <= pause) throw new Error(`Wait ${left} seconds, then try again.`);
+    try {
+      const key = await unlockKey(vault, pass, signer.stretch);
+      store.drop('wrong');
+      return key;
+    } catch (e) {
+      if (/not right/.test(e.message)) store.write('wrong', { wrong: wrong + 1, at: Date.now() });
+      throw e;
+    }
+  }
 
   /** Ask for the password or the passkey once. Resolves when the wallet is open, and rejects quietly if the person changes their mind. */
   function unlock() {
@@ -1107,8 +1124,9 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
 
   /** `made`: the key of a wallet that a phone's passkey already opens. */
   function withPassword(box, why, made = null) {
-    const pass = password({ placeholder: 'At least 8 characters', autocomplete: 'new-password' });
+    const pass = password({ placeholder: 'At least 4 characters', autocomplete: 'new-password' });
     const problem = problemLine();
+    pass.addEventListener('input', () => (problem.textContent = ''));
     const go = action(
       'Create wallet',
       async () => {
@@ -1221,8 +1239,9 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
       autocomplete: 'off',
     });
 
-    const pass = password({ placeholder: 'At least 8 characters', autocomplete: 'new-password' });
+    const pass = password({ placeholder: 'At least 4 characters', autocomplete: 'new-password' });
     const problem = problemLine();
+    pass.addEventListener('input', () => (problem.textContent = ''));
     let old = exists();
     let fromPhone = null; // the key of a wallet that a phone's passkey opened
 
@@ -1285,8 +1304,8 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
     const go = action(
       old ? 'Save password' : 'Import wallet',
       () => {
-        const weak = weakPassword(pass.value);
-        if (weak) throw new Error(weak);
+        const bad = badPassword(pass.value);
+        if (bad) throw new Error(bad);
         return bringIn((key) => lockKey(key, pass.value, signer.stretch));
       },
       { kind: 'primary wide', problem, busy: old ? 'Saving…' : 'Importing…' },
@@ -1536,8 +1555,9 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
     const [title, said] = byPasskey() ? ['Use a password', 'Password set.'] : ['Change password', 'Password changed.'];
     return withKey(title, async (key) => {
       const copy = Uint8Array.from(key);
-      const pass = password({ placeholder: 'At least 8 characters', autocomplete: 'new-password' });
+      const pass = password({ placeholder: 'At least 4 characters', autocomplete: 'new-password' });
       const problem = problemLine();
+      pass.addEventListener('input', () => (problem.textContent = ''));
 
       openDialog(
         title,

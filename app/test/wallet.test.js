@@ -127,7 +127,7 @@ run('recovery words and passwords protect the same key', async () => {
   assert.ok(!JSON.stringify(vault).includes(toHexKey(key)));
   assert.deepEqual(await unlockKey(vault, 'correct horse', stretch), key);
   await assert.rejects(unlockKey(vault, 'wrong horse', stretch), /not right/);
-  await assert.rejects(lockKey(key, 'short', stretch), /8 characters/);
+  await assert.rejects(lockKey(key, 'abc', stretch), /4 characters/);
 });
 
 run('a family uses a real safe with real proofs', { skip }, async (t) => {

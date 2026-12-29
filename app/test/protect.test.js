@@ -1,11 +1,11 @@
 import { readFileSync } from 'node:fs';
 import { createGateway } from '../public/js/gateway.js';
-// The reminder to protect the money goes away only after proof, passwords must be hard to guess, and codes cannot pretend.
+// The reminder to protect the money goes away only after proof, people choose their password, and codes cannot pretend.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { covered, safesState, wordsState } from '../public/js/backup.js';
 import { lockKey, newKey, openBackup, renewed, sealBackup, unlockKey } from '../public/js/keys.js';
-import { weakPassword } from '../public/js/password.js';
+import { badPassword } from '../public/js/password.js';
 import { loadCore } from '../public/js/signer.js';
 import { Store } from '../public/js/store.js';
 import { createServer } from '../server.js';
@@ -81,45 +81,16 @@ test('the words are asked for again after a month, then twice a year', () => {
   assert.equal(wordsState(old, now + 31 * DAY).due, true);
 });
 
-test('passwords that a thief tries first are refused', async () => {
-  for (const p of [
-    'short',
-    '12345678',
-    '11111111',
-    'aaaaaaaaaa',
-    'password',
-    'Password1!',
-    'p@ssw0rd2026',
-    'qwertyuiop'.slice(0, 6) + '1234',
-    'abcdefgh',
-    'abababab',
-    '87654321',
-    '19901225',
-    'iloveyou',
-    'NoidSafe2026',
-    'kenya2026',
-    'Bitcoin123',
-    '1q2w3e4r5t6y',
-    'zaq12wsx',
-    'I love my wife',
-    'ilovemywife123',
-    'passwordpasswordpassword',
-    'test password',
-    'CorrectHorseBatteryStaple',
-  ]) {
-    assert.ok(weakPassword(p), p);
-    await assert.rejects(lockKey(newKey(), p));
+test('everybody may choose a simple password, from four characters', async () => {
+  const stretch = async (password) => new Uint8Array(await crypto.subtle.digest('SHA-256', password));
+  for (const p of ['1234', 'mama', 'kenya', '0000', 'ñandú', '🦁🦁🦁🦁']) {
+    assert.equal(badPassword(p), null, p);
+    const key = newKey();
+    const vault = await lockKey(key, p, stretch);
+    assert.deepEqual(await unlockKey(vault, p, stretch), key);
+    await assert.rejects(unlockKey(vault, `${p}x`, stretch), /not right/);
   }
-  for (const p of [
-    'correct horse battery',
-    'mango river lamp seven',
-    'tR7#kq9Lw2',
-    'family practice words',
-    'xKqRtWbZpLmN',
-    'Watoto wangu wawili',
-    'masterful giraffe',
-  ])
-    assert.equal(weakPassword(p), null, p);
+  for (const p of ['', '123', 'abc']) await assert.rejects(lockKey(newKey(), p, stretch), /at least 4/);
 });
 
 /** Made by version 2.4.9. */

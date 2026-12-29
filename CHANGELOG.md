@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.8.4 (29 December 2026)
+
+### Changed
+
+- Choose any password from four characters. After five wrong ones in a row there is a short pause.
+
 ## 2.8.3 (29 December 2026)
 
 ### Fixed
