@@ -421,8 +421,9 @@ export function myLists({ store, ask, signer, introduce, accounts, addAccounts, 
     } catch (e) {
       store.write('list.off', false);
       if (e.none) return;
-      throw new Error(
-        'Your list could not be deleted right now, so nothing was changed. Try again when you are online.',
+      throw Object.assign(
+        new Error('Your list could not be deleted right now, so nothing was changed. Try again when you are online.'),
+        { offline: true },
       );
     }
   }

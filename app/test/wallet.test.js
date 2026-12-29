@@ -74,13 +74,16 @@ async function world(t, { height, refused, before = async () => [], after = asyn
 
     const online = nodeTransport({ base });
     const kept = new Map();
-    const place = { offline: false, ahead: 0 };
+    const place = { offline: false, ahead: 0, resend: [] };
 
     const rpc = walletTransport({
       gateway: (...a) =>
-        place.offline ? Promise.reject(Object.assign(new Error('You are offline.'), { offline: true })) : online(...a),
+        place.offline
+          ? Promise.reject(Object.assign(new Error('You are offline.'), { offline: true }))
+          : (place.way ?? ((ask) => ask()))(() => online(...a), ...a),
       keep: { get: (k) => kept.get(k) ?? null, set: (k, v) => kept.set(k, v), drop: (k) => kept.delete(k) },
       now: () => Date.now() + place.ahead,
+      resend: place.resend,
       signer,
       book,
       prove: (job) => {
@@ -728,8 +731,13 @@ run(
       owner.store.addState(record, successor.state);
       await chain.mine();
     };
+    // Both choose the same place by chance. The second payment comes from there, so it has to take another one.
+    const chance = Math.random;
+    t.after(() => (Math.random = chance));
+    Math.random = () => 0.3;
     await spend(2 * NOID);
     await spend(NOID);
+    Math.random = chance;
     assert.equal((await shop.net.status()).balance, 3 * NOID);
 
     // Both go offline. Signing takes three minutes, and the blocks come late: the clock says the time is over, the network does not.
@@ -873,4 +881,42 @@ run('a new safe can be used in the very next block', { skip }, async (t) => {
   await assert.rejects(me.net.preview(coin, act), 'the rest of the limit is too small');
   await chain.mine(30 * DAY_BLOCKS);
   assert.equal((await at()).coins[0].available, 600_000, 'the limit comes back');
+});
+
+run('a connection that breaks while paying: the same payment goes out again, and only once', { skip }, async (t) => {
+  const { chain, member } = await world(t);
+  const lost = () => Object.assign(new Error('You are offline.'), { offline: true });
+
+  // The first tries never arrive, or arrive although their answer is lost, or are even in a block by then.
+  for (const how of ['never', 'answer', 'block']) {
+    const [me, bob] = [await member(), await member()];
+    me.place.resend.push(1, 1, 1);
+    for (let i = 0; i < 3; i++) chain.give(me.address, 50 * NOID);
+    const handed = [];
+    me.place.way = async (ask, method, params) => {
+      if (method !== 'submitTxIntent') return ask();
+      handed.push(params[0]);
+      if (handed.length > 2) return ask();
+      if (how !== 'never' && handed.length === 1) await ask();
+      if (how === 'block' && handed.length === 1) await chain.mine();
+      throw lost();
+    };
+    const { txid } = await me.net.pay(await me.net.previewPay(bob.address, 5 * NOID));
+    assert.ok(txid);
+    assert.equal(handed.length, 3, how);
+    assert.equal(new Set(handed).size, 1, 'always the very same payment');
+    await chain.mine();
+    assert.equal((await bob.net.status()).balance, 5 * NOID, how);
+    assert.equal(me.seen.jobs.length, 1, 'signed once');
+  }
+
+  // Nobody comes back: it says so, and no button may start a new payment for it.
+  const [me, bob] = [await member(), await member()];
+  me.place.resend.push(1, 1);
+  chain.give(me.address, 50 * NOID);
+  let tries = 0;
+  me.place.way = (ask, method) => (method === 'submitTxIntent' ? (tries++, Promise.reject(lost())) : ask());
+  const seen = await me.net.previewPay(bob.address, 5 * NOID);
+  await assert.rejects(me.net.pay(seen), (e) => e.signed && e.offline && /by itself/.test(e.message));
+  assert.equal(tries, 3);
 });

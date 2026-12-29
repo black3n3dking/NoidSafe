@@ -36,23 +36,24 @@ const download = ({ file }) => `${HOME}/download/${file}`;
 
 /* The Mac apps are published by themselves, so the server knows the newest ones, and this page asks for them. */
 let list = DOWNLOADS;
-let known = 'asking'; // then yes or no
+let known = 'asking'; // then yes, no or alone
 async function look() {
   try {
-    if (alone.get()) throw new Error('This app does without our server.');
+    if (alone.get()) return (known = 'alone');
     const answer = await fetch(`${HOME}/downloads`, { signal: AbortSignal.timeout(15_000) });
     if (!answer.ok) throw new Error('No answer.');
     list = await answer.json();
     known = 'yes';
   } catch {
-    if (known === 'asking') known = 'no';
+    if (known !== 'yes') known = 'no';
   }
 }
 
 const MISSING = {
   asking: 'Looking for the newest version…',
   yes: 'Coming with the next version.',
-  no: 'Not available right now. Try again later.',
+  no: 'Waiting for the network…',
+  alone: 'This app does without our server.',
 };
 
 function macCard({ name, text, note, chips }) {
@@ -210,7 +211,13 @@ function device() {
 
 export function getPage() {
   const page = h('div', {}, body());
-  look().then(() => page.replaceChildren(body()));
+  const ask = async () => {
+    const before = known;
+    await look();
+    if (known !== before) page.replaceChildren(body());
+    if (known === 'no') setTimeout(() => page.isConnected && ask(), 10_000);
+  };
+  ask();
   return page;
 }
 

@@ -25,9 +25,13 @@ export function appUpdates({ store, updater, quiet, changed }) {
     return ready();
   }
 
+  let again = null;
   const auto = () => last().auto !== false;
   const look = () => {
-    if (auto() && !quiet() && Date.now() - (last().at ?? 0) > EVERY) check().catch(() => {}); // tried again later
+    if (auto() && !quiet() && Date.now() - (last().at ?? 0) > EVERY) {
+      clearTimeout(again);
+      check().catch(() => (again = setTimeout(look, 60_000)));
+    }
   };
   if (updater) {
     setTimeout(look, 5000);

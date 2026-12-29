@@ -1,4 +1,5 @@
 // The wallet key: 32 random bytes, written down as 24 words and stored encrypted with a password.
+import { readLink } from './links.js';
 import { badPassword } from './password.js';
 import { WORDS } from './words.js';
 
@@ -57,7 +58,7 @@ async function backupKey(key) {
   );
 }
 
-export const isSafesBackup = (text) => String(text).trim().startsWith(BACKUP);
+export const isSafesBackup = (text) => readLink(text).startsWith(BACKUP);
 export async function sealBackup(key, data) {
   const iv = crypto.getRandomValues(new Uint8Array(12));
 
@@ -77,7 +78,7 @@ export async function sealBackup(key, data) {
 export async function openBackup(key, text) {
   let bytes;
   try {
-    bytes = un64(String(text).trim().slice(BACKUP.length).replace(/\s+/g, ''));
+    bytes = un64(readLink(text).slice(BACKUP.length).replace(/\s+/g, ''));
   } catch {
     throw new Error('This backup is damaged or incomplete. Copy it again.');
   }

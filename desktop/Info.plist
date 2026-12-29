@@ -6,5 +6,16 @@
 	<string>Only while you scan a QR code.</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>The built-in Parano1d node looks for other nodes near you. NoidSafe also works without it.</string>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>app.noidsafe.open</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>noidsafe</string>
+			</array>
+		</dict>
+	</array>
 </dict>
 </plist>

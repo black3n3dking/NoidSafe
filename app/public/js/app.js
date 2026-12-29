@@ -1,3 +1,4 @@
+import { keepTrying } from './again.js';
 import { browserAlerts, KINDS } from './alerts.js';
 import { contactsFile, readContacts } from './contacts.js';
 import { demoTransport, PEOPLE } from './demo.js';
@@ -7,6 +8,10 @@ import { myWallet } from './mywallet.js';
 import {
   alone,
   copyText,
+  linkFor,
+  LONGEST_FOR_APP,
+  maybeApp,
+  onLink,
   desktop,
   mac,
   askLists,
@@ -40,6 +45,8 @@ import { VERSION } from './version.js';
 import { getPage } from './get.js';
 import { footer, helpPage, privacyPage } from './help.js';
 import { canScan } from './scan.js';
+import { appLink, readLink } from './links.js';
+import { readRequest } from './offline.js';
 import { byShortId, followLinks, open as openPage, parts, replace, shortId } from './pages.js';
 import { homeCurrency } from './currencies.js';
 import { askPrice } from './gateway.js';
@@ -114,6 +121,9 @@ import {
   waiting,
 } from './ui.js';
 
+/** A signed payment whose connection breaks is handed over again after so many milliseconds, for about two minutes. */
+const RESEND = [1000, 2000, 4000, 8000, 15_000, 15_000, 30_000, 30_000];
+
 const store = new Store(localStorage, () => mine?.lists.soon());
 store.settle();
 
@@ -161,11 +171,14 @@ const mine = myWallet({
     },
     /** A wallet was made or restored: go on where it was needed, with nothing left from before. */
     done: () => {
-      const path = wanted;
+      const link = waitingLink();
+      if (link?.used) forgetLink();
+      const path = link?.here && !link.used ? 'open' : wanted;
       forgetTyped();
       go(path);
     },
     forgetTyped: () => forgetTyped(),
+    forgetLink: () => forgetLink(),
     importBackup,
     practice: () => setMode('demo'),
     status: () => status,
@@ -182,6 +195,7 @@ const mine = myWallet({
         new Promise((r) => setTimeout(r, 3000, false)),
       ]),
     route: () => route(),
+    linkButton: (text, kind) => linkButton(text, kind),
     actAs: (address) => actAs(address),
     ensureOpen: () => ready(),
     nameOf: (a) => nameOf(a),
@@ -201,7 +215,15 @@ if (oldDemo) {
 const networks = {
   demo: new Network(demoRpc),
   node: new Network(
-    walletTransport({ gateway, prove, signer, book: mine.book, unlock: mine.unlock, keep: mine.signed }),
+    walletTransport({
+      gateway,
+      prove,
+      signer,
+      book: mine.book,
+      unlock: mine.unlock,
+      keep: mine.signed,
+      resend: RESEND,
+    }),
     { checkHeight },
   ),
 };
@@ -873,7 +895,11 @@ const NOBODY = { height: 0, active: null, addresses: [], balance: 0, total: 0 };
 
 /** Where the person was when they needed a wallet, so that they can go on from there. */
 let wanted = '';
-const REASONS = { new: 'Creating a safe needs a wallet.' };
+const REASONS = {
+  new: 'Creating a safe needs a wallet.',
+  open: 'Your link opens once you have a wallet.',
+  locked: 'Unlock to open your link.',
+};
 
 /** Nothing typed or filtered may wait here for the next person who uses this window. */
 function forgetTyped() {
@@ -891,7 +917,7 @@ function needWallet(path = parts().join('/')) {
   else go('welcome');
 }
 
-const ALONE = ['welcome', 'start', 'restore'];
+const ALONE = ['welcome', 'start', 'restore', 'open'];
 
 function draw(content) {
   closeList();
@@ -1141,7 +1167,7 @@ async function route(moving = false) {
   }
   if (page === 'welcome' && guest()) {
     safe = view = null;
-    return frame(mine.entrance(REASONS[wanted]));
+    return frame(mine.entrance(waitingLink()?.here ? REASONS[away() ? 'locked' : 'open'] : REASONS[wanted]));
   }
   if (page === 'start') {
     safe = view = null;
@@ -1149,7 +1175,15 @@ async function route(moving = false) {
   }
   if (page === 'restore') {
     safe = view = null;
-    return frame(mine.restore());
+    const link = waitingLink();
+    const backup = link?.here && isSafesBackup(link.text);
+    if (backup) store.write('link', { ...link, used: true }); // it is brought in together with the wallet
+    return frame(mine.restore(backup ? link.text : ''));
+  }
+
+  if (page === 'open') {
+    safe = view = null;
+    return openedLink();
   }
 
   const gaveUp = noNetwork() || !!stale?.offline;
@@ -1255,7 +1289,7 @@ async function route(moving = false) {
     frame(
       h(
         'div',
-        { class: 'stack' },
+        { class: 'stack connecting' },
         h('h1', {}, 'This could not be loaded'),
         h('p', { class: 'bad' }, explain(e)),
         action('Try again', route),
@@ -1707,7 +1741,7 @@ function updatesPart() {
         'Check for updates',
         async () => {
           const found = await updates.check().catch(() => {
-            throw new Error('No answer. Check your connection and try again.');
+            throw Object.assign(new Error('No answer.'), { offline: true });
           });
           if (!found) toast('This is the newest version.');
           route();
@@ -2078,6 +2112,137 @@ async function sampleSafe() {
   go(at(record.id));
 }
 
+/** One more way to pass something on: a link that opens in the app, or in the browser of whoever has no app. */
+const linkButton = (text, kind = '') =>
+  mode !== 'demo' && // a practice safe exists on this device only
+  action(
+    shareText ? 'Share link' : 'Copy link',
+    async () => {
+      const link = linkFor(text());
+      if (shareText) return shareText(link);
+      await copyText(link);
+      toast('Link copied.');
+    },
+    { kind, lead: shareText ? 'share' : 'copy' },
+  );
+
+/* What an opened link carries waits on this device until it is used, because a wallet may have to be made first, and a phone may end the
+   app meanwhile. The newest link counts. `here`: it is to be opened here, and not in the app beside this browser. */
+const LINK_WAITS = 86_400_000; // milliseconds, one day
+const keepLink = (text, here) => store.write('link', { text, here, at: Date.now() });
+const forgetLink = () => store.drop('link');
+function waitingLink() {
+  const link = store.read('link', null);
+  if (link && Math.abs(Date.now() - link.at) < LINK_WAITS) return link;
+  if (link) forgetLink();
+  return null;
+}
+
+/** What is it, and what does the button say? Null for anything that NoidSafe did not make. */
+function meaning(text) {
+  if (isSafesBackup(text)) return { kind: 'backup', title: 'Open your backup' };
+  if (readRequest(text)) return { kind: 'pay', title: 'Send a payment' };
+  try {
+    const record = readShareCode(text);
+    return record.network === 'node' ? { kind: 'safe', title: 'Open a safe', safe: record } : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The page behind every link. In the app it goes on at once. In a browser the person chooses, because a web page cannot know about the app. */
+function openedLink() {
+  if (location.hash) {
+    keepLink(readLink(location.href), chosenHere || !maybeApp);
+    history.replaceState(null, '', '/open'); // so that it does not stay in the history
+  }
+  const link = waitingLink();
+  if (!link) return replace('/'); // it was used, or is too old
+  const what = meaning(link.text);
+  if (!what) {
+    forgetLink();
+    return frame(
+      linkPage(
+        h('h1', {}, 'This link is incomplete'),
+        h('p', { class: 'muted' }, 'Ask for it to be sent again.'),
+        h('a', { class: 'button', href: '/' }, 'Home'),
+      ),
+    );
+  }
+  const inApp = appLink(link.text);
+  if (link.here || inApp.length > LONGEST_FOR_APP) return useLink(what, link.text);
+  frame(
+    linkPage(
+      h('h1', {}, what.title),
+      h('a', { class: 'button primary wide', href: inApp }, 'Open in the app'),
+      button(
+        'Continue in browser',
+        () => {
+          chosenHere = true;
+          useLink(what, link.text);
+        },
+        'wide',
+      ),
+    ),
+  );
+}
+let chosenHere = false; // to stay in the browser
+const linkPage = (...inside) =>
+  h('div', { class: 'small-page' }, card(null, null, h('div', { class: 'stack center' }, ...inside)));
+
+/** Shows what the link carries. Nothing is added, opened or paid before the person says so. */
+async function useLink({ kind, safe: record }, text) {
+  keepLink(text, true);
+  if (kind === 'backup' && !mine.exists()) {
+    history.replaceState(null, '', '/restore');
+    return route();
+  }
+  if (mode !== 'node') changeMode('node');
+  if (kind === 'safe' ? away() : guest()) return needWallet('open');
+
+  forgetLink();
+  // Straight to the first page: moving on from Home would close the window that opens below.
+  history.replaceState(null, '', guest() && !store.read('guest', false) ? '/welcome' : '/');
+  // The home page first. Its answer from the network may come later, when the window is open already.
+  const home = route();
+  if (guest()) await home;
+  else while (!status?.active && location.pathname === '/') await new Promise((r) => setTimeout(r, 100));
+  if (kind === 'backup') return mine.addBackup(text, () => go(''));
+  if (kind === 'pay') return status?.active && mine.send(knownPeople(), { scanned: readRequest(text) });
+
+  const old = kind === 'safe' && store.get(mode, record.id);
+  if (old && !store.adds(record)) return go(at(record.id));
+  if (old)
+    return openDialog(
+      'Update safe',
+      h('p', {}, `This link knows a newer state of “${old.name}”.`),
+      button('Cancel', closeDialog),
+      action('Update', () => addSafe(record), { kind: 'primary' }),
+    );
+
+  // Somebody without a wallet has no block height yet, and the end of the safe is counted from it.
+  if (guest() && !status?.height) openDialog('Open a safe', loading(h('span', { class: 'muted' }, 'Connecting…')));
+  const asking = $('dialog').open;
+  await keepTrying(() => addSafe(record, () => !asking || $('dialog').open), { here: () => $('dialog').open }).catch(
+    (e) => {
+      if (e.quiet) return;
+      closeDialog();
+      toast(e.message);
+    },
+  );
+}
+
+async function addSafe(r, here = () => true) {
+  if (store.get(mode, r.id)) {
+    store.merge(r);
+    closeDialog();
+    return go(at(r.id));
+  }
+  if (guest() && !status?.height) status = { ...NOBODY, height: await net.height() }; // to tell when it ends
+  if (!here()) return;
+  checkImport(r);
+}
+
 function importDialog() {
   if (away()) return needWallet(); // it would join the list of a wallet whose owner is not here
 
@@ -2090,7 +2255,7 @@ function importDialog() {
       h(
         'label',
         {},
-        'Safe code or backup file',
+        'Link, safe code or backup file',
         h('span', { class: 'hint' }, 'From the person who created the safe.'),
         box,
       ),
@@ -2108,13 +2273,7 @@ function importDialog() {
               ? 'This is a demo safe. Open the demo first.'
               : 'This safe holds real NOID. Choose Exit demo in the menu first.',
           );
-        if (store.get(mode, r.id)) {
-          store.merge(r);
-          closeDialog();
-          return go(at(r.id));
-        }
-        if (guest() && !status?.height) status = { ...NOBODY, height: await net.height() }; // to tell when it ends
-        checkImport(r);
+        return addSafe(r);
       },
       { kind: 'primary', problem },
     ),
@@ -2586,10 +2745,10 @@ function handOver(record) {
 
   return {
     title: `Share this safe with ${name}`,
-    text: 'It appears in their NoidSafe. You can also send the code.',
+    text: 'It appears in their NoidSafe. You can also send a link.',
     actions: () => [
-      action('Copy code', copy, { kind: 'primary', lead: 'copy' }),
-      shareText && action('Share', () => shareText(codeOf(record)), { lead: 'share' }),
+      linkButton(() => codeOf(record), 'primary'),
+      action('Copy code', copy, { kind: mode === 'demo' ? 'primary' : '', lead: 'copy' }),
       button('Done', done),
     ],
   };
@@ -3253,7 +3412,6 @@ function sendPage() {
     const act = { payout: { address: to, amount: v } };
 
     const seen = await net.preview(coin, act).catch((e) => {
-      if (e.offline) throw new Error('Sending from a safe needs internet. Try again when you are back online.');
       if (e.kind !== 'underflow') throw e;
       throw new Error(
         over
@@ -3664,7 +3822,7 @@ function dataParts() {
       h(
         'div',
         { class: 'buttons' },
-        shareText && action('Share', () => shareText(code), { lead: 'share' }),
+        linkButton(() => code, 'primary'),
         action(
           'Copy code',
           async () => {
@@ -4480,6 +4638,7 @@ async function recover() {
   const s = await walletStatus().catch(() => null);
   if (!s || turn !== ticket || !stale) return;
   status = s;
+  behind = true;
   setStale(null);
   if (parts()[0] === 'wallet' && !busyHere()) route(true);
 }
@@ -4497,6 +4656,7 @@ async function follow() {
     ['new', 'wallet', 'welcome', 'restore', 'start', 'help', 'privacy', 'get'].includes(page) ||
     $('dialog').open ||
     $('unlock').open ||
+    $('main').querySelector('button.busy') || // it goes on by itself, so it must stay
     document.querySelector('details.menu[open]') ||
     secretShown()
   )
@@ -4638,6 +4798,7 @@ window.addEventListener('offline', () => {
   if (mode === 'node' && status) setStale({ at: store.read('last.node', null)?.at, offline: true });
 });
 window.addEventListener('online', () => stale && setStale({ ...stale, offline: false }));
+window.addEventListener('online', followPrice);
 for (const event of ['online', 'focus'])
   window.addEventListener(event, () => {
     // Coming back to the window must not clear the words or the password somebody is typing or writing down.
@@ -4653,7 +4814,7 @@ route()
     frame(
       h(
         'div',
-        { class: 'stack' },
+        { class: 'stack connecting' },
         h('h1', {}, 'This could not be loaded'),
         h('p', { class: 'bad' }, explain(e)),
         action('Try again', () => location.reload()),
@@ -4663,11 +4824,30 @@ route()
 globalThis.noidSafeStarted = true; // from here on the pages tell about their own troubles, see boot.js
 dispatchEvent(new Event('noidsafe-started'));
 
+/** What was opened outside never takes a window or secret words away. It waits until they are gone. */
+const inTheWay = () => secretShown() || $('dialog').open || $('unlock').open;
+function whenFree(run, ready = () => true) {
+  if (inTheWay() || !ready()) return void setTimeout(whenFree, 500, run, ready);
+  run();
+}
+
+const openLink = () => {
+  if (!waitingLink()) return;
+  history.pushState(null, '', '/open');
+  route();
+};
+onLink((text) => {
+  keepLink(readLink(text), true);
+  if (inTheWay()) toast('The link opens when you are done here.');
+  setTimeout(whenFree, 0, openLink); // after a change of page that is still on its way, because that closes every window
+});
+// One from before the app was closed. Without a wallet the first page says that it waits.
+if (parts()[0] !== 'open' && waitingLink()?.here && !guest()) setTimeout(whenFree, 0, openLink);
+
 // Last, once the page is there: a payment file that was opened with the Android app.
 onHanded((bytes) => {
-  if (mode !== 'node' || !mine.exists())
-    return toast('Add or unlock your wallet first, then open the payment file again.');
-  if (secretShown() || $('dialog').open || $('unlock').open)
-    return toast('Finish this first, then open the payment file again.');
-  mine.takePayment(bytes);
+  const ready = () => mode === 'node' && mine.exists();
+  if (!ready()) toast('Add or unlock your wallet first. The payment waits for it.');
+  else if (inTheWay()) toast('The payment opens when you are done here.');
+  whenFree(() => mine.takePayment(bytes), ready);
 });

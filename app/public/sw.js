@@ -11,6 +11,7 @@ const FILES = [
   ...[
     'accounts',
     'address',
+    'again',
     'alerts',
     'app',
     'backup',
@@ -35,6 +36,7 @@ const FILES = [
     'jsqr',
     'moving',
     'keys',
+    'links',
     'lists',
     'loading',
     'mywallet',

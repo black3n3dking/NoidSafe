@@ -1,4 +1,5 @@
 // Saved safes and settings on this device. Safes hold public terms only. The wallet key is stored encrypted, by keys.js.
+import { readLink } from './links.js';
 import { DAY_BLOCKS, allowance, buildSafe, withState } from './safe.js';
 import { buildTransactions } from './history.js';
 import { nextTurn, turnAddress, turnState, turnsToLook } from './turns.js';
@@ -61,6 +62,8 @@ export function validateRecord(raw) {
 
 /** What belongs to this device, whichever wallet is in use. Everything else goes with the wallet. */
 const DEVICE = new Set([
+  'link', // one that was opened, and waits for whichever wallet comes next
+
   'wallets',
   'mode',
   'demo',
@@ -231,6 +234,14 @@ export class Store {
     return keys.filter((key, i) => keys.lastIndexOf(key) === i).map((key) => key.split(','));
   }
 
+  /** Would this code tell something new about a safe that is here already? */
+  adds(record) {
+    const old = this.get(record.network, record.id);
+    return (
+      !old || (record.goal && !old.goal) || record.states.some((s) => !old.states.some((x) => x.join() === s.join()))
+    );
+  }
+
   /** Add a safe from a code or backup, keeping what this device already knows. */
   merge(record) {
     const old = this.get(record.network, record.id);
@@ -304,7 +315,7 @@ export function shareCode(record) {
 }
 
 export function readShareCode(code) {
-  const s = String(code).trim();
+  const s = readLink(code);
   if (!s.startsWith(CODE) || s.length > 20_000) throw new Error('That is not a NoidSafe code.');
   let raw;
   try {

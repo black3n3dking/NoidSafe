@@ -11,6 +11,7 @@ const NAMES = [
   'demo',
   'start',
   'restore',
+  'open',
   'help',
   'privacy',
   'get',

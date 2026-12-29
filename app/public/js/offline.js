@@ -1,6 +1,7 @@
 // Paying without internet. The person who is paid shows a request as a QR code, the other one signs it on their own device and hands
 // the finished payment back as a file. Whoever is online first sends it. Until a block has it, it is a promise and not money.
 import { isAddress } from './address.js';
+import { readLink } from './links.js';
 
 const LETTERS = /^[A-Za-z0-9_-]{43}$/;
 const START = 'NOIDPAY1';
@@ -29,7 +30,7 @@ export function requestText({ address, amount, net }) {
 
 /** Reads such a request, or a plain address. Null for anything else. */
 export function readRequest(text) {
-  const [, address, rest = ''] = /^(?:parano1d:)?(o1[a-z0-9]+)(?:\?(.*))?$/.exec(String(text).trim()) ?? [];
+  const [, address, rest = ''] = /^(?:parano1d:)?(o1[a-z0-9]+)(?:\?(.*))?$/.exec(readLink(text)) ?? [];
   if (!address || !isAddress(address)) return null;
 
   const all = new URLSearchParams(rest);

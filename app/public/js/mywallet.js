@@ -17,6 +17,7 @@ import {
 import { passkeys } from './passkey.js';
 import { badPassword } from './password.js';
 import { covered, safesState, wordsState } from './backup.js';
+import { keepTrying } from './again.js';
 import { myLists } from './lists.js';
 import { explorerLink, txDetails } from './explorer.js';
 import { believable } from './clock.js';
@@ -201,7 +202,12 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
   /** Once for each wallet, in the background. */
   async function findOnce() {
     if (store.read('accounts.found', false)) return;
-    const { count } = await find();
+    const work = async () => {
+      const { count, complete } = await find();
+      if (!complete) throw Object.assign(new Error('Not everything could be checked.'), { offline: true });
+      return count;
+    };
+    const count = await keepTrying(work, { here: () => exists() && !loggedOut() });
     if (!count) return;
     toast(foundText(count));
     app.listChanged();
@@ -220,6 +226,7 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
   const look = () => !document.hidden && !loggedOut() && lists.sync();
   setTimeout(look, 500);
   setInterval(look, 60_000);
+  addEventListener('online', look);
   document.addEventListener('visibilitychange', look);
   /* Locks after some quiet minutes, ten unless the owner chose otherwise. Timers stand still while a computer sleeps or an app is in
      the background, so the clock decides, not the timer. */
@@ -405,6 +412,7 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
     const { purse, ...rest } = book.read(); // and so do the remembered coins
     book.write(rest);
     app.forgetTyped();
+    app.forgetLink();
     closeDialog();
     app.go('');
   }
@@ -479,6 +487,7 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
           store.clear('node');
           store.drop('guest');
           app.forgetTyped();
+          app.forgetLink();
           closeDialog();
           app.go('');
         },
@@ -839,6 +848,7 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
                 },
                 { lead: 'share', kind: saveFile ? '' : 'primary' },
               ),
+            app.linkButton(() => (kept(), code)),
             action(
               'Copy as text',
               async () => {
@@ -1174,6 +1184,7 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
     await patient(lists.sync());
     await bringBack(saved, key);
     await patient(find().catch(() => {})); // last, so that names from other devices win
+    findOnce().catch(() => {}); // goes on in the background if something could not be asked
   }
 
   function sayReady() {
@@ -1238,7 +1249,8 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
     return store.wallets().some((w) => w.id === address) ? address : null;
   }
 
-  function restore() {
+  /** `brought`: a backup that came with a link. */
+  function restore(brought = '') {
     const words = h('textarea', {
       placeholder: 'word one, word two, …',
       spellcheck: 'false',
@@ -1258,6 +1270,7 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
       autocapitalize: 'none',
       autocomplete: 'off',
     });
+    saved.value = brought;
     const file =
       saveFile &&
       h('input', {
@@ -1404,7 +1417,7 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
           !old &&
             h(
               'details',
-              { class: 'more' },
+              { class: 'more', open: !!brought },
               h('summary', {}, 'Add a backup file or safe code'),
               h('span', { class: 'hint' }, 'Only needed if a safe is missing.'),
               saved,
@@ -1636,6 +1649,7 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
             picture(said, 'QR code of your request'),
             h('p', { class: 'hint' }, net ? `Works offline until ${clock(until)}.` : 'The payer needs internet.'),
             canScan() && h('button', { type: 'button', onclick: () => scanAny() }, icon('scan'), 'Scan payment'),
+            app.linkButton(() => said),
             button('Open payment file', openPayment, 'plain'),
           ),
           button('Done', closeDialog),
@@ -1800,6 +1814,7 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
           { kind: 'primary', lead: 'copy' },
         ),
         shareText && action('Share', () => shareText(address), { lead: 'share' }),
+        !app.demo() && app.linkButton(() => address),
         alone && canScan() && button('Scan payment', () => scanAny()),
         !app.demo() && button('Request amount', request),
       ),
@@ -2113,7 +2128,7 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
     to.focus();
     // Whoever is quicker than the first list of tokens still gets to choose.
     if (!app.demo() && !store.read(`tokens.${active}`, null))
-      loadTokens(active).then(
+      keepTrying(() => loadTokens(active), { here: () => assets.isConnected }).then(
         () => assets.isConnected && drawAssets(),
         () => {},
       );
@@ -2457,12 +2472,16 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
     draw(before);
     if (!before) note.replaceChildren(waiting('Loading tokens…'));
     if (!demo)
-      loadTokens(s.active)
+      keepTrying(() => loadTokens(s.active), {
+        here: () => note.isConnected,
+        waiting: () => note.replaceChildren(waiting('Waiting for the network…')),
+      })
         .then((list) => {
           draw(list);
           note.textContent = list.length ? '' : 'Parano1d tokens you receive appear here.';
         })
-        .catch(() => {
+        .catch((e) => {
+          if (e.quiet) return;
           note.replaceChildren(
             store.read(at, []).length ? 'Tokens as last seen. ' : 'Tokens could not be loaded. ',
             h('button', { type: 'button', class: 'small', onclick: () => app.route() }, 'Try again'),
@@ -2841,7 +2860,8 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
               async () => {
                 await ensureOpen();
                 const { count, complete } = await find();
-                if (!complete && !count) throw new Error('Not everything could be checked. Try again in a minute.');
+                if (!complete && !count)
+                  throw Object.assign(new Error('Not everything could be checked.'), { offline: true });
                 toast(count ? foundText(count) : 'No other accounts with money.');
                 await app.route();
               },
@@ -2900,9 +2920,12 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
                   store.write('list.off', false);
                   await lists.sync();
                 } else
-                  await lists.erase().then(
+                  await keepTrying(lists.erase, {
+                    here: () => e.target.isConnected,
+                    waiting: () => toast('Waiting for the network…'),
+                  }).then(
                     () => toast('Online copy deleted.'),
-                    (x) => toast(x.message),
+                    (x) => x.quiet || toast(x.message),
                   );
                 await app.route();
               },

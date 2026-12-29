@@ -67,8 +67,19 @@ const plain = (e) =>
       ? new Error('The network moved on while you were confirming. Please try again.')
       : e;
 
+const RESENDING = 180_000; // milliseconds. After that the next payment is no longer kept waiting
+
 /** Answers the wallet methods here and passes everything else to the network. */
-export function walletTransport({ gateway, prove, signer, book, unlock, keep = null, now = Date.now }) {
+export function walletTransport({
+  gateway,
+  prove,
+  signer,
+  book,
+  unlock,
+  keep = null,
+  now = Date.now,
+  resend = [], // milliseconds before each further try to hand over a signed payment
+}) {
   const built = new Map();
   const sent = new Map();
 
@@ -827,12 +838,14 @@ export function walletTransport({ gateway, prove, signer, book, unlock, keep = n
     });
   }
 
-  async function freeSlot(range) {
+  /** `taken`: the places this payment uses itself. */
+  async function freeSlot(range, taken) {
     for (let wide = 1; wide <= 64; wide *= 4) {
       const tries = Array.from(
         { length: 4 },
         () => range.from + Math.floor(Math.random() * (range.to - range.from) * wide),
-      );
+      ).filter((s) => !taken.includes(s));
+      if (!tries.length) continue;
 
       // Public nodes do not say whether a place is free. Nearly all are, and the network refuses a payment to one that is not.
       const found = await Promise.all(tries.map((s) => gateway('getSlot', [s]))).catch((e) => {
@@ -894,7 +907,8 @@ export function walletTransport({ gateway, prove, signer, book, unlock, keep = n
     const trail = r.reset && !r.terminal;
     const fee = trail ? trailFee(r.reset, r.payout?.amount_micronoid ?? 0, least) : least;
 
-    const keep = reset ? await freeSlot(reset) : trail ? await freeSlot(trailSlots(r.reset)) : num(slots[0]);
+    const range = reset || (trail && trailSlots(r.reset));
+    const keep = range ? await freeSlot(range, [num(r.slot_index), num(slots[1])]) : num(slots[0]);
 
     const d = await describe(
       {
@@ -984,6 +998,36 @@ export function walletTransport({ gateway, prove, signer, book, unlock, keep = n
     return turn;
   }
 
+  /** Does the network have this payment, in a block or waiting for one? */
+  const arrived = async (txid) => {
+    for (const where of ['getTx', 'getMempoolEntry']) if (await gateway(where, [txid]).catch(() => null)) return true;
+    return false;
+  };
+
+  /** Gives a signed payment to the network. If the connection breaks, the same one is sent again, never a new one, so it cannot pay twice. */
+  async function handOverTo(txid, bytes) {
+    const from = Date.now();
+    for (let n = 0; ; n++)
+      try {
+        return await gateway('submitTxIntent', [bytes]);
+      } catch (e) {
+        if (/already admitted/i.test(e.message)) return txid;
+        const lost = e.offline || e.busy;
+        // An earlier try may have arrived although its answer did not. By now it can even be in a block.
+        if (n && !lost && (await arrived(txid))) return txid;
+        if (lost && n < resend.length && Date.now() - from < RESENDING) {
+          await new Promise((r) => setTimeout(r, resend[n]));
+          continue;
+        }
+        throw Object.assign(
+          e.offline
+            ? new Error('You are offline. NoidSafe finds out by itself whether this payment went out.')
+            : plain(e),
+          { offline: e.offline, busy: e.busy, signed: true },
+        );
+      }
+  }
+
   /** Sign and send something that was previewed. One at a time. */
   function send(txid, handOver = false) {
     const run = async () => {
@@ -1015,10 +1059,7 @@ export function walletTransport({ gateway, prove, signer, book, unlock, keep = n
         return { ...b, bytes: unhex(bytes) };
       }
 
-      const answer = await gateway('submitTxIntent', [bytes]).catch((e) => {
-        if (/already admitted/i.test(e.message)) return txid;
-        throw plain(e);
-      });
+      const answer = await handOverTo(txid, bytes);
 
       if (answer !== txid)
         throw new Error('The network answered with a different transaction. Check your balance before trying again.');

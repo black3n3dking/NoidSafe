@@ -2,6 +2,7 @@
 import { browserPasskeys } from './passkey.js';
 import { LITE, SERVER } from './config.js';
 import { heightCheck } from './clock.js';
+import { linkTo } from './links.js';
 import { createGateway } from './gateway.js';
 import { either, lastResort, nodeTransport, patient, remoteProver, withBackup } from './network.js';
 import { workerSigner } from './signer.js';
@@ -95,6 +96,30 @@ export const server = {
   set: (v) =>
     v ? localStorage.setItem('noidsafe.server', JSON.stringify(v)) : localStorage.removeItem('noidsafe.server'),
 };
+
+/** A link to what is in this text. It leads to the server this app uses. */
+export const linkFor = (text) =>
+  linkTo(text, server.get() || (installed ? 'https://app.noidsafe.com' : location.origin));
+
+/** A link that was opened outside, and that the system gave to this app. */
+export const onLink = (use) => {
+  const take = (text) => text && use(text);
+  if (phone?.link) {
+    globalThis.noidSafeLinked = () => take(phone.link());
+    globalThis.noidSafeLinked();
+  } else if (desktop) {
+    const look = () => native.invoke('link_take').then(take, () => {});
+    globalThis.__TAURI__.event?.listen('link', look);
+    look();
+  }
+};
+/** Can a web page here have the app beside it? There is none for the iPhone and iPad. */
+export const maybeApp =
+  !installed &&
+  /Windows|Android|Macintosh/.test(navigator.userAgent) &&
+  !(navigator.maxTouchPoints > 1 && /Macintosh/.test(navigator.userAgent));
+/** Windows cuts off longer ones. */
+export const LONGEST_FOR_APP = 2000;
 
 function nativeSigner() {
   const call =

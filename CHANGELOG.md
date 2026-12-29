@@ -1,5 +1,19 @@
 # Changelog
 
+## 2.8.9 (29 December 2026)
+
+### Added
+
+- Safes, backups, payment requests and addresses can also be sent as a link. It opens in the NoidSafe app, or in the browser of whoever has no app. Codes and files still work, and every field that takes a code takes a link too. A link that needs a wallet waits for a day while one is created, imported or unlocked, also when the app is closed meanwhile.
+
+### Changed
+
+- Without network nothing gives up any more. Buttons, links, tokens, account search and updates wait and go on by themselves. A payment that is already signed is only ever sent again as the same payment, so it cannot pay twice.
+
+### Fixed
+
+- A payment from a safe could, by rare chance, choose the place its money came from, and then failed before it was sent.
+
 ## 2.8.8 (29 December 2026)
 
 ### Fixed

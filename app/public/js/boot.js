@@ -42,6 +42,10 @@
       make('div', 'buttons middle', again),
     );
     main.replaceChildren(box);
+    // And it keeps trying: after a minute, or as soon as the internet is back.
+    const anew = () => globalThis.noidSafeStarted || location.reload();
+    setTimeout(anew, 60_000);
+    addEventListener('online', anew);
   }
 
   const failed = () => {

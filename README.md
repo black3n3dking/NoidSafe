@@ -137,6 +137,7 @@ Tests that need real proofs are skipped when the programs from `core` have not b
 - Every guardian must approve. If one never answers, that money waits for the end date.
 - Money added with Receive follows what is there, so the limit stays the same. Money sent to a safe's first address in any other way has a limit of its own.
 - NOID only. Other tokens stay in the wallet.
+- A link such as `app.noidsafe.com/open#…` carries a safe, an encrypted backup or a payment request. Everything after the `#` stays on the device, but whoever sees the link sees what is in it.
 - Above 20,000 NOID per period, keep a backup file: these safes cannot be found from the blockchain.
 - Dates are estimates, counted in blocks of about 30 seconds.
 

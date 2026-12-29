@@ -53,6 +53,7 @@ public class MainActivity extends Activity {
       + "})()";
   private static final int MOST = 8 << 20; // bytes of one answer
   private static final int MOST_PAYMENT = 2 << 20;
+  private static final int MOST_LINK = 60_000;
   private final ExecutorService network = Executors.newFixedThreadPool(6);
   private static final int PICK = 1;
   private static final int CAMERA = 2;
@@ -61,6 +62,7 @@ public class MainActivity extends Activity {
   private int picking; // the question that waits for a file
   private static Node node; // stays when Android makes a new window for the app
   private Uri handed; // a payment file that another app opened with NoidSafe
+  private volatile String linked = ""; // a link that was opened outside. The page reads it and decides what it is
   private final Runnable reveal = () -> getWindow().clearFlags(WindowManager.LayoutParams.FLAG_SECURE);
 
   @Override
@@ -107,13 +109,19 @@ public class MainActivity extends Activity {
     super.onNewIntent(intent);
     take(intent);
     if (handed != null) web.evaluateJavascript("globalThis.noidSafeHanded?.()", null);
+    if (!linked.isEmpty()) web.evaluateJavascript("globalThis.noidSafeLinked?.()", null);
   }
 
   private void take(Intent intent) {
     boolean again = (intent.getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0;
     Uri file = Intent.ACTION_VIEW.equals(intent.getAction()) ? intent.getData()
         : Intent.ACTION_SEND.equals(intent.getAction()) ? (Uri) intent.getParcelableExtra(Intent.EXTRA_STREAM) : null;
-    if (!again && file != null && "content".equals(file.getScheme())) handed = file;
+    if (again || file == null) return;
+    if ("content".equals(file.getScheme())) handed = file;
+    else if ("https".equals(file.getScheme()) || "noidsafe".equals(file.getScheme())) {
+      String link = file.toString();
+      if (link.length() <= MOST_LINK) linked = link;
+    }
   }
 
   /** The bytes of a chosen file, as text. Empty if it is far too large for a payment. */
@@ -254,6 +262,14 @@ public class MainActivity extends Activity {
       picking = id;
       Intent open = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*");
       runOnUiThread(() -> startActivityForResult(open, PICK));
+    }
+
+    /** The link that was opened outside, once. */
+    @JavascriptInterface
+    public String link() {
+      String text = linked;
+      linked = "";
+      return text;
     }
 
     /** The payment file that was opened with NoidSafe, once. */

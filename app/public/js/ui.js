@@ -1,4 +1,5 @@
 // Small building blocks: elements, icons, avatars, menus, dialogs and number formats.
+import { keepTrying } from './again.js';
 import { copyText } from './platform.js';
 import { COUNTRIES, PER_DOLLAR, TAKEN, homeCurrency } from './currencies.js';
 import { replace } from './pages.js';
@@ -324,7 +325,7 @@ export function toast(message) {
   toast.timer = setTimeout(() => $('toast').replaceChildren(), 4000);
 }
 
-/** A button that runs once at a time and reports any problem. */
+/** A button that runs once at a time and reports any problem. Without network it waits and goes on by itself, unless its window is closed. */
 export function action(
   label,
   run,
@@ -339,8 +340,12 @@ export function action(
     button.prepend(turning);
     button.classList.add('busy');
     if (problem) problem.textContent = '';
+    const around = button.closest('dialog');
     try {
-      await run();
+      await keepTrying(run, {
+        here: () => button.isConnected && (!around || around.open),
+        waiting: () => (button.lastChild.textContent = 'Waiting for the network…'),
+      });
     } catch (e) {
       if (e.quiet) return;
       if (problem) problem.textContent = explain(e);

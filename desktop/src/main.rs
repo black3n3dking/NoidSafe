@@ -18,7 +18,7 @@ use std::{
     },
     time::{Duration, Instant},
 };
-use tauri::{Manager, RunEvent, State};
+use tauri::{Emitter, Manager, RunEvent, State};
 use zeroize::{Zeroize, Zeroizing};
 
 const PUBLIC: [&str; 2] = ["https://rpc1.no1dwallet.tech", "https://rpc2.no1dwallet.tech"];
@@ -131,6 +131,21 @@ async fn ask_public(net: &Net, pace: &Pace, url: &str, method: &str, params: &Va
 /// The last market price, and when to ask again.
 struct Price(tokio::sync::Mutex<(Option<Instant>, Value)>);
 struct Key(Mutex<Option<Zeroizing<[u8; 32]>>>);
+/// A link that was opened outside. It waits here until the page asks for it, and only the page decides what it is.
+struct Linked(Mutex<Option<String>>);
+fn is_link(text: &str) -> bool {
+    text.get(..9).is_some_and(|s| s.eq_ignore_ascii_case("noidsafe:")) && text.len() <= 60_000
+}
+fn keep_link(app: &tauri::AppHandle, all: impl IntoIterator<Item = String>) {
+    if let Some(link) = all.into_iter().find(|t| is_link(t)) {
+        *app.state::<Linked>().0.lock().unwrap() = Some(link);
+        let _ = app.emit("link", ());
+    }
+}
+#[tauri::command]
+fn link_take(linked: State<'_, Linked>) -> Option<String> {
+    linked.0.lock().unwrap().take()
+}
 
 /// Creation numbers can be larger than JavaScript can count, so they travel as text.
 fn as_text(v: &mut Value) {
@@ -686,7 +701,8 @@ fn stop_node(app: &tauri::AppHandle) {
 
 fn main() {
     tauri::Builder::default()
-        .plugin(tauri_plugin_single_instance::init(|app, _, _| {
+        .plugin(tauri_plugin_single_instance::init(|app, args, _| {
+            keep_link(app, args);
             if let Some(w) = app.get_webview_window("main") {
                 let _ = w.unminimize();
                 let _ = w.set_focus();
@@ -694,6 +710,7 @@ fn main() {
         }))
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(Key(Mutex::new(None)))
+        .manage(Linked(Mutex::new(std::env::args().skip(1).find(|t| is_link(t)))))
         .manage(Price(tokio::sync::Mutex::new((None, Value::Null))))
         .manage(Net {
             http: reqwest::Client::builder().timeout(Duration::from_secs(20)).build().expect("network"),
@@ -727,6 +744,7 @@ fn main() {
             node_switch,
             node_alone,
             restart,
+            link_take,
             update::update_check,
             update::update_start,
             update::update_state,
@@ -752,10 +770,11 @@ fn main() {
         ])
         .build(tauri::generate_context!())
         .expect("NoidSafe could not start")
-        .run(|app, event| {
-            if let RunEvent::Exit = event {
-                stop_node(app)
-            }
+        .run(|app, event| match event {
+            RunEvent::Exit => stop_node(app),
+            #[cfg(target_os = "macos")]
+            RunEvent::Opened { urls } => keep_link(app, urls.iter().map(|u| u.to_string())),
+            _ => {}
         });
 }
 
@@ -814,6 +833,15 @@ mod tests {
         };
         let answer = tauri::async_runtime::block_on(ask_public(&net, &net.paces[0], &url, "getSlot", &json!([])));
         assert_eq!(answer.unwrap()["result"], 7);
+    }
+
+    #[test]
+    fn only_links_of_noidsafe_reach_the_page() {
+        assert!(is_link("noidsafe:open#noidsafe1:abc") && is_link("NoidSafe:open#noidsafe1:abc"));
+        for bad in ["--flag", "https://noidsafe.com/open#x", "C:\\x.txt", " noidsafe:open#x", "noid", "ééééé"] {
+            assert!(!is_link(bad), "{bad}");
+        }
+        assert!(!is_link(&format!("noidsafe:{}", "a".repeat(60_000))));
     }
 
     #[test]
