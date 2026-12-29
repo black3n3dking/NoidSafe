@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.9.2 (29 December 2026)
+
+### Changed
+
+- noidsafe.com shows what NoidSafe is built alongside on the first screen, below the button for the app.
+
 ## 2.9.1 (29 December 2026)
 
 ### Changed

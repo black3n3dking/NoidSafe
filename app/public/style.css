@@ -994,6 +994,25 @@ button.get-app {
     display: none;
   }
 }
+/* On a short phone the row still belongs to the first screen of noidsafe.com. Only empty space gets smaller. */
+@media (max-width: 30rem) and (max-height: 48rem) {
+  .entrance:not(.alone) {
+    gap: 1rem;
+    margin-top: -0.75rem;
+  }
+  .entrance:not(.alone) :is(.way-in, .connect) {
+    gap: 0.625rem;
+  }
+  .entrance:not(.alone) .way-in .card {
+    padding-block: 0.875rem 0.5rem;
+  }
+  .entrance:not(.alone) .get-app {
+    padding-block: 0.625rem;
+  }
+  .built h2 {
+    margin-bottom: 0.375rem;
+  }
+}
 .members {
   display: grid;
   gap: 0.625rem;

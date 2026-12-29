@@ -618,10 +618,10 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
       { class: 'entrance' },
       h('div', { class: 'opening stack' }, h('h2', {}, HEADLINE), h('p', { class: 'moment' }, WHAT)),
       way,
+      builtWith(() => noidIcon(24)),
       points(USES),
       example(app),
       points(TRUST),
-      builtWith(() => noidIcon(24)),
     );
 
   /** The first page of the wallet is only the way in, because noidsafe.com tells the rest. */
