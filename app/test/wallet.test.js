@@ -4,7 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createServer } from '../server.js';
-import { available, createChain } from './chain.js';
+import { REFUSED, available, createChain } from './chain.js';
 import { loadCore } from '../public/js/signer.js';
 import { emptyBook, walletTransport } from '../public/js/wallet.js';
 import { Network, nodeTransport, remoteProver } from '../public/js/network.js';
@@ -38,8 +38,8 @@ const run = (name, ...a) => (!only || name.includes(only)) && test(name, ...a);
 const skip = !available && 'build core first: cargo build --release';
 
 /** `before` and `after`: more nodes for the server to ask, around the real one. */
-async function world(t, { height, before = async () => [], after = async () => [] } = {}) {
-  const chain = createChain(height && { height });
+async function world(t, { height, refused, before = async () => [], after = async () => [] } = {}) {
+  const chain = createChain({ ...(height && { height }), refused });
   const node = await listen(chain.server);
   const nodeUrls = [...(await before(node)), node, ...(await after(node))];
   const app = createServer({ nodeUrls, reuse: 0 });
@@ -657,7 +657,7 @@ run('without internet: too late, spent elsewhere, or a false request', { skip },
   const ask = (x) => a.rpc('walletPreviewOffline', [b.address, NOID, { ...net, ...x }]);
   await assert.rejects(ask({ height: net.height + 1000 }), /does not fit/);
   await assert.rejects(ask({ fee: 2_000_000 }), /unusually high/);
-  await assert.rejects(ask({ height: 143 }), /expired/);
+  await assert.rejects(ask({ height: 143 }), /does not fit/);
 
   // A payment into a place where the receiver already has money cannot work, and must not look as if it had arrived.
   const c = await member();
@@ -687,9 +687,96 @@ run('without internet: too late, spent elsewhere, or a false request', { skip },
 
   // After the epoch nothing can be signed from memory, and an old payment is not taken.
   a.place.ahead = b.place.ahead = 72 * 60_000;
-  await assert.rejects(a.rpc('walletPreviewOffline', [b.address, NOID, null]), /not settled|offline for too long/);
-  await assert.rejects(b.rpc('walletAccept', [bytes]), /too old/);
+  await assert.rejects(a.rpc('walletPreviewOffline', [b.address, NOID, null]), /not settled|needs the internet/);
+  b.place.ahead += 30 * 60_000;
+  await assert.rejects(b.rpc('walletAccept', [bytes]), /too late/);
 });
+
+run(
+  'a slow phone and public nodes that refuse most questions: safes and offline payments still work',
+  { skip },
+  async (t) => {
+    // Four minutes before the network changes its stamp.
+    const { chain, member } = await world(t, { refused: REFUSED, height: 144 * 2938 + 124 });
+    const [payer, shop, owner] = await Promise.all([1, 2, 3].map(member));
+    for (const m of [payer, owner]) chain.give(m.address, 50 * NOID);
+    for (const m of [payer, shop, owner]) await m.net.status();
+
+    // A payment out of a safe, and one that starts a new period.
+    const start = chain.height();
+    const terms = {
+      beneficiary: owner.address,
+      recovery: owner.address,
+      signers: [],
+      start,
+      period: DAY_BLOCKS,
+      endHeight: start + 20 * DAY_BLOCKS,
+      limit: 5 * NOID,
+      maxFee: NOID / 10,
+      maxRequest: 5 * NOID,
+      rules: 2,
+    };
+    const record = validateRecord({ name: 'Own', network: 'node', terms, names: {}, states: [] });
+    owner.store.save(record);
+    await owner.net.fund(buildSafe(terms).definition, 20 * NOID);
+    await chain.mine();
+    const spend = async (amount) => {
+      const { height } = await owner.net.status();
+      const v = await readSafe(owner.net, owner.store, record, height);
+      const act = { payout: { address: shop.address, amount } };
+      const { successor } = await owner.net.submit(v.coins[0], act, await owner.net.preview(v.coins[0], act));
+      owner.store.addState(record, successor.state);
+      await chain.mine();
+    };
+    await spend(2 * NOID);
+    await spend(NOID);
+    assert.equal((await shop.net.status()).balance, 3 * NOID);
+
+    // Both go offline. Signing takes three minutes, and the blocks come late: the clock says the time is over, the network does not.
+    await payer.net.status();
+    await shop.net.status();
+    payer.place.offline = shop.place.offline = true;
+    const { net } = await shop.rpc('walletAsk', [true]);
+    const p = await payer.rpc('walletPreviewOffline', [shop.address, 6 * NOID, net]);
+    const bytes = await payer.rpc('walletSignOffline', [p.txid]);
+    shop.place.ahead = payer.place.ahead = 12 * 60_000;
+    assert.equal((await shop.rpc('walletAccept', [bytes])).status, 'waiting', 'a guess does not turn it away');
+    shop.place.offline = false;
+    await shop.net.status();
+    assert.equal(shop.book().incoming[0].status, 'sent');
+    await chain.mine();
+    assert.equal((await shop.net.status()).balance, 9 * NOID);
+
+    // The payer is still offline when the stamp has changed. It cannot sign, says why, and keeps the payment for later.
+    payer.place.ahead = 60 * 60_000;
+    await assert.rejects(
+      payer.rpc('walletPreviewOffline', [shop.address, NOID, null]),
+      (e) => e.stale || /not settled/.test(e),
+    );
+    await payer.rpc('walletLater', [shop.address, NOID]);
+    const [note] = payer.book().later;
+    assert.deepEqual([note.to, note.amount, note.from], [shop.address, NOID, payer.address]);
+    payer.place.offline = false;
+    await payer.net.status();
+    await payer.net.pay(await payer.net.previewPay(note.to, note.amount));
+    await payer.rpc('walletForgetLater', [note.id]);
+    assert.equal(payer.book().later.length, 0);
+
+    // A phone that was never online since the change does not know the stamp, and takes the payment all the same.
+    await chain.mine(30);
+    const late = await member();
+    await payer.net.status();
+    payer.place.offline = late.place.offline = true;
+    const q = await payer.rpc('walletPreviewOffline', [late.address, 2 * NOID, null]);
+    const handed = await payer.rpc('walletSignOffline', [q.txid]);
+    assert.equal((await late.rpc('walletAccept', [handed])).status, 'waiting');
+    assert.equal(late.book().incoming[0].until, undefined, 'it does not claim to know how long it is good for');
+    late.place.offline = false;
+    await late.net.status();
+    await chain.mine();
+    assert.equal((await late.net.status()).balance, 2 * NOID);
+  },
+);
 
 run('a dishonest or broken prover cannot get anything sent', { skip }, async (t) => {
   const { chain, base, member } = await world(t);

@@ -14,6 +14,7 @@ const FILES = [
     'alerts',
     'app',
     'backup',
+    'boot',
     'built',
     'calendar',
     'clock',

@@ -1,7 +1,7 @@
 // Saved safes and settings on this device. Safes hold public terms only. The wallet key is stored encrypted, by keys.js.
 import { DAY_BLOCKS, allowance, buildSafe, withState } from './safe.js';
 import { buildTransactions } from './history.js';
-import { turnAddress, turnState, turnsToLook } from './turns.js';
+import { nextTurn, turnAddress, turnState, turnsToLook } from './turns.js';
 
 const KEEP_STATES = 40;
 
@@ -68,6 +68,7 @@ const DEVICE = new Set([
   'theme',
   'dollars',
   'unit',
+  'size',
   'addresses.full',
   'menu.narrow',
   'price',
@@ -262,7 +263,7 @@ export class Store {
 
   /** What this device noted about a safe besides its rules: amounts, names of payments and where it was last seen. */
   forget({ id, network }) {
-    for (const k of ['handed', 'last', 'place', 'coins', 'sent', 'asked', `funding.${network}`])
+    for (const k of ['handed', 'last', 'place', 'coins', 'sent', 'asked', 'turn', `funding.${network}`])
       this.drop(`${k}.${id}`);
   }
 
@@ -406,7 +407,7 @@ export async function readSafe(network, store, record, height) {
   let looked = true;
   if (all && record.network === 'node') {
     const round = store.rounds.get(record.id) ?? 0;
-    const places = turnsToLook(record.terms, height, round);
+    const places = turnsToLook(record.terms, height, round, store.read(`turn.${record.id}`, undefined));
     const address = (n) => turnAddress(record.terms, n);
     try {
       for (const n of await network.filled(places, address, record.terms.maxFee)) turns.add(n);
@@ -447,6 +448,22 @@ export async function readSafe(network, store, record, height) {
     .flat()
     .map((c) => ({ ...c, ...allowance(record.terms, c.definition.state, height + 1) }))
     .sort((a, b) => Math.min(b.available, b.amount) - Math.min(a.available, a.amount) || b.amount - a.amount); // first the one that can pay most now
+  if (record.network === 'node') {
+    const { turn } = nextTurn(record.terms, { coins, noted: funding, height });
+    if (store.read(`turn.${record.id}`, null) !== turn) store.write(`turn.${record.id}`, turn);
+    // Somebody else would have put the next deposit right there. What is found is looked at from now on.
+    if (all && looked && !turns.has(turn)) {
+      const next = [turn, turn + 1].filter((n) => n > 0);
+      const there = await network
+        .filled(next, (n) => turnAddress(record.terms, n), record.terms.maxFee)
+        .catch(() => []);
+      if (there.length) {
+        for (const n of there) store.addState(record, turnState(record.terms, n));
+        store.swept.delete(record.id);
+        return readSafe(network, store, record, height);
+      }
+    }
+  }
   const waiting = requests.flatMap((list, stage) =>
     list.filter((c) => c.amount > record.terms.maxFee).map((c) => ({ ...c, stage, signer: built.gates[stage].signer })),
   ); // less than that could not even pay its own fee, so it is no request

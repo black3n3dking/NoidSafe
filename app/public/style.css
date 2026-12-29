@@ -12,9 +12,13 @@
   --on-solid: #fff;
   --bad: #b3261e;
   --shade: rgb(18 19 18 / 0.35);
-  /* Every size is in rem, so the whole page keeps its proportions: a little smaller on a very small phone, larger on a big monitor or
-     a television. Whoever sets a larger text size in the browser keeps it. */
-  font-size: clamp(min(100%, max(15px, 4.4vw)), min(0.9vw, 1.6vh), 30px);
+  /* Every size is in rem, and a rem follows the screen alone. So the page has the same proportions on every phone, tablet, monitor and
+     television, whatever the font settings of the device are. Settings, Appearance has a larger size, for which everything is made. */
+  --size: 1;
+  --rem: clamp(16px, min(0.9vw, 1.6vh), 30px);
+  font-size: calc(var(--rem) * var(--size));
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
   color: var(--text);
   background: var(--bg);
 }
@@ -1484,6 +1488,18 @@ input::-ms-reveal {
   align-items: end;
   gap: 1rem;
   flex-wrap: wrap;
+}
+/* A phone: 390 points wide is the measure, and everything grows or shrinks with it. */
+@media (max-width: 800px) {
+  :root {
+    --rem: clamp(12px, 4.1026vw, 19px);
+  }
+}
+/* A phone on its side. */
+@media (max-height: 480px) and (min-aspect-ratio: 3/2) {
+  :root {
+    --rem: clamp(12px, 3.9vh, 16px);
+  }
 }
 /* Send, Receive and Scan are round on every screen, with the word below. They grow with it, so that nobody has to look for them. */
 .card.balance .buttons > button:is(.primary, :not(.primary, .danger, .icon-button)) {

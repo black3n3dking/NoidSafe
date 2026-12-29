@@ -228,6 +228,31 @@ function applyTheme() {
 
 applyTheme();
 
+/** Our own larger size, in place of the font settings of a device, which would tear the pages apart. */
+const SIZES = [
+  ['1', 'Normal'],
+  ['1.1', 'Large'],
+  ['1.2', 'Larger'],
+];
+const applySize = () => {
+  const size = store.read('size', '1');
+  document.documentElement.style.setProperty('--size', SIZES.some(([s]) => s === size) ? size : '1');
+};
+applySize();
+const sizeSetting = () =>
+  setting(
+    'Size',
+    h(
+      'label',
+      {},
+      'Text and buttons',
+      choose(SIZES, store.read('size', '1'), (v) => {
+        store.write('size', v);
+        applySize();
+      }),
+    ),
+  );
+
 const themeSetting = () => {
   const pick = (id, label) =>
     h(
@@ -1294,7 +1319,7 @@ function offline() {
       { class: 'small-page connecting', 'data-at': location.pathname },
       loading(
         h('strong', {}, 'Connecting…'),
-        h('p', { class: 'muted' }, 'This opens once you are online.'),
+        h('p', { class: 'muted' }, 'This opens once you are online. A VPN or firewall may be in the way.'),
         h('div', { class: 'buttons middle' }, h('a', { class: 'button', href: '/' }, 'Home')),
         ownWay(),
       ),
@@ -1306,6 +1331,7 @@ function offline() {
 /** Settings that belong to the wallet rather than to one safe. */
 const appearance = () => [
   themeSetting(),
+  sizeSetting(),
   setting(
     'Currency',
     h(
@@ -1805,6 +1831,13 @@ function attention() {
           route();
         }),
       ],
+    });
+  const later = guest() ? [] : (mine.book.read().later ?? []);
+  if (later.length && !noNetwork() && !stale)
+    list.unshift({
+      title: later.length === 1 ? '1 payment waits for you' : `${later.length} payments wait for you`,
+      text: 'You are online again. Look at it and send it.',
+      actions: () => h('a', { class: 'button primary', href: '/transactions' }, 'View'),
     });
   if (updates.ready())
     list.unshift({ title: `NoidSafe ${updates.ready()} is available`, text: HOW, actions: updateButton });
@@ -4306,7 +4339,7 @@ function createPage() {
               const now = await net.status();
               if (turn !== ticket || d.step !== (last ? 4 : 3)) return; // the person went back or left meanwhile
               status = now;
-              const moved = last && Math.abs(status.height - d.height) > 20;
+              const moved = last && Math.abs(status.height - d.height) > DAY_BLOCKS / 4; // the day that is shown stays the same
               if (d.step === 3 || moved) d.height = status.height;
               if (moved) {
                 draw();
@@ -4611,7 +4644,21 @@ for (const event of ['online', 'focus'])
     else route();
   });
 if (!installed && isSecureContext) navigator.serviceWorker?.register('/sw.js').catch(() => {}); // the installed apps already carry their files
-route().then(() => guest() && settle());
+route()
+  .then(() => guest() && settle())
+  .catch((e) =>
+    frame(
+      h(
+        'div',
+        { class: 'stack' },
+        h('h1', {}, 'This could not be loaded'),
+        h('p', { class: 'bad' }, explain(e)),
+        action('Try again', () => location.reload()),
+      ),
+    ),
+  );
+globalThis.noidSafeStarted = true; // from here on the pages tell about their own troubles, see boot.js
+dispatchEvent(new Event('noidsafe-started'));
 
 // Last, once the page is there: a payment file that was opened with the Android app.
 onHanded((bytes) => {

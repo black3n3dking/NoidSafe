@@ -48,7 +48,13 @@ const TXID = /^[0-9a-f]{64}$/;
 
 const BEHIND = 3; // blocks. A node that lacks more than that no longer follows the network
 const LOOK = 15_000; // how long it is known which nodes keep up
-const HURRY = 8_000; // for one node, when there is another to ask
+const HURRY = 12_000; // for one node, when there is another to ask
+const SLOWLY = 60_000; // for a finished payment, which is large for a slow connection
+const AT_ONCE = 6; // questions to the nodes. They refuse whoever asks many in one moment
+const BURST = 20; // questions that one node takes in a moment, and then so many more in each second
+const EACH_SECOND = 8;
+const TIRED = 3_000; // a node that has refused is left alone for so long
+const WAITING = 25_000; // for a turn, before the person hears that the network is busy
 
 const MOST = 8 << 20; // bytes of one answer
 const MOST_PICTURE = 400_000;
@@ -101,7 +107,23 @@ export function createGateway({
   let asking = null;
   let looking = null;
 
-  async function ask(url, method, params, wait = patience) {
+  let free = AT_ONCE;
+  const line = [];
+  /** Nodes count how many questions come in one moment, so a few go at a time and the others wait for their turn. */
+  async function inTurn(run) {
+    if (free > 0) free--;
+    else await new Promise((go) => line.push(go));
+    try {
+      return await run();
+    } finally {
+      const next = line.shift();
+      if (next) next();
+      else free++;
+    }
+  }
+
+  const ask = (...question) => inTurn(() => askNow(...question));
+  async function askNow(url, method, params, wait = patience) {
     const r = await fetcher(url, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
@@ -154,7 +176,7 @@ export function createGateway({
 
     const answers = [];
     const all = nodes.map(async (at, i) => {
-      answers[i] = await ask(nodeUrls[at], 'submitTxIntent', params);
+      answers[i] = await ask(nodeUrls[at], 'submitTxIntent', params, SLOWLY);
       if (answers[i].error) throw new Error('Refused.');
     });
     await Promise.any(all).catch(() => {});
@@ -169,24 +191,50 @@ export function createGateway({
     return relay('submitTxIntent', params);
   }
 
+  /** How many questions a node would take right now. What it said last counts more than our own guess. */
+  function room(at) {
+    const r = ((memory.room ??= {})[at] ??= { left: BURST, at: Date.now() });
+    r.left = Math.min(BURST, r.left + ((Date.now() - r.at) / 1000) * EACH_SECOND);
+    r.at = Date.now();
+    return r;
+  }
+
+  /** The first of these nodes that has time for one more question. Null if none has for a long while. */
+  async function whoHasTime(nodes) {
+    for (const since = Date.now(); Date.now() - since < WAITING;) {
+      const at = nodes.find((n) => Date.now() - (memory.tired?.[n] ?? 0) >= TIRED && room(n).left >= 1);
+      if (at !== undefined) {
+        room(at).left--;
+        return at;
+      }
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    return null;
+  }
+
   async function relay(method, params) {
     const nodes = await following();
-    const tries = nodeUrls.length * 2;
-    for (let i = 0; i < tries; i++) {
-      const at = nodes[i % nodes.length];
+    const lost = new Set(); // nodes that gave no answer
+    let again = true; // an idle connection may have been closed just now. That shows at once, and a second try opens a new one
+    for (;;) {
+      const left = nodes.filter((n) => !lost.has(n));
+      if (!left.length) return { error: 'The Parano1d network cannot be reached right now.', code: 'offline' };
+      const at = await whoHasTime(left);
+      if (at === null) return { error: 'The network is busy. Try again in a moment.', code: 'busy' };
+
       let answer;
       const began = Date.now();
       try {
-        answer = await ask(nodeUrls[at], method, params);
+        answer = await ask(nodeUrls[at], method, params, method === 'submitTxIntent' ? SLOWLY : undefined);
       } catch {
-        // An idle connection may have been closed just now. That shows at once, and a second try opens a new one.
-        const dropped = i === 0 && Date.now() - began < 1000;
-        if (i + 1 >= nodeUrls.length && !dropped) break;
+        if (again && left.length === 1 && Date.now() - began < 1000) again = false;
+        else lost.add(at);
         continue;
       }
       const text = saysNo(answer);
-      if (/rate limit/i.test(text ?? '') && i + 1 < tries) {
-        if (i + 1 >= nodes.length) await new Promise((r) => setTimeout(r, 600)); // the others had no time either
+      if (/rate limit/i.test(text ?? '')) {
+        memory.tired = { ...memory.tired, [at]: Date.now() };
+        room(at).left = 0;
         continue;
       }
       memory.best = at;
@@ -199,7 +247,6 @@ export function createGateway({
         return { error: 'This server does not keep that history.', code: 'unsupported' };
       return { error: `The network said: ${text.slice(0, 300)}` };
     }
-    return { error: 'The Parano1d network cannot be reached right now.', code: 'offline' };
   }
 
   /** The market price, asked for at most every five minutes whatever the number of visitors. */

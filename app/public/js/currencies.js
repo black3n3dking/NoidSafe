@@ -464,7 +464,16 @@ export const COUNTRIES = {
   ZMW: 'ZM',
 };
 
+/** Some browsers hide it, and then it is the dollar. */
+function zoneHere() {
+  try {
+    return Intl.DateTimeFormat().resolvedOptions().timeZone;
+  } catch {
+    return undefined;
+  }
+}
+
 /** The currency of the country whose time zone this device is set to. Nothing is asked, and nothing is sent. */
-export function homeCurrency(zone = Intl.DateTimeFormat().resolvedOptions().timeZone) {
+export function homeCurrency(zone = zoneHere()) {
   return Object.keys(ZONES).find((code) => ZONES[code].split(' ').includes(zone)) ?? 'USD';
 }

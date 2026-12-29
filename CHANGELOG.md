@@ -1,5 +1,25 @@
 # Changelog
 
+## 2.8.3 (29 December 2026)
+
+### Fixed
+
+- Payments from a safe, and payments received without internet, failed when the app had to use the public nodes, because these no longer answer one of the questions the app asked. It does without that question now.
+- A payment made without internet was called too old although the network would still have taken it.
+- “Rate limit exceeded”: the app spreads its questions out and waits quietly instead of showing an error.
+- Creating a safe, or sending, no longer starts over because a few minutes have passed or the network fee moved a little.
+- When a VPN or firewall keeps a part of the app away, the loading picture no longer turns for ever. The page tries once more by itself and then says what is wrong.
+
+### Added
+
+- When a phone cannot sign without internet, it keeps the payment, and you send it with one tap once you are online.
+- Settings, Appearance: Size.
+
+### Changed
+
+- Every screen keeps the same proportions on every phone, whatever its size and font settings.
+- Slow phones and connections get more time, and the screen stays on while they sign.
+
 ## 2.8.2 (28 December 2026)
 
 ### Changed

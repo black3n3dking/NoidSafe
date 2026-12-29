@@ -2,7 +2,9 @@
 import { applyCall, contractAddress, encodeOpening, toHex } from './contract.js';
 import { DAY_BLOCKS, resetOf } from './safe.js';
 
-const PATIENCE = 20_000; // milliseconds for a question
+const PATIENCE = 45_000; // milliseconds for a question. Slow phones and connections get the time they need
+const SENDING = 90_000; // and for a finished payment, which is about 90 KB
+const TOGETHER = 24; // questions in one request
 const PAGES = 60; // of 256 coins at one address
 const PROVING = 45_000; // and for a proof
 const MAX_PROOF = 1 << 20; // bytes, more than ten times a real one
@@ -23,7 +25,7 @@ export function nodeTransport({ base = '', fetcher = (...a) => fetch(...a) } = {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
           body: JSON.stringify(calls.map(({ method, params }) => ({ method, params }))),
-          signal: AbortSignal.timeout(PATIENCE),
+          signal: AbortSignal.timeout(calls.some((c) => c.method === 'submitTxIntent') ? SENDING : PATIENCE),
         });
 
       try {
@@ -52,6 +54,7 @@ export function nodeTransport({ base = '', fetcher = (...a) => fetch(...a) } = {
             Object.assign(new Error(a?.error ?? 'The server gave no answer.'), {
               code: a?.code,
               offline: a?.code === 'offline',
+              busy: a?.code === 'busy',
             }),
           );
         else c.yes(a.result);
@@ -64,8 +67,25 @@ export function nodeTransport({ base = '', fetcher = (...a) => fetch(...a) } = {
   return (method, params = []) =>
     new Promise((yes, no) => {
       if (waiting.push({ method, params, yes, no }) === 1) setTimeout(flush, 0);
-      else if (waiting.length === 60) flush();
+      else if (waiting.length === TOGETHER) flush();
     });
+}
+
+/** Waits and asks again when somebody is busy, instead of telling the person. Nobody should have to press a button twice for that. */
+export function patient(
+  ask,
+  { waits = [1000, 2500, 5000, 10_000], sleep = (ms) => new Promise((r) => setTimeout(r, ms)) } = {},
+) {
+  return async (method, params = []) => {
+    for (const pause of waits)
+      try {
+        return await ask(method, params);
+      } catch (e) {
+        if (!e?.busy) throw e;
+        await sleep(pause);
+      }
+    return ask(method, params);
+  };
 }
 
 /** Ask one source, and the other as well if the first is slow or cannot answer. A real answer, even a refusal, always counts.
@@ -221,6 +241,7 @@ export function remoteProver({ base = '', fetcher = (...a) => fetch(...a) } = {}
   };
 }
 
+const FEE_MOVES = 10_000; // 0.01 NOID. The network fee may move that much after somebody has looked at it, without asking again
 const EDGE = 4; // a signed call must still mean the same thing if it is confirmed a few blocks late
 
 const same = (a, b) =>
@@ -373,7 +394,8 @@ export class Network {
    *  the same fee or less may go out without another look. */
   async pay(seen) {
     const now = await this.previewPay(seen.to, seen.asked);
-    if (now.fee > seen.fee || now.amount !== seen.amount)
+    const moved = Math.abs(now.amount - seen.amount); // only “everything” may move, and only by what the fee did
+    if (now.fee > seen.fee + FEE_MOVES || moved > (seen.asked === 'max' ? FEE_MOVES : 0))
       throw new Error('The details changed while you were reviewing. Please check them again.');
     return this.rpc('walletPay', [now.txid]);
   }
@@ -443,10 +465,10 @@ export class Network {
   async submit(coin, action, reviewed) {
     const now = await this.preview(coin, action);
     if (
-      now.fee !== reviewed.fee ||
+      now.fee > reviewed.fee + FEE_MOVES ||
       now.authority !== reviewed.authority ||
       now.recovery !== reviewed.recovery ||
-      now.retained !== reviewed.retained ||
+      now.retained < reviewed.retained - FEE_MOVES ||
       now.closesTo !== reviewed.closesTo ||
       Math.abs(now.resetsAt - reviewed.resetsAt) > DAY_BLOCKS
     ) {

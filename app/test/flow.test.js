@@ -220,7 +220,7 @@ test('a node that lies about terms or previews is caught', async () => {
     /does not match/,
   );
   const reviewed = await f.net.preview(coin, pay);
-  await assert.rejects(f.net.submit(coin, pay, { ...reviewed, fee: reviewed.fee - 1 }), /changed/);
+  await assert.rejects(f.net.submit(coin, pay, { ...reviewed, fee: reviewed.fee - 20_000 }), /changed/);
 });
 
 test('the server only relays public methods, and other websites cannot use it', async (t) => {

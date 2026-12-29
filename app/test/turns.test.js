@@ -159,10 +159,10 @@ test('every turn is looked at sooner or later, and the next ones every time', ()
   const long = { ...terms, period: DAY_BLOCKS, endHeight: START + 400 * DAY_BLOCKS };
   const height = START + 100 * DAY_BLOCKS;
   const seen = new Set();
-  for (let round = 0; round < 17; round++) {
-    const some = turnsToLook(long, height, round);
-    assert.ok(some.length <= 48);
-    assert.ok(some.includes(100) && some.includes(123));
+  for (let round = 0; round < 67; round++) {
+    const some = turnsToLook(long, height, round, 140);
+    assert.ok(some.length <= 12, 'few questions in one moment');
+    assert.ok(some.includes(100) && some.includes(140));
     some.forEach((x) => seen.add(x));
   }
   assert.equal(seen.size, 399);

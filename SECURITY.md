@@ -75,6 +75,7 @@ The key is encrypted with your password (AES-256-GCM, with a key from Argon2id: 
 - **Never by itself.** Without a connection, the review says that you are offline. Nothing is signed before you press Sign.
 - **They are a promise until a block has them.** The receiver's device checks the signature and the amount, but only the network knows whether the money is still there. A dishonest payer can spend it elsewhere first. The app says so on the screen, and never adds such a payment to the balance.
 - A signed payment fits only the current stretch of 144 blocks, so it is worthless after 72 minutes at most.
+- A receiver who is offline cannot always tell how long a payment is good for. The app then says that it has not been checked. It is not money before the network has it.
 - A request can contain false network data. Then the payment is invalid and no money moves. The payer's device compares the block number with its clock and with what it saw last, and shows the fee before signing.
 - The payer's own device does not use the same coins again until the payment is settled or over.
 - A signed payment that waits on the device is sent as soon as NoidSafe is open and online, also while the wallet is locked. That needs no key.

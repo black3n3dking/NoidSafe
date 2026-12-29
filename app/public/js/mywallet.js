@@ -31,6 +31,7 @@ import {
   pickFile,
   saveFile,
   shareText,
+  stayAwake,
 } from './platform.js';
 import { movingCode } from './moving.js';
 import { canScan, scan } from './scan.js';
@@ -1664,9 +1665,9 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
         if (!now) return ['Confirmed. The money is yours.', 'check'];
         if (now.status === 'sent') return [slow(now) ? SLOW : SOON, 'clock'];
         if (now.status === 'refused') return ['Refused. Do not hand anything over.', 'clock', 'warn'];
-        if (now.status === 'failed') return ['Expired. Not paid.', 'clock', 'warn'];
+        if (now.status === 'failed') return ['It came too late. Nothing was paid.', 'clock', 'warn'];
         return app.offline()
-          ? [`Not your money yet. Go online before ${clock(p.until)}.`, 'clock', 'warn']
+          ? [`Not your money yet. Go online${p.until ? ` before ${clock(p.until)}` : ' to check it'}.`, 'clock', 'warn']
           : ['Sending…', 'clock'];
       };
       openDialog(
@@ -1711,16 +1712,16 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
           if (now?.taken) return [slow(now) ? SLOW : SOON, 'clock'];
           if (now) return [signedText(now), 'clock'];
           const done = b.activity.find((a) => a.txid === txid)?.status === 'done';
-          return done ? ['Confirmed. Paid.', 'check'] : ['Expired. Not paid.', 'clock', 'warn'];
+          return done ? ['Confirmed. Paid.', 'check'] : ['It came too late. Nothing was paid.', 'clock', 'warn'];
         }),
       ),
       action('Share file', () => handOver(FILE, file), { lead: 'share' }),
       button('Done', closeDialog, 'primary'),
     );
 
-    const awake = navigator.wakeLock?.request('screen').catch(() => null); // the screen stays on
+    const rest = stayAwake();
     const step = (n) => {
-      if (!canvas.isConnected) return awake?.then((lock) => lock?.release());
+      if (!canvas.isConnected) return rest();
       draw(n);
       setTimeout(step, NEXT_CODE, n + 1);
     };
@@ -1803,11 +1804,23 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
       false,
     );
 
-  /** Sends NOID or a token. `asset` is the token to start with. */
-  function send(people, { scanned = null, asset = '' } = {}) {
+  /** One that could not be signed or came too late. The person looks at it once more, and it is an ordinary payment. */
+  const sendAgain = (a) =>
+    send([], {
+      scanned: { address: a.to, amount: Number.isSafeInteger(a.amount) ? a.amount : null },
+      later: a.status === 'later' ? a.id : null,
+    });
+
+  /** Sends NOID or a token. `asset` is the token to start with, and `later` the note that is done once this is paid. */
+  function send(people, { scanned = null, asset = '', later = null } = {}) {
     const net = app.net();
     const { active } = app.status();
     const problem = problemLine();
+    const patience = h(
+      'p',
+      { class: 'hint', role: 'status', hidden: true },
+      'Signing on this phone. Older ones need a minute or two. Keep it open.',
+    );
     const d = { to: '', amount: '', units: 0n };
     let asked = null; // the request that was scanned
 
@@ -1974,9 +1987,41 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
       const known = asked?.address === d.to ? asked.net : null;
       if (known && !believable(known.height))
         throw new Error('This request does not fit today’s date. Check the date on this device.');
-      const p = await net.rpc('walletPreviewOffline', [d.to, d.amount, known]);
+      const p = await net.rpc('walletPreviewOffline', [d.to, d.amount, known]).catch((e) => {
+        if (!e.stale) throw e;
+      });
+      if (!p) return keepForLater();
       await review({ ...p, to: d.to, fee: p.fee_micronoid, amount: p.amount_micronoid }, true);
     }
+
+    /** Without the newest stamp of the network nobody can sign. That is no reason to lose what was typed. */
+    const keepForLater = () =>
+      openDialog(
+        'Send when online',
+        [
+          h('p', { class: 'headline num' }, d.amount === 'max' ? 'Everything' : noid(d.amount, 6)),
+          h('p', { class: 'muted' }, `To ${app.nameOf(d.to)}`),
+          h(
+            'p',
+            { class: 'notice' },
+            icon('clock'),
+            'This phone needs internet for a moment to sign. Nothing was sent yet.',
+          ),
+          h('p', { class: 'hint' }, 'Or scan a new request of somebody who was online in the last minutes.'),
+          problem,
+        ],
+        button('Back', first),
+        action(
+          'Keep it for later',
+          async () => {
+            await net.rpc('walletLater', [d.to, d.amount]);
+            closeDialog();
+            toast('Kept under Transactions.');
+            await app.route();
+          },
+          { kind: 'primary', problem },
+        ),
+      );
 
     async function review(seen, offline = false) {
       await app.ensureOpen();
@@ -2001,20 +2046,31 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
           ]),
           offline && h('p', { class: 'notice' }, icon('clock'), h('span', {}, 'Offline. Sign, then let them scan it.')),
           h('p', { class: 'hint' }, d.token ? 'Names can be copied. Check the token’s code. No undo.' : 'No undo.'),
+          patience,
           problem,
         ],
         button('Back', first),
         action(
           offline ? 'Sign' : 'Send',
           async () => {
+            // A phone can take minutes for this. It must not go to sleep meanwhile.
+            const rest = stayAwake();
+            const slow = setTimeout(() => (patience.hidden = false), 4000);
+            try {
+              if (offline) await net.rpc('walletSignOffline', [seen.txid]);
+              else if (d.token) await net.rpc('walletPayToken', [seen.txid]);
+              else await net.pay(seen);
+              if (later) await net.rpc('walletForgetLater', [later]);
+            } finally {
+              clearTimeout(slow);
+              patience.hidden = true;
+              rest();
+            }
             if (offline) {
-              await net.rpc('walletSignOffline', [seen.txid]);
               giveDialog(seen);
               await app.route();
               return;
             }
-            if (d.token) await net.rpc('walletPayToken', [seen.txid]);
-            else await net.pay(seen);
             closeDialog();
             toast(app.demo() ? 'Sent.' : 'Sent. It is confirmed in about a minute.');
             await app.route();
@@ -2440,8 +2496,9 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
   const TEXT = {
     confirming: 'Confirming…',
     refused: 'Refused. Not paid.',
-    failed: 'Expired. Not paid.',
+    failed: 'Too late. Not paid.',
     expired: 'Not sent.',
+    later: 'Waiting for you to send it',
     unsure: 'Unclear. Ask them.',
   };
   const textOf = (a) => {
@@ -2450,7 +2507,7 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
     if (a.status === 'confirming' && slow(a)) return 'Taking longer than usual';
     return TEXT[a.status];
   };
-  const BAD = ['expired', 'unsure', 'refused', 'failed'];
+  const BAD = ['expired', 'unsure', 'refused', 'failed', 'later'];
   const opened = new Set(); // transactions that stay open when the page is drawn again
 
   /** What the active account sent and received, newest first. */
@@ -2459,6 +2516,9 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
     const b = book.read();
     if (app.demo()) return [];
     return [
+      ...(b.later ?? [])
+        .filter((p) => p.from === s.active)
+        .map((p) => ({ ...p, txid: `later ${p.id}`, kind: 'sent', height: null, status: 'later' })),
       ...(b.incoming ?? []).map((p) => ({
         ...p,
         kind: 'received',
@@ -2618,6 +2678,13 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
             'div',
             { class: 'buttons' },
             a.status === 'signed' && button('Show payment code', () => giveDialog(a)),
+            (a.status === 'later' || (a.status === 'expired' && !a.token)) &&
+              button('Send now', () => sendAgain(a), 'primary'),
+            a.status === 'later' &&
+              action('Remove', async () => {
+                await app.net().rpc('walletForgetLater', [a.id]);
+                await app.route();
+              }),
             a.status === 'failed' &&
               action('Remove from the list', async () => {
                 await app.net().rpc('walletForget', [a.txid]);

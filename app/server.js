@@ -85,18 +85,18 @@ export function createServer({
   reuse = 1000,
   limits = {},
 } = {}) {
-  const calls = limiter(limits.calls ?? 1500, limits.callsPerSecond ?? 40);
-  const proofs = limiter(limits.proofs ?? 20, limits.proofsPerSecond ?? 0.2);
-  const questions = limiter(limits.questions ?? 240, limits.questionsPerSecond ?? 3); // about lists
+  const calls = limiter(limits.calls ?? 4000, limits.callsPerSecond ?? 80);
+  const proofs = limiter(limits.proofs ?? 60, limits.proofsPerSecond ?? 0.5);
+  const questions = limiter(limits.questions ?? 600, limits.questionsPerSecond ?? 6); // about lists
   const updates = limiter(limits.updates ?? 60, limits.updatesPerSecond ?? 0.3);
   const room = limiter(limits.bytes ?? 20_000_000, limits.bytesPerSecond ?? 2000); // what one visitor may store
-  const cards = limiter(limits.cards ?? 30, limits.cardsPerSecond ?? 0.02); // checking one takes a moment
+  const cards = limiter(limits.cards ?? 60, limits.cardsPerSecond ?? 0.1); // checking one takes a moment
   const core = cardChecker();
-  const watches = limiter(limits.watches ?? 400, limits.watchesPerSecond ?? 0.1);
+  const watches = limiter(limits.watches ?? 1500, limits.watchesPerSecond ?? 1);
   const files = new Map();
   const line = [];
-  const plans = limiter(limits.plans ?? 40, limits.plansPerSecond ?? 0.2);
-  const received = limiter(limits.received ?? 20, limits.receivedPerSecond ?? 0.1);
+  const plans = limiter(limits.plans ?? 120, limits.plansPerSecond ?? 0.5);
+  const received = limiter(limits.received ?? 60, limits.receivedPerSecond ?? 0.5);
   const { call } = createGateway({ nodeUrls, timeout, reuse, watches, plans, lists: received });
 
   let proving = 0;

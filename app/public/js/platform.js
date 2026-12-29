@@ -3,7 +3,7 @@ import { browserPasskeys } from './passkey.js';
 import { LITE, SERVER } from './config.js';
 import { heightCheck } from './clock.js';
 import { createGateway } from './gateway.js';
-import { either, lastResort, nodeTransport, remoteProver, withBackup } from './network.js';
+import { either, lastResort, nodeTransport, patient, remoteProver, withBackup } from './network.js';
 import { workerSigner } from './signer.js';
 
 const native = globalThis.__TAURI__?.core;
@@ -229,6 +229,16 @@ const phoneFetch = (url, { method = 'GET', body = '' } = {}) =>
   });
 if (phone) globalThis.noidSafeAnswer = (id, status, text) => open.get(id)?.(status, text);
 
+/** Keeps the screen on while a phone signs or shows a code. Otherwise a slow one goes to sleep in the middle of it. */
+export const stayAwake = () => {
+  if (phone?.awake) {
+    phone.awake(true);
+    return () => phone.awake(false);
+  }
+  const lock = navigator.wakeLock?.request('screen').catch(() => null);
+  return () => lock?.then((l) => l?.release());
+};
+
 /** What answers for passkeys: the browser, or in the apps the system itself. */
 export const passkeyDevice = phone ? phonePasskeys() : desktop ? desktopPasskeys() : browserPasskeys();
 
@@ -420,8 +430,9 @@ const network = !builtIn
               );
 /** What an address received is a slow question that a node cannot answer. So the built-in node is not asked, and a late answer does not
  *  count as a server that is gone. */
+const asking = patient(network);
 export const gateway = (method, params = []) => {
-  if (method !== 'received' || !remote) return network(method, params);
+  if (method !== 'received' || !remote) return asking(method, params);
   return nodes ? remote(method, params).catch(() => nodes(method, params)) : remote(method, params);
 };
 /** Is there no way to the network right now, as far as this device can tell? */

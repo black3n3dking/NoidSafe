@@ -69,13 +69,14 @@ export function nextTurn(terms, { coins = [], noted = [], height, amount = least
 export const turnDefinition = (terms, turn) => withState(buildSafe(terms).definition, turnState(terms, turn));
 export const turnAddress = (terms, turn) => contractAddress(turnDefinition(terms, turn));
 
-const LOOK = 24; // turns in one look
+const LOOK = 6; // turns in one look, two times. Many questions in one moment are refused
 
-/** Turns where a deposit from somebody else could be. The ones from now on come with every look, the others in parts, one after the other. */
-export function turnsToLook(terms, height, round = 0) {
+/** Turns where a deposit from somebody else could be. `next` is where the next one belongs as far as this device knows, so it is looked at
+ *  every time. The others come in parts, one after the other. */
+export function turnsToLook(terms, height, round = 0, next = turnAt(terms, height)) {
   const count = turnsIn(terms);
   const now = turnAt(terms, height);
-  const near = Array.from({ length: LOOK }, (_, i) => now + i);
+  const near = Array.from({ length: LOOK }, (_, i) => (i < 2 ? now + i : next + i - 2));
   const parts = Math.ceil(count / LOOK);
   const part = Array.from({ length: LOOK }, (_, i) => (round % Math.max(1, parts)) * LOOK + i);
   return [...new Set([...near, ...part])].filter((t) => t > 0 && t < count);

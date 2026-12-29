@@ -74,6 +74,9 @@ public class MainActivity extends Activity {
     WebSettings s = web.getSettings();
     s.setJavaScriptEnabled(true);
     s.setDomStorageEnabled(true);
+    s.setTextZoom(100); // the page has its own proportions and its own larger size. The font setting of a phone would tear it apart
+    s.setMinimumFontSize(1);
+    s.setMinimumLogicalFontSize(1);
     s.setAllowFileAccess(false);
     s.setAllowContentAccess(false);
     // A test build may talk to a server on this computer. A released build only accepts https.
@@ -274,6 +277,15 @@ public class MainActivity extends Activity {
       });
     }
 
+    /** Keeps the screen on while a slow phone signs, or shows a code to somebody. */
+    @JavascriptInterface
+    public void awake(boolean on) {
+      runOnUiThread(() -> {
+        if (on) getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+      });
+    }
+
     /** Asks a node, because nodes do not answer web pages. A question without a body is a plain read. */
     @JavascriptInterface
     public void ask(int id, String url, String body) {
@@ -284,8 +296,8 @@ public class MainActivity extends Activity {
           HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
           try {
             if (!BuildInfo.DEBUG && !"https".equals(c.getURL().getProtocol())) throw new IOException("Only https.");
-            c.setConnectTimeout(8000);
-            c.setReadTimeout(20000);
+            c.setConnectTimeout(15000);
+            c.setReadTimeout(45000);
             c.setInstanceFollowRedirects(false);
             c.setRequestProperty("User-Agent", "noidsafe"); // the usual one names the phone
             if (body != null) {

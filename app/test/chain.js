@@ -18,7 +18,18 @@ const EPOCH = 144;
 const CHAIN = '860e70453390bf815718e933aa4927167a13d098b0151391eefd722ee1add610';
 const hash = (x) => createHash('sha256').update(x).digest('hex');
 
-export function createChain({ height = 423_000 } = {}) {
+/** What the public nodes of the real network refuse. */
+export const REFUSED = [
+  'getSlot',
+  'getNativeHoldings',
+  'getNativeMarket',
+  'prepareNativeIntent',
+  'walletWatchObject',
+  'walletListObjectStates',
+  'walletListObjectReceipts',
+];
+
+export function createChain({ height = 423_000, refused = [] } = {}) {
   const child = spawn(CHECKER, [], { stdio: ['pipe', 'pipe', 'inherit'], windowsHide: true });
   const answers = [];
 
@@ -171,6 +182,8 @@ export function createChain({ height = 423_000 } = {}) {
       return res.end();
     }
     try {
+      if (refused.includes(name))
+        throw Object.assign(new Error('Method not permitted on public RPC'), { code: -32601 });
       if (!Object.hasOwn(methods, name)) throw Object.assign(new Error('Method not found'), { code: -32601 });
       out.result = await methods[name](...params);
     } catch (e) {

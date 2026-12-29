@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createGateway } from '../public/js/gateway.js';
-import { lastResort, withBackup } from '../public/js/network.js';
+import { lastResort, patient, withBackup } from '../public/js/network.js';
 
 const offline = () => Object.assign(new Error('gone'), { offline: true });
 
@@ -278,4 +278,58 @@ test('an app without a node only knows that everybody is gone', async () => {
   s.up = true;
   await s.pass(10);
   assert.ok(!s.ask.down());
+});
+
+/** A node that takes a few questions in one moment and refuses the rest, as the public ones do. */
+function touchy(burst, perSecond) {
+  let left = burst;
+  let at = Date.now();
+  const seen = { asked: 0, refused: 0, most: 0, now: 0 };
+  const fetcher = async (url, init) => {
+    const { id, method } = JSON.parse(init.body);
+    seen.asked++;
+    seen.most = Math.max(seen.most, ++seen.now);
+    await new Promise((r) => setTimeout(r, 40));
+    seen.now--;
+    left = Math.min(burst, left + ((Date.now() - at) / 1000) * perSecond);
+    at = Date.now();
+    const ok = --left >= 0;
+    if (!ok) seen.refused++;
+    const error = { code: -32029, message: 'Rate limit exceeded; retry shortly' };
+    return { text: async () => JSON.stringify(ok ? { id, result: method } : { id, error }) };
+  };
+  return { fetcher, seen };
+}
+
+test('a page full of questions is spread out, so that a touchy node answers all of them', async () => {
+  const { fetcher, seen } = touchy(26, 12);
+  const { call } = createGateway({ nodeUrls: ['https://one.example', 'https://two.example'], shared: false, fetcher });
+  const answers = await Promise.all(
+    Array.from({ length: 60 }, (_, i) => call({ method: 'getSlotsByOwner', params: [`${i}`] })),
+  );
+  assert.deepEqual(
+    answers.filter((a) => a.error),
+    [],
+  );
+  assert.ok(seen.most <= 6 + 2, `${seen.most} at once`);
+});
+
+test('when everybody refuses for a while, the app waits and asks again instead of telling the person', async () => {
+  let refusals = 3;
+  const slept = [];
+  const ask = patient(
+    async () => {
+      if (refusals-- > 0) throw Object.assign(new Error('The network is busy.'), { busy: true });
+      return 'done';
+    },
+    { sleep: async (ms) => slept.push(ms) },
+  );
+  assert.equal(await ask('getSlotsByOwner'), 'done');
+  assert.equal(slept.length, 3);
+
+  const no = patient(async () => Promise.reject(new Error('The network said: no')), {
+    sleep: async () => slept.push(0),
+  });
+  await assert.rejects(no('submitTxIntent'), /no/);
+  assert.equal(slept.length, 3, 'an honest refusal is told at once');
 });
