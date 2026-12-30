@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.9.6 (30 December 2026)
+
+### Changed
+
+- The website offers the 2.9.5 apps for Windows and Android.
+- Two packages with newly reported problems are updated. They are only used on Linux, so no published app contained them.
+
 ## 2.9.5 (30 December 2026)
 
 ### Changed
