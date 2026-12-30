@@ -461,6 +461,26 @@ export class Network {
     return { request, txid: p.txid, height, fee, resetsAt, ...local };
   }
 
+  /** What only the wallet on this device knows of a safe: the deposits that an unfinished payment used, and the payments that went through. */
+  async noted(definition) {
+    const safe = contractAddress({ ...definition, state: definition.state.map(() => '0') });
+    const ask = (method) => this.rpc(method, [safe]).catch(() => []);
+    const [unfinished, paid] = await Promise.all([ask('walletUnfinished'), ask('walletPaidFrom')]);
+    return {
+      unfinished,
+      paid: paid.map((p) => ({
+        height: p.height,
+        txid: p.txid,
+        terminal: false,
+        authority: p.from,
+        recovery: false,
+        fee: p.fee,
+        retained: p.kept,
+        payout: { address: p.to, amount: p.amount },
+      })),
+    };
+  }
+
   /** Submit a reviewed call. Blocks arrive every 30 seconds, so take a fresh preview and only continue if nothing you saw has changed. */
   async submit(coin, action, reviewed) {
     const now = await this.preview(coin, action);

@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.9.4 (30 December 2026)
+
+### Fixed
+
+- A payment from a safe that went through is recognised by what it left in the safe, also when a node has not caught up. Before, the next payment could be held up for three hours.
+- A second try from a deposit that was just spent no longer holds up the safe for three hours.
+- The history of a safe shows the payments made on this device, also where nodes keep no list of them. Payments from before this version are not added.
+- A payment from a safe with several deposits that was signed but not finished no longer holds up the next one for three hours. The next payment uses the same deposit, so only one of the two can go through.
+
 ## 2.9.3 (29 December 2026)
 
 ### Changed

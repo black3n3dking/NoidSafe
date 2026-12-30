@@ -265,6 +265,172 @@ test('a safe is never made to pay twice either', { skip }, async (t) => {
   assert.equal(await received(), 11 * NOID, 'paid once');
 });
 
+/** A safe of `child` with these deposits, and the device that knows it. */
+function safeWith(chain, child, bob, amounts) {
+  const start = chain.height();
+  const record = validateRecord({
+    name: 'Two deposits',
+    network: 'node',
+    states: [],
+    names: {},
+    terms: {
+      beneficiary: child.address,
+      recovery: bob.address,
+      signers: [bob.address],
+      start,
+      period: 30 * DAY_BLOCKS,
+      endHeight: start + 3650 * DAY_BLOCKS,
+      limit: 10 * NOID,
+      maxFee: NOID / 10,
+      maxRequest: NO_CAP,
+      rules: 2,
+    },
+  });
+  for (const n of amounts) chain.give(record.id, n * NOID);
+  const boxes = new Map();
+  const store = new Store({
+    getItem: (k) => boxes.get(k) ?? null,
+    setItem: (k, v) => boxes.set(k, v),
+    removeItem: (k) => boxes.delete(k),
+  });
+  store.save(record);
+  return { store, record };
+}
+
+test('a payment that went through is recognised by what it left in the safe', { skip }, async (t) => {
+  const { chain, member } = await world(t);
+  const bob = await member();
+  let lose = true;
+  // The answer to the payment is lost, and the node that is asked about it later has not caught up.
+  const child = await member((honest) => async (method, params) => {
+    if (method === 'getTx') return null;
+    const answer = await honest(method, params);
+    if (method !== 'submitTxIntent' || !lose) return answer;
+    lose = false;
+    throw Object.assign(new Error('You are offline.'), { offline: true });
+  });
+  const { store, record } = safeWith(chain, child, bob, [100]);
+  const pay = async (amount) => {
+    const [coin] = (await readSafe(child.net, store, store.get('node', record.id), chain.height())).coins;
+    const action = { payout: { address: bob.address, amount: amount * NOID } };
+    return child.net.submit(coin, action, await child.net.preview(coin, action));
+  };
+  await assert.rejects(pay(8), /offline/);
+  await chain.mine();
+  await assert.rejects(pay(1), /went through after all/, 'said once');
+  await pay(1);
+  await chain.mine();
+  assert.equal((await bob.net.status()).balance, 9 * NOID);
+});
+
+test('a second try from a deposit that is spent already holds up nothing', { skip }, async (t) => {
+  const { chain, member, clock } = await world(t);
+  const bob = await member();
+  const child = await member();
+  const { store, record } = safeWith(chain, child, bob, [100]);
+  const look = () => readSafe(child.net, store, store.get('node', record.id), chain.height());
+  const pay = async (coin, amount) => {
+    const action = { payout: { address: bob.address, amount: amount * NOID } };
+    const r = await child.net.submit(coin, action, await child.net.preview(coin, action));
+    store.addState(store.get('node', record.id), r.successor.state);
+  };
+  const [old] = (await look()).coins;
+  await pay(old, 3);
+  await assert.rejects(pay(old, 2)); // refused: the first one is on its way
+  assert.equal(child.book().pending.length, 2);
+  await chain.mine();
+  await child.net.status();
+  assert.equal(child.book().pending.length, 0);
+  await assert.rejects(pay(old, 2), /just gone through/, 'an old view signs nothing');
+  clock.now += 700_000;
+  await assert.rejects(pay(old, 2)); // signed, but its money is gone
+  const { coins, history } = await look();
+  await pay(coins[0], 2);
+  await chain.mine();
+  await child.net.status();
+  assert.equal((await bob.net.status()).balance, 5 * NOID);
+  assert.equal(child.book().pending.length, 0);
+  assert.equal(child.book().paid.length, 2);
+  assert.deepEqual(
+    history.filter((x) => x.kind === 'payment').map((x) => x.amount),
+    [3 * NOID],
+  );
+});
+
+test(
+  'a server that calls a payment done, but keeps it and the next try, cannot make a safe pay twice',
+  { skip },
+  async (t) => {
+    const { chain, base, member } = await world(t);
+    const bob = await member();
+    const kept = [];
+    let lying = true;
+    let hide = null;
+    const child = await member((honest) => async (method, params) => {
+      if (method === 'getTx' && kept.some((k) => k.txid === params[0]))
+        return kept[0].txid === params[0] ? { height: chain.height() } : null;
+      if (method === 'submitTxIntent' && lying) {
+        const { txid, inputs } = await chain.verify(chain.height() + 1, params[0]);
+        kept.push({ txid, bytes: params[0] });
+        if (kept.length === 1) return txid;
+        hide = inputs[0].slot;
+        throw new Error('The network said: temporarily unavailable');
+      }
+      const answer = await honest(method, params);
+      return method === 'getObjectInstances' && hide !== null
+        ? { ...answer, slots: answer.slots.filter((c) => c.slot_index !== hide) }
+        : answer;
+    });
+    const { store, record } = safeWith(chain, child, bob, [100, 50]);
+    const pay = async (amount) => {
+      const [coin] = (await readSafe(child.net, store, store.get('node', record.id), chain.height())).coins;
+      const action = { payout: { address: bob.address, amount: amount * NOID } };
+      return child.net.submit(coin, action, await child.net.preview(coin, action));
+    };
+    await pay(1);
+    await child.net.status(); // the server calls it done
+    child.book().paid[0].at -= 700_000;
+    await assert.rejects(pay(2), /unavailable/);
+    await child.net.status();
+    await assert.rejects(pay(2), /may still go through/, 'not from the other deposit');
+    lying = false;
+    await nodeTransport({ base })('submitTxIntent', [kept[1].bytes]);
+    await chain.mine();
+    assert.equal((await bob.net.status()).balance, 2 * NOID, 'paid once');
+  },
+);
+
+test('an unfinished payment from one deposit of a safe does not hold up the next', { skip }, async (t) => {
+  const { chain, member } = await world(t);
+  const bob = await member();
+  let fail = true;
+  const child = await member((honest) => async (method, params) => {
+    if (method === 'submitTxIntent' && fail) throw Object.assign(new Error('You are offline.'), { offline: true });
+    return honest(method, params);
+  });
+  const { store, record } = safeWith(chain, child, bob, [100, 50]);
+  const look = () => readSafe(child.net, store, store.get('node', record.id), chain.height());
+  const pay = async (coin, amount) => {
+    const action = { payout: { address: bob.address, amount: amount * NOID } };
+    return child.net.submit(coin, action, await child.net.preview(coin, action));
+  };
+
+  const [large, small] = (await look()).coins;
+  assert.equal(small.amount, 50 * NOID);
+  await assert.rejects(pay(small, 8), /offline/);
+  await assert.rejects(pay(large, 2), /may still go through/, 'another deposit could pay a second time');
+
+  fail = false;
+  const { coins } = await look();
+  assert.equal(coins[0].amount, 50 * NOID, 'the same deposit comes first now');
+  await pay(coins[0], 2);
+  await chain.mine();
+  await child.net.status();
+  assert.equal((await bob.net.status()).balance, 2 * NOID, 'paid once');
+  assert.equal(child.book().pending.length, 0);
+  await pay((await look()).coins[0], 1); // and nothing is held up any more
+});
+
 test('a lost answer never leads to false payments, or blocks the next one', { skip }, async (t) => {
   const { chain, member } = await world(t);
 

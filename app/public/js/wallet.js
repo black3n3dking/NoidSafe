@@ -58,7 +58,16 @@ export function tokenWorth(units, price) {
   return worth <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(worth) : null;
 }
 
-export const emptyBook = () => ({ accounts: [], active: 0, pending: [], past: [], news: [], activity: [], known: {} });
+export const emptyBook = () => ({
+  accounts: [],
+  active: 0,
+  pending: [],
+  paid: [],
+  past: [],
+  news: [],
+  activity: [],
+  known: {},
+});
 
 const plain = (e) =>
   /BadStateRoot|not live|already has a pending|SlotConflict|conflict/i.test(e.message)
@@ -120,6 +129,14 @@ export function walletTransport({
   const surelyOver = (p, height) => over(p, height) && now() - (p.at ?? 0) > SURELY_OVER;
   const coinsIn = (p) => (p.coin ? [p.coin] : p.inputs);
   const shares = (p, q) => p !== q && coinsIn(p).some((c) => coinsIn(q).includes(c));
+
+  /** Payments from safes that went through. Public nodes keep no list of them. It also shows which deposits are spent. */
+  const note = (x, p, height) => {
+    if (!p.safe || !p.coin || (x.paid ?? []).some((q) => q.txid === p.txid)) return;
+    const { txid, safe, coin, rest, kept, from, to, amount, fee, at } = p;
+    x.paid = [...(x.paid ?? []), { txid, safe, coin, rest, kept, from, to, amount, fee, at, height }].slice(-300);
+  };
+  const spentBy = (s, p) => (s.paid ?? []).find((q) => q.coin === p.coin && q.safe === p.safe && q.txid !== p.txid);
 
   /** Doubtful payments that nothing on its way rules out already. */
   const open = (s, mine) =>
@@ -253,6 +270,7 @@ export function walletTransport({
         if (!r) continue;
         sent.delete(p.txid);
         keep?.drop(p.txid);
+        if (r.status === 'done') note(x, p, r.height);
 
         const last =
           ['done', 'unsure'].includes(r.status) || r.beaten || surelyOver(p, height) || (p.call && !p.token && !p.coin);
@@ -859,8 +877,29 @@ export function walletTransport({
   }
 
   /** A payment from a safe must not go out next to an earlier one that may still arrive from another part of its money. */
-  async function onlyOnce(safe, coin) {
+  async function onlyOnce(safe, coin, place) {
     const about = (p) => p.safe === safe;
+
+    // What a payment left in the safe exists only if that payment went through. This is certain whatever a server says of it: if the
+    // money is not really there, nothing can be paid from it either. Other tries from the same deposit can then never go through.
+    // That a server calls a payment done is not enough for this, because it could hold back both and let the second go later.
+    const left = (p) => about(p) && p.rest === place;
+    const before = state().pending.find(left) ?? (state().paid ?? []).find(left);
+    const settled = before ? state().pending.filter((p) => p.txid === before.txid || shares(p, before)) : [];
+    if (settled.length) {
+      change((x) => {
+        x.pending = x.pending.filter((p) => !settled.some((q) => q.txid === p.txid));
+        note(x, before, before.height + 1);
+        if (before.doubt) x.news = [...(x.news ?? []), { about: safe, sure: true }];
+      });
+      for (const p of settled) sent.delete(p.txid);
+    }
+
+    const spent = spentBy(state(), { safe, coin });
+    if (spent && now() - spent.at < 600_000)
+      throw new Error(
+        'Your last payment has just gone through. Go back and look at the balance before you send again.',
+      );
     const elsewhere = () => state().pending.filter((p) => about(p) && p.coin !== coin);
 
     // Any account of this wallet may have paid from it.
@@ -878,7 +917,7 @@ export function walletTransport({
     tell(safe);
     if (open(state(), about).some((p) => p.coin !== coin))
       throw new Error(
-        'An earlier payment from this safe may still go through. Look again in about three hours, so that it is not paid twice.',
+        'An earlier payment from this safe may still go through. Try again in a minute. After three hours at most it is certain, and until then nothing is sent, so that it is not paid twice.',
       );
     if (elsewhere().length)
       throw new Error(
@@ -892,7 +931,8 @@ export function walletTransport({
     const coin = `${r.slot_index}:${r.creation_id}`;
     const safe = r.payout ? safeOf(r.opening_hex) : null;
 
-    if (safe) await onlyOnce(safe, coin);
+    const here = safe && contractAddress(decodeOpening(r.opening_hex));
+    if (safe) await onlyOnce(safe, coin, `${here}:${num(r.slot_index)}`);
 
     const [tipHeight, anchor, estimate, slots] = await Promise.all([
       tip(),
@@ -934,13 +974,15 @@ export function walletTransport({
         fee,
         inputs: [],
         own: [],
-        ...(safe && { safe, coin, held: contractAddress(decodeOpening(r.opening_hex)) }),
+        ...(safe && { safe, coin, held: here }),
       },
     );
 
     if (d.authority !== address) throw new Error('This wallet account is not allowed to authorise that.');
 
     const [kept, paid] = d.outputs;
+    if (safe && !r.terminal && built.has(d.txid))
+      Object.assign(built.get(d.txid), { rest: `${kept.address}:${keep}`, kept: num(kept.amount_micronoid) });
     const shown = r.terminal ? kept : paid;
 
     return {
@@ -1111,6 +1153,9 @@ export function walletTransport({
     walletIntroduce: introduce,
     walletTokens: tokens,
     walletNoidOf: noidOf,
+    walletPaidFrom: async (safe) => (state().paid ?? []).filter((p) => p.safe === safe),
+    /** The deposits of a safe that an unfinished payment used. A new payment from the same one cannot pay twice. */
+    walletUnfinished: async (safe) => open(state(), (p) => p.safe === safe && p.coin).map((p) => p.coin),
     walletReceived: received,
     walletPicture: picture,
     walletPreviewToken: previewToken,

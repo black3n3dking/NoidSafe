@@ -53,7 +53,7 @@ import { askPrice } from './gateway.js';
 import { elsewhere, inApp, isFront, noteWallet } from './place.js';
 import { explorerLink, txDetails } from './explorer.js';
 import { buildTransactions, spreadsheet } from './history.js';
-import { Store, paidIn, readSafe, settled, readShareCode, shareCode, validateRecord } from './store.js';
+import { Store, paidIn, readSafe, sameFirst, settled, readShareCode, shareCode, validateRecord } from './store.js';
 import {
   BLOCK_SECONDS,
   DAY_BLOCKS,
@@ -3211,7 +3211,11 @@ async function submit(coin, act, seen, done, then) {
   const from = safe; // the person may open another page while this is on its way
   const before = mark();
   const ask = act.payout?.address === view.built.gates[0]?.address;
-  const r = await net.submit(coin, act, seen);
+  const r = await net.submit(coin, act, seen).catch((e) => {
+    if (e.signed && act.payout && safe === from)
+      view.coins = sameFirst(view.coins, [`${coin.slot}:${coin.creationId}`], from.terms.maxFee);
+    throw e;
+  });
 
   if (r.successor) store.addState(from, r.successor.state);
   const earlier = store.read(`sent.${from.id}`, null);
@@ -3278,8 +3282,13 @@ function sendPage() {
   const withName = (input, list) => [suggest(input, list), pickedName(input, list)];
   const value = () => parseMoney(d.amount);
   const large = () => t.signers.length > 0 && value() > t.limit;
-  /** One payment takes its money from one deposit: the fullest for a large amount, otherwise the one that can pay most now. */
-  const source = () => (large() ? [...view.coins].sort((a, b) => b.amount - a.amount)[0] : view.coins[0]);
+  /** One payment takes its money from one deposit: the fullest for a large amount, otherwise the one that can pay most now.
+   *  After an unfinished payment it is the same one again. */
+  const source = () =>
+    large()
+      ? (view.coins.find((c) => c.again && c.amount - MAX_FEE >= value()) ??
+        [...view.coins].sort((a, b) => b.amount - a.amount)[0])
+      : view.coins[0];
 
   // Names this person chose come first. The others say where they come from.
   const people = [...new Set([...Object.keys(store.ownNames(mode, safe)), ...Object.keys(safe.names)])]

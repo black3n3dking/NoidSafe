@@ -404,6 +404,14 @@ async function atOneHeight(ask) {
 const NEWEST = 8; // counters looked at every time
 const SWEEP = 3_600_000; // and how often all of them are, in milliseconds
 
+/** After an unfinished payment the next one comes from the same deposit, if it can pay anything. The network accepts only one of the two, so
+ *  nobody has to wait until the first is surely over. */
+export function sameFirst(coins, unfinished, least) {
+  const all = coins.map((c) => ({ ...c, again: unfinished.includes(`${c.slot}:${c.creationId}`) }));
+  const first = all.filter((c) => c.again && Math.min(c.available, c.amount) > least);
+  return [...first, ...all.filter((c) => !first.includes(c))];
+}
+
 /** Read the live position of a safe: money still inside, and requests waiting at each signer. */
 export async function readSafe(network, store, record, height) {
   const built = buildSafe(record.terms);
@@ -455,10 +463,13 @@ export async function readSafe(network, store, record, height) {
     }
     if (all && looked) store.swept.set(record.id, Date.now());
   }
-  const coins = pockets
+  const { unfinished, paid } =
+    record.network === 'node' ? await network.noted(built.definition) : { unfinished: [], paid: [] };
+  const sorted = pockets
     .flat()
     .map((c) => ({ ...c, ...allowance(record.terms, c.definition.state, height + 1) }))
     .sort((a, b) => Math.min(b.available, b.amount) - Math.min(a.available, a.amount) || b.amount - a.amount); // first the one that can pay most now
+  const coins = sameFirst(sorted, unfinished, record.terms.maxFee);
   if (record.network === 'node') {
     const { turn } = nextTurn(record.terms, { coins, noted: funding, height });
     if (store.read(`turn.${record.id}`, null) !== turn) store.write(`turn.${record.id}`, turn);
@@ -475,6 +486,10 @@ export async function readSafe(network, store, record, height) {
       }
     }
   }
+  // Requests are left out: how one ended is only known from the calls of the guardians.
+  const own = paid.filter(
+    (p) => p.payout.address !== built.gates[0]?.address && !safeCalls.some((c) => c.txid === p.txid),
+  );
   const waiting = requests.flatMap((list, stage) =>
     list.filter((c) => c.amount > record.terms.maxFee).map((c) => ({ ...c, stage, signer: built.gates[stage].signer })),
   ); // less than that could not even pay its own fee, so it is no request
@@ -485,6 +500,6 @@ export async function readSafe(network, store, record, height) {
     total: coins.reduce((n, c) => n + c.amount, 0),
     requests: waiting,
     more: money.some((l) => l.more), // too many small payments to look at them all
-    ...buildTransactions(record, built, safeCalls, gateCalls, waiting, funding),
+    ...buildTransactions(record, built, [...safeCalls, ...own], gateCalls, waiting, funding),
   };
 }
