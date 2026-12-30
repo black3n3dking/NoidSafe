@@ -113,6 +113,7 @@ import {
   short,
   span,
   spinner,
+  stepRing,
   toast,
   bigValue,
   usd,
@@ -3441,10 +3442,7 @@ function sendPage() {
 
   const main = h('section', { class: 'card flush' });
 
-  const head = (n, title) => [
-    h('div', { class: 'progress' }, h('span', { class: n === 1 ? 'half' : 'full' })),
-    h('div', { class: 'step-head' }, h('h2', {}, title)),
-  ];
+  const head = (n, title) => [h('div', { class: 'step-head' }, stepRing(n, 2), h('h2', {}, title))];
 
   function first() {
     worth.textContent = usdText(value() ?? undefined);
@@ -3473,7 +3471,7 @@ function sendPage() {
                 redraw();
               },
             }),
-            'NOID',
+            h('span', { class: 'unit' }, h('img', { src: '/noid.svg', alt: '', width: 22, height: 22 }), 'NOID'),
           ),
           worth,
         ),
@@ -4478,16 +4476,11 @@ function createPage() {
     clear();
 
     const [heading, body, check] = STEPS[d.step - 1];
-    const fill = h('span');
-
-    fill.style.width = `${d.step * 25}%`;
-
     const sender = status.active;
     const last = d.step === 4;
 
     main.replaceChildren(
-      h('div', { class: 'progress' }, fill),
-      h('div', { class: 'step-head' }, h('h2', {}, heading)),
+      h('div', { class: 'step-head' }, stepRing(d.step, STEPS.length), h('h2', {}, heading)),
       h('div', { class: 'step-body stack' }, body(), problem),
       h(
         'div',

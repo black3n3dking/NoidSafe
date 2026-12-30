@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.9.5 (30 December 2026)
+
+### Changed
+
+- Send and Create safe show the step in the ring of the logo, with one arc for each step.
+- Send from a safe shows the NOID icon beside the amount, as in the wallet.
+
 ## 2.9.4 (30 December 2026)
 
 ### Fixed

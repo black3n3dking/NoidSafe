@@ -25,6 +25,26 @@ export function svg(tag, props, ...children) {
   return node;
 }
 
+/** How far somebody is: the ring of our logo, with one arc for each step. */
+export function stepRing(step, of) {
+  const gap = 0.36; // of a radian on each side, with room for the round ends
+  const at = (turn) => [24 + 19 * Math.sin(turn), 24 - 19 * Math.cos(turn)].map((n) => n.toFixed(2)).join(' ');
+  const arcs = Array.from({ length: of }, (_, i) => {
+    const [from, to] = [(i / of) * 2 * Math.PI + gap / 2, ((i + 1) / of) * 2 * Math.PI - gap / 2];
+    const d = `M${at(from)}A19 19 0 0 1 ${at((from + to) / 2)}A19 19 0 0 1 ${at(to)}`;
+    return [
+      svg('path', { d, class: 'open' }),
+      ...(i < step ? [svg('path', { d, class: i === step - 1 ? 'now' : '', pathLength: 100 })] : []),
+    ];
+  });
+  return svg(
+    'svg',
+    { class: 'step-ring', viewBox: '0 0 48 48', role: 'img', 'aria-label': `Step ${step} of ${of}` },
+    ...arcs.flat(),
+    svg('text', { x: 24, y: 24, dy: '0.36em' }, String(step)),
+  );
+}
+
 const ICONS = {
   overview: 'M4 7h14a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h11M16 13.5h.01',
   coins: 'M9 13a5 5 0 1 0 0-10 5 5 0 0 0 0 10M14.500 8.100A5 5 0 1 1 10 15.900',
