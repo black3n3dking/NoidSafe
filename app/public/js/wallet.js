@@ -47,6 +47,9 @@ const GRACE = 40; // blocks a payment may seem too late to a phone without inter
 const PLACES = 8; // free places on the blockchain kept for payments without internet
 const MOST_TOKENS = 100; // tokens received that are listed, so that nobody can bury real payments under worthless ones
 const MOST_NOTES = 100; // balances of a token spent at once
+const FEE_MOVES = 10_000; // the network fee of a swap may rise this much after somebody has looked at it
+const TRADE_BLOCKS = 10; // a swap happens within this many blocks, or not at all
+const SLIP = 200n; // of 10,000: how much less than the quote a swap may bring
 const PURSE = 64; // coins remembered for them
 
 /** What an amount of a token would bring in NOID (millionths) if it were sold right now. In a pool every sale lowers the price, so
@@ -176,8 +179,8 @@ export function walletTransport({
   /** Until a payment is confirmed, its change still sits in the old coins. Count that, and not what is leaving. */
   const leaving = (s, address, live) =>
     s.pending
-      .filter((p) => p.from === address && !p.call && !p.doubt && p.inputs.some((i) => live.has(i)))
-      .reduce((n, p) => n + p.amount + p.fee, 0);
+      .filter((p) => p.from === address && (!p.call || p.swap) && !p.doubt && p.inputs.some((i) => live.has(i)))
+      .reduce((n, p) => n + (p.swap?.buy ? Number(p.swap.gross) : p.amount) + p.fee, 0);
 
   /** The coin that somebody has at this place. Public nodes only say what an address has, not what is at a place. */
   const at = async (address, slot) =>
@@ -203,11 +206,32 @@ export function walletTransport({
       return !!there && num(there.value) === p.amount;
     };
 
+    /** A block settles a swap in a transaction of its own, so no node knows it by its number. But once the coins behind it are gone,
+     *  it went through, and after its last block it never can. The explorer only adds what it brought. */
+    const traded = async (p) => {
+      if (!gone(p)) return height > p.until + 2 ? { status: 'expired', height, final: true } : undefined;
+      const t = await gateway('tradeResult', [p.token.asset, p.txid]).catch(() => null);
+      const whole = (x) => /^\d{1,19}$/.test(x);
+      if (!t || ![t.spent, t.output].every(whole) || !Number.isSafeInteger(t.height) || t.height > height + 1)
+        return height > p.until + EPOCH ? { status: 'unsure', height } : null;
+      const { spent, output } = t;
+      const block = /^[0-9a-f]{64}$/.test(t.block) ? t.block : null;
+      if (BigInt(output) < BigInt(p.swap.minimum) || BigInt(spent) > BigInt(p.swap.gross)) return null; // the network never does that
+      return {
+        status: 'done',
+        height: t.height,
+        swap: { ...p.swap, spent, output, block },
+        fee: Math.min(num(t.fee), p.fee),
+      };
+    };
+
     const waiting = new Set(); // seemed to fail, but the network has it and will put it in a block
     const took = new Map(); // did the network take it, as far as it said
     const outcome = new Map(
       await Promise.all(
         mine.map(async (p) => {
+          const end = p.swap && (await traded(p));
+          if (p.swap && end !== undefined) return [p.txid, end];
           const found = await gateway('getTx', [p.txid]);
           if (found) return [p.txid, { status: 'done', height: num(found.height), found: true }];
           // Its change in our wallet proves it, even after the node has forgotten old transactions.
@@ -218,7 +242,7 @@ export function walletTransport({
             if (await gateway('getMempoolEntry', [p.txid]).catch(() => null)) waiting.add(p.txid);
             return [p.txid, null];
           }
-          if (over(p, height)) return [p.txid, { status: p.call ? 'unknown' : 'expired', height }];
+          if (over(p, height) && !p.swap) return [p.txid, { status: p.call ? 'unknown' : 'expired', height }];
           if (p.offline && !sent.has(p.txid) && keep?.get(p.txid)) sent.set(p.txid, keep.get(p.txid));
           const due = p.offline || height > p.height + 1;
           if (!due || !sent.has(p.txid)) return [p.txid, null];
@@ -268,12 +292,12 @@ export function walletTransport({
       const write = (p, r) => {
         x.activity = x.activity.filter((a) => a.txid !== p.txid || a.kind === 'received'); // it may have been called expired before
         x.activity.unshift({
+          ...(p.swap ? { kind: 'swap', swap: r.swap ?? p.swap } : { kind: 'sent' }),
           token: p.token,
-          kind: 'sent',
           amount: p.amount,
           address,
           to: p.to,
-          fee: p.fee,
+          fee: r.fee ?? p.fee,
           txid: p.txid,
           at: p.at,
           height: r.height,
@@ -292,7 +316,11 @@ export function walletTransport({
           for (const n of x.news) if (n.txid === p.txid) Object.assign(n, { waiting: false, sure: true });
 
         const last =
-          ['done', 'unsure'].includes(r.status) || r.beaten || surelyOver(p, height) || (p.call && !p.token && !p.coin);
+          ['done', 'unsure'].includes(r.status) ||
+          r.beaten ||
+          r.final ||
+          surelyOver(p, height) ||
+          (p.call && !p.token && !p.coin);
         if (last) x.pending.splice(x.pending.indexOf(p), 1);
         if (last && !['done', 'unsure'].includes(r.status) && !r.beaten && !p.token) x.past = [...x.past, p].slice(-20);
         if ((p.doubt && r.status === 'done') || r.status === 'unsure')
@@ -386,7 +414,7 @@ export function walletTransport({
       let room = MOST_TOKENS;
       x.activity = x.activity
         .sort((a, b) => b.height - a.height)
-        .filter((a) => a.kind === 'sent' || !a.token || a.address !== address || room-- > 0)
+        .filter((a) => a.kind !== 'received' || !a.token || a.address !== address || room-- > 0)
         .slice(0, 300);
     });
     return news;
@@ -503,7 +531,11 @@ export function walletTransport({
       inputs: [],
       own: [],
     });
-    return { txid: d.txid, fee_micronoid: fee, again: besides(state(), (p) => p.token && p.from === address, []) };
+    return {
+      txid: d.txid,
+      fee_micronoid: fee,
+      again: besides(state(), (p) => p.token && !p.swap && p.from === address, []),
+    };
   }
 
   /** The picture of a token as a file, or null. It counts only if it is the one its hash names, and only a small one is opened. */
@@ -547,18 +579,8 @@ export function walletTransport({
   }
   const same = (a, b) => a.units === b.units && a.unlock_height === b.unlock_height;
 
-  /** A token transfer planned here, because public nodes do not plan any. */
-  async function ownTransfer(asset, units, to) {
-    const { address } = me();
-    const [{ coins, height }, all, anchor, slots] = await Promise.all([
-      refresh(),
-      notesOf(asset),
-      gateway('getEpochAnchor'),
-      gateway('getSlotHintsSalted', [3, salt()]),
-    ]);
-
-    tell(address);
-
+  /** The largest balances first, until there is enough. */
+  function enough(all, units, height) {
     const notes = [];
     let sum = 0n;
     for (const n of all.sort((a, b) => (BigInt(b.units) > BigInt(a.units) ? 1 : -1))) {
@@ -573,9 +595,24 @@ export function walletTransport({
           ? 'Not all of this can be sent at once right now. Try a smaller amount.'
           : 'These tokens are still on their way or locked. Try again in a few minutes.',
       );
+    return { notes, sum };
+  }
 
+  /** A token transfer planned here, because public nodes do not plan any. */
+  async function ownTransfer(asset, units, to) {
+    const { address } = me();
+    const [{ coins, height }, all, anchor, slots] = await Promise.all([
+      refresh(),
+      notesOf(asset),
+      gateway('getEpochAnchor'),
+      gateway('getSlotHintsSalted', [3, salt()]),
+    ]);
+
+    tell(address);
+
+    const { notes, sum } = enough(all, units, height);
     const outputs = sum > BigInt(units) ? 3 : 2;
-    const mine = (p) => p.token && p.from === address;
+    const mine = (p) => p.token && !p.swap && p.from === address;
     const keys = sharedWith(mine, coins); // so that only one of the two can go through
     const byAmount = coins.filter((c) => !keys.includes(c)).sort((a, b) => b.amount - a.amount);
     const { inputs, amount, fee } = await choose(keys, byAmount, 0, async (count) =>
@@ -610,6 +647,111 @@ export function walletTransport({
       own: rest > 0 ? [num(slots[2])] : [],
     });
     return { txid, fee_micronoid: fee, again: besides(state(), mine, inputs.map(keyOf)) };
+  }
+
+  /** What a swap would bring right now, by the rules of the network. */
+  async function quote(market, buy, gross) {
+    const ask = async () => signer.inspect({ quote: { market, buy, gross: String(gross) } });
+    const q = await ask().catch(() => null);
+    if (!q) throw new Error('This amount cannot be swapped right now. Try another one.');
+    // What it would bring if it did not move the price at all. The fee of the pool is told on its own.
+    const [give, get] = buy ? [q.price.noid, q.price.tokens] : [q.price.tokens, q.price.noid];
+    const ideal = ((BigInt(q.spent) - BigInt(q.fee)) * BigInt(get)) / BigInt(give);
+    const impact = ideal > 0n ? Math.max(0, 1 - Number(q.output) / Number(ideal)) : 1;
+    return { ...q, impact };
+  }
+
+  /** Every token that can be swapped. Only a block explorer lists them. */
+  async function markets() {
+    const list = (await gateway('tokenMarkets', [])).filter((t) => /^[0-9a-f]{64}$/.test(t.asset));
+    for (const t of list) if (!facts.has(t.asset)) facts.set(t.asset, { symbol: t.symbol, at: 0 });
+    return list;
+  }
+
+  /** Work out a swap between NOID and a token. `gross` is what is given and may be 'max' for NOID. Whoever tells us the price can be
+   *  wrong, but never cost more than this: the network swaps for at least `minimum`, or not at all. */
+  async function previewSwap(asset, buy, gross, least = null) {
+    const { address } = me();
+    const [{ coins, height }, all, anchor, found] = await Promise.all([
+      refresh(),
+      buy ? [] : notesOf(asset),
+      gateway('getEpochAnchor'),
+      gateway('tokenMarket', [asset]),
+    ]);
+    tell(address);
+    if (!found) throw new Error('This token cannot be swapped right now.');
+
+    // A signature only fits the blocks of one epoch.
+    const until = Math.min(height + TRADE_BLOCKS, (epoch(height) + 1) * EPOCH);
+    if (until < height + 2)
+      throw Object.assign(new Error('The network needs a moment. Try again in a minute.'), { busy: true });
+
+    const { notes } = buy ? { notes: [] } : enough(all, gross, height);
+    const mine = (p) => p.swap && p.from === address;
+    const keys = sharedWith(mine, coins); // so that only one of the two can go through
+    const others = coins.filter((c) => !keys.includes(c)).sort((a, b) => b.amount - a.amount);
+    // The most that a block may take: for the coins, the market, and up to three payouts beside it. What is not needed comes back.
+    const chosen = await choose(keys, others, !buy ? 0 : gross === 'max' ? gross : num(gross), async (count) =>
+      num((await gateway('estimateFeeDetailed', [notes.length + count + 1, 4])).fee_micronoid),
+    );
+    const { inputs, fee } = chosen;
+    const given = buy ? chosen.amount : gross;
+
+    const q = await quote(found.market, buy, given);
+    const minimum = least ?? String((BigInt(q.output) * (10_000n - SLIP)) / 10_000n || 1n);
+    if (BigInt(q.output) < BigInt(minimum)) throw new Error('The price moved. Go back and look again.');
+
+    const request = {
+      kind: 'trade',
+      chain: CHAIN,
+      from: address,
+      asset,
+      buy,
+      gross: String(given),
+      minimum,
+      notes,
+      coins: inputs.map((c) => ({ ...c, amount: String(c.amount) })),
+      fee: String(fee),
+      anchor,
+      height: String(height + 1),
+      until: String(until),
+    };
+    const symbol = found.symbol ?? facts.get(asset)?.symbol ?? null;
+    const { txid } = await describe(request, {
+      call: true,
+      token: { asset, units: buy ? q.output : String(given), symbol },
+      swap: { buy, gross: String(given), minimum, spent: q.spent, output: q.output },
+      until,
+      height,
+      to: address,
+      amount: 0,
+      fee,
+      inputs: inputs.map(keyOf),
+      own: [],
+    });
+    return {
+      txid,
+      asset,
+      buy,
+      symbol,
+      minimum,
+      gross: String(given),
+      output: q.output,
+      impact: q.impact,
+      pool_fee: q.fee,
+      launchpad: found.market.kind === 'curve',
+      fee_micronoid: fee,
+      again: besides(state(), mine, inputs.map(keyOf)),
+    };
+  }
+
+  /** Sends what was reviewed. The price may have moved since, so it is worked out again and must still bring the least that was shown. */
+  async function swap(seen) {
+    const p = await previewSwap(seen.asset, seen.buy, seen.gross, seen.minimum);
+    if (p.fee_micronoid > seen.fee_micronoid + FEE_MOVES || (p.again && !seen.again))
+      throw new Error('The details changed while you were reviewing. Please check them again.');
+    await send(p.txid);
+    return { txid: p.txid };
   }
 
   const sameOutputs = (made, asked) =>
@@ -1121,7 +1263,8 @@ export function walletTransport({
 
       const answer = await handOverTo(txid, bytes);
 
-      if (answer !== txid)
+      // A swap has no transaction of its own yet, so nodes may name it differently.
+      if (answer !== txid && !b.swap)
         throw new Error('The network answered with a different transaction. Check your balance before trying again.');
       built.delete(txid);
       sent.set(txid, bytes);
@@ -1181,6 +1324,10 @@ export function walletTransport({
       await send(txid);
       return { txid };
     },
+    walletMarkets: markets,
+    walletQuote: quote,
+    walletPreviewSwap: previewSwap,
+    walletSwap: swap,
     walletPreviewPay: preparePay,
     walletPay: async (txid) => {
       const b = await send(txid);

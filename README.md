@@ -37,6 +37,7 @@ flowchart LR
 | **Guest and demo** | Look around without a wallet |
 | **Your currency** | Balances in the money of your country, 151 to choose from, with the NOID below |
 | **Tokens** | See and send Parano1d tokens from the wallet |
+| **Swap** | NOID and every token on the DEX or the launchpad. You see the least you get, and we take no fee |
 | **Encrypted sync** | Your safes on every device |
 | **Opens offline** | With your last known balances |
 | **Pay without internet** | Scan each other's QR code, on phones or computers. [How](#pay-without-internet) |
@@ -92,7 +93,7 @@ Open the address it prints, choose **Continue as guest**, then **Try the demo**.
 | Variable | Meaning |
 | --- | --- |
 | `NOID_RPC` | Comma-separated list of Parano1d nodes. By default, a node on the same computer. Public nodes work, but keep no history of safes and list no tokens |
-| `NOIDSAFE_EXPLORER_URL` | Block explorer that is asked which tokens an address holds and what it received. `https://noidexplorer.org/api/v1` by default. Empty asks none |
+| `NOIDSAFE_EXPLORER_URL` | Block explorer that is asked which tokens an address holds, what it received and what tokens trade at. `https://noidexplorer.org/api/v1` by default. Empty asks none |
 | `NOIDSAFE_DATA` | Folder for the encrypted lists, `app/data` by default. `none` keeps none |
 
 ## Build the apps
@@ -136,7 +137,7 @@ Tests that need real proofs are skipped when the programs from `core` have not b
 - A safe cannot be edited, cancelled or closed early.
 - Every guardian must approve. If one never answers, that money waits for the end date.
 - Money added with Receive follows what is there, so the limit stays the same. Money sent to a safe's first address in any other way has a limit of its own.
-- NOID only. Other tokens stay in the wallet.
+- Safes hold NOID only. Tokens and swaps stay in the wallet.
 - A link such as `app.noidsafe.com/open#…` carries a safe, an encrypted backup or a payment request. Everything after the `#` stays on the device, but whoever sees the link sees what is in it.
 - Above 20,000 NOID per period, keep a backup file: these safes cannot be found from the blockchain.
 - Dates are estimates, counted in blocks of about 30 seconds.

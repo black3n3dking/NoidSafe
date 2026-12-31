@@ -29,7 +29,8 @@ export const REFUSED = [
   'walletListObjectReceipts',
 ];
 
-export function createChain({ height = 423_000, refused = [] } = {}) {
+/** `root` tells where the balance of a token is kept, and is only needed for trades. */
+export function createChain({ height = 423_000, refused = [], root = null } = {}) {
   const child = spawn(CHECKER, [], { stdio: ['pipe', 'pipe', 'inherit'], windowsHide: true });
   const answers = [];
 
@@ -46,6 +47,8 @@ export function createChain({ height = 423_000, refused = [] } = {}) {
   const txs = new Map();
   const watched = new Map();
   const receipts = [];
+  const markets = new Map(); // what is in the pool or on the launchpad of a token
+  const trades = []; // as a block explorer lists them, newest first
 
   let nextId = 4_600_000_000_000_000_000n; // larger than a JavaScript number can count, on purpose
   const anchor = (child_) => hash(`anchor ${Math.floor((child_ - 1) / EPOCH)}`);
@@ -77,6 +80,69 @@ export function createChain({ height = 423_000, refused = [] } = {}) {
     watched.get(k).add(hex);
   };
 
+  /** What a trade brings, worked out here a second time, so that it does not only agree with the app's own sums. */
+  function traded({ asset, buy, gross }) {
+    const m = markets.get(asset) ?? fail('no market');
+    const g = BigInt(gross);
+    if (m.kind === 'pool') {
+      const into = buy ? m.noid : m.tokens;
+      const from = buy ? m.tokens : m.noid;
+      const counts = g - (g * 30n + 9999n) / 10_000n;
+      const output = (from * counts) / (into + counts);
+      const change = { noid: buy ? g : -output, tokens: buy ? -output : g };
+      return { spent: g, output, after: { ...m, noid: m.noid + change.noid, tokens: m.tokens + change.tokens } };
+    }
+    const cash = (q) => (3n * m.supply * q + 5n * q * q + 900n * m.supply - 1n) / (900n * m.supply);
+    const sold = m.supply - m.left;
+    if (!buy) return { spent: g, output: cash(sold) - cash(sold - g), after: { ...m, left: m.left + g } };
+    let [low, high] = [0n, (m.supply / 5n) * 3n - sold];
+    while (low < high) {
+      const q = (low + high + 1n) / 2n;
+      if (cash(sold + q) - cash(sold) <= g) low = q;
+      else high = q - 1n;
+    }
+    return { spent: cash(sold + low) - cash(sold), output: low, after: { ...m, left: m.left - low } };
+  }
+
+  /** One trade in a block: at the price of this moment, or not at all. */
+  async function trade(t, at) {
+    const p = t.trade;
+    const r = traded(p);
+    if (at > p.until || r.output < BigInt(p.minimum)) return false;
+    const paid = [
+      [null, BigInt(p.noid) - (p.buy ? r.spent : 0n) + (p.buy ? 0n : r.output)],
+      [p.asset, BigInt(p.tokens) - (p.buy ? 0n : r.spent) + (p.buy ? r.output : 0n)],
+    ].filter(([, n]) => n > 0n);
+    const fee =
+      5000 + 100 * (t.inputs.length + 1) + 700 * (paid.length + 1) + 2500 * Math.max(0, paid.length - t.inputs.length);
+    if (fee > p.fee_limit) return false;
+    markets.set(p.asset, r.after);
+    for (const i of t.inputs) coins.delete(i.slot);
+    for (const [asset, n] of paid) {
+      const slot = randomInt(1 << 20, 1 << 23);
+      if (asset) add(slot, 0, await root(asset, p.recipient, String(n)));
+      else add(slot, Number(n) - fee, p.recipient);
+    }
+    trades.unshift({
+      authorization_id: t.txid,
+      asset_id: p.asset,
+      group_txid: hash(t.txid),
+      height: at,
+      side: p.buy ? 'buy' : 'sell',
+      gross_input_units: p.gross,
+      spent_input_units: String(r.spent),
+      output_units: String(r.output),
+      network_fee_micronoid: String(fee),
+      payouts: paid.map(([asset, n]) => ({
+        asset_id: asset,
+        owner: p.recipient,
+        units: String(n),
+        unlock_height: '0',
+      })),
+    });
+    return true;
+  }
+
   async function admit(intent, at) {
     const t = await verify(at, intent);
     if (t.error) fail(t.error);
@@ -88,7 +154,7 @@ export function createChain({ height = 423_000, refused = [] } = {}) {
         fail('input is not live');
     }
     for (const o of t.outputs) if (coins.has(o.slot)) fail('output slot is occupied');
-    if (t.inputs.reduce((n, i) => n + i.amount, 0) !== t.outputs.reduce((n, o) => n + o.amount, 0) + t.fee)
+    if (!t.trade && t.inputs.reduce((n, i) => n + i.amount, 0) !== t.outputs.reduce((n, o) => n + o.amount, 0) + t.fee)
       fail('balance');
     return t;
   }
@@ -100,6 +166,10 @@ export function createChain({ height = 423_000, refused = [] } = {}) {
         mempool.delete(txid);
         const t = await admit(m.intent, at).catch(() => null); // evicted, like a real node does
         if (!t) continue;
+        if (t.trade) {
+          if (!(await trade(t, at)) && at < t.trade.until) mempool.set(txid, m); // it waits for a better price
+          continue;
+        }
         for (const i of t.inputs) coins.delete(i.slot);
         for (const o of t.outputs) add(o.slot, o.amount, o.address);
         txs.set(txid, { tx_hash: txid, height: at });
@@ -205,6 +275,8 @@ export function createChain({ height = 423_000, refused = [] } = {}) {
     mine,
     coins,
     mempool,
+    markets,
+    trades,
     height: () => height,
     give: (address, amount) => add(randomInt(1 << 20, 1 << 23), amount, address),
     close: () => {

@@ -178,6 +178,25 @@ export function money(micro, places = 6) {
   return part && places ? `${whole}.${part}` : whole;
 }
 
+/** An amount of a token, whose parts are millionths like those of NOID. */
+export const units = (n) => {
+  const v = BigInt(n);
+
+  const part = String(v % 1_000_000n)
+    .padStart(6, '0')
+    .replace(/0+$/, '');
+
+  return (v / 1_000_000n).toLocaleString('en-US') + (part && `.${part}`);
+};
+
+/** What was typed, in the smallest parts of a token, or zero. */
+export const unitsOf = (text) => {
+  const m = /^(\d{1,11})(?:\.(\d{1,6}))?$/.exec(text.trim().replace(/,/g, ''));
+  return m ? BigInt(m[1]) * 1_000_000n + BigInt((m[2] ?? '').padEnd(6, '0')) : 0n;
+};
+
+export const noidIcon = (size) => h('img', { src: '/noid.svg', alt: '', width: size, height: size });
+
 export const noid = (micro, places = 2) => `${money(micro, micro < NOID / 100 ? 6 : places)} NOID`;
 /* Whatever tells how much there is shows US dollars first, or the currency chosen in Settings, as an estimate, with the real amount below. What is typed, sent or signed shows the real amount first. When no newer price can be reached, the last one stays, with its date. */
 const DAY = 86_400_000;
@@ -407,6 +426,8 @@ export function openDialog(title, body, ...buttons) {
 }
 
 export const closeDialog = () => $('dialog').close();
+/** Where a dialog says what went wrong. */
+export const problemLine = () => h('p', { class: 'bad', role: 'alert' });
 export const button = (label, run, kind = '') => h('button', { type: 'button', class: kind, onclick: run }, label);
 /** A line in a menu. All of them have a picture, so that their words start at the same place. */
 export const menuButton = (pic, label, run) => h('button', { type: 'button', onclick: run }, icon(pic), label);

@@ -1278,6 +1278,26 @@ textarea {
 .suffix:has(.unit .select) input {
   flex: 1 1 6rem;
 }
+.suffix output {
+  flex: 1 1 6rem;
+  min-width: 0;
+  padding: 0.75rem 0.875rem;
+  overflow-wrap: anywhere;
+  font-size: 1.1875rem;
+  font-weight: 650;
+}
+.field {
+  display: grid;
+  gap: 0.375rem;
+}
+.flip {
+  display: grid;
+  justify-items: center;
+  margin-block: -0.5rem;
+}
+.flip .icon {
+  transform: rotate(90deg);
+}
 .unit .select {
   width: auto;
   min-width: 0;

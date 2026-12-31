@@ -3,6 +3,7 @@
 //! A token balance sits on the blockchain under an address that only its token, owner and amount decide. So anybody may tell what an
 //! address holds: a wrong answer has an address where nothing is, and the network refuses to spend it.
 use crate::{anchor, coin, number, output, owner, Coin, Output, Result};
+use noid_poseidon2b::primitives::Address;
 use noid_tx::{
     native_assets::{
         transition::{NativeContext, NativeInputClaim, NativeOperation, NativeOutputClaim},
@@ -21,10 +22,10 @@ use serde::Deserialize;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Note {
-    slot: u32,
-    creation_id: String,
-    units: String,
-    unlock_height: String,
+    pub(crate) slot: u32,
+    pub(crate) creation_id: String,
+    pub(crate) units: String,
+    pub(crate) unlock_height: String,
 }
 
 #[derive(Deserialize)]
@@ -46,7 +47,7 @@ pub struct Transfer {
     height: String,
 }
 
-fn balance(asset: &str, of: &str, units: &str, unlock_height: &str) -> Result<NativeOpening> {
+pub(crate) fn balance(asset: &str, of: &str, units: &str, unlock_height: &str) -> Result<NativeOpening> {
     let opening = NativeOpening::TokenBalance(TokenBalance {
         asset: AssetId(anchor(asset)?),
         owner: owner(of)?,
@@ -140,63 +141,104 @@ impl Transfer {
             validate_native_pages(&intent.pages).map_err(|e| e.to_string())?.canonical_auth().tx_body_hash;
         let bytes = intent.to_bytes().map_err(|e| e.to_string())?;
 
-        // The official plan names the block it was made after. A transfer does not depend on it, so one with only a height stands in.
-        let mut parent = [0; 212];
-        parent[104..112].copy_from_slice(&height.checked_sub(1).ok_or("invalid height")?.to_le_bytes());
-        let parent_hash = hex::encode(header::block_id(&header::BlockHeader::from_bytes(&parent)?));
-
         let request = NativeWalletRequest::TransferToken {
             asset_id: self.asset,
             units: self.units,
             recipient: self.to,
         };
-        let asked = serde_json::to_vec(&request).map_err(|e| e.to_string())?;
-        let mut hasher = blake3::Hasher::new();
-        hasher.update(b"NOIDNativeClientPlan1").update(&parent).update(&from.0).update(&epoch);
-        hasher.update(&(asked.len() as u32).to_le_bytes()).update(&asked).update(&bytes);
-
-        Ok(NativeOperationPlan {
-            native_plan: NativeClientPlan {
-                schema_version: 1,
-                plan_id: hasher.finalize().to_hex().to_string(),
-                intent_id: hex::encode(id.0),
-                owner: self.from,
-                candidate_height: height,
-                parent_header_hex: hex::encode(parent),
-                chain_id: self.chain.clone(),
-                epoch_anchor: self.anchor,
-                owner_authorization_version: 4,
-                intent_kind: NativeClientIntentKind::Operation,
-                unsigned_intent_hex: hex::encode(bytes),
-                review: NativeClientReview {
-                    parent_hash: parent_hash.clone(),
-                    state_root: hex::encode([0; 32]),
-                    request: request.clone(),
-                    fee_micronoid: self.fee.clone(),
-                    fee_limit_micronoid: None,
-                    noid_debit_micronoid: fee.to_string(),
-                    noid_credit_micronoid: "0".into(),
-                    reserve_deposit_micronoid: None,
-                    initial_buy_cost_micronoid: None,
-                    redemption_micronoid: None,
-                    quoted_output: None,
-                    minimum_output: None,
-                    valid_until: None,
-                    asset_id: None,
-                    collection_id: None,
-                    serial: None,
-                    last_serial: None,
-                    input_count,
-                    output_count,
-                    pending_quote: None,
-                },
-            },
-            expected_request: request,
-            expected_chain: self.chain,
-            expected_parent_hash: parent_hash,
-            maximum_fee_micronoid: self.fee,
+        let review = NativeClientReview {
+            fee_micronoid: self.fee.clone(),
+            noid_debit_micronoid: fee.to_string(),
+            input_count,
+            output_count,
+            ..no_review(&request)
+        };
+        planned(Draft {
+            kind: NativeClientIntentKind::Operation,
+            id: id.0,
+            bytes,
+            owner: from,
+            height,
+            chain: self.chain,
+            epoch,
+            request,
+            review,
+            most: self.fee,
         })
     }
+}
+
+/// What a node would add to a plan, for one that was made here.
+pub(crate) struct Draft {
+    pub kind: NativeClientIntentKind,
+    pub id: [u8; 32],
+    pub bytes: Vec<u8>,
+    pub owner: Address,
+    pub height: u64,
+    pub chain: String,
+    pub epoch: [u8; 32],
+    pub request: NativeWalletRequest,
+    pub review: NativeClientReview,
+    /// The highest network fee.
+    pub most: String,
+}
+
+pub(crate) fn no_review(request: &NativeWalletRequest) -> NativeClientReview {
+    NativeClientReview {
+        parent_hash: String::new(),
+        state_root: hex::encode([0; 32]),
+        request: request.clone(),
+        fee_micronoid: "0".into(),
+        fee_limit_micronoid: None,
+        noid_debit_micronoid: "0".into(),
+        noid_credit_micronoid: "0".into(),
+        reserve_deposit_micronoid: None,
+        initial_buy_cost_micronoid: None,
+        redemption_micronoid: None,
+        quoted_output: None,
+        minimum_output: None,
+        valid_until: None,
+        asset_id: None,
+        collection_id: None,
+        serial: None,
+        last_serial: None,
+        input_count: 0,
+        output_count: 0,
+        pending_quote: None,
+    }
+}
+
+pub(crate) fn planned(d: Draft) -> Result<NativeOperationPlan> {
+    // The official plan names the block it was made after. Nothing here depends on it, so one with only a height stands in.
+    let mut parent = [0; 212];
+    parent[104..112].copy_from_slice(&d.height.checked_sub(1).ok_or("invalid height")?.to_le_bytes());
+    let parent_hash = hex::encode(header::block_id(&header::BlockHeader::from_bytes(&parent)?));
+
+    let asked = serde_json::to_vec(&d.request).map_err(|e| e.to_string())?;
+    let mut hasher = blake3::Hasher::new();
+    hasher.update(b"NOIDNativeClientPlan1").update(&parent).update(&d.owner.0).update(&d.epoch);
+    hasher.update(&(asked.len() as u32).to_le_bytes()).update(&asked).update(&d.bytes);
+
+    Ok(NativeOperationPlan {
+        native_plan: NativeClientPlan {
+            schema_version: 1,
+            plan_id: hasher.finalize().to_hex().to_string(),
+            intent_id: hex::encode(d.id),
+            owner: d.owner.to_bech32(),
+            candidate_height: d.height,
+            parent_header_hex: hex::encode(parent),
+            chain_id: d.chain.clone(),
+            epoch_anchor: hex::encode(d.epoch),
+            owner_authorization_version: 4,
+            intent_kind: d.kind,
+            unsigned_intent_hex: hex::encode(d.bytes),
+            review: NativeClientReview { parent_hash: parent_hash.clone(), ..d.review },
+        },
+        expected_request: d.request,
+        expected_chain: d.chain,
+        expected_parent_hash: parent_hash,
+        maximum_fee_micronoid: d.most,
+    })
 }
 
 #[cfg(test)]

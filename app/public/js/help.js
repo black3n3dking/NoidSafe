@@ -105,6 +105,10 @@ const TOPICS = [
         'Can I pay without internet?',
         'Yes, from your wallet. They open Receive, you scan their code and sign, and they scan yours. One of you must go online within about an hour.',
       ],
+      [
+        'How do I swap?',
+        'Open Swap, choose two tokens and an amount. You always see the least you get. Below that, nothing is swapped.',
+      ],
       ['Is an offline payment safe to accept?', 'Only once confirmed. Until then it can be spent elsewhere.'],
     ],
   ],

@@ -82,6 +82,15 @@ The key is encrypted with your password (AES-256-GCM, with a key from Argon2id: 
 - The payment, as a moving code or a file, holds no key. Whoever gets it can only send that one payment, to the person it names.
 - The camera is used only while a code is being scanned. The pictures never leave the device.
 
+## Swaps
+
+- **The limits are signed.** Each swap names what you give, the least you get, the highest network fee and the last block, at most ten blocks away. The network keeps to all of them, or nothing is swapped. The result can only go to the wallet that signed.
+- **The price comes from a block explorer.** If it showed a price that is too good, the swap would not happen. If it showed one that is too bad, you would be asked to accept too little. So compare what you get with its value elsewhere before a large swap.
+- The least you get is 2% below the price at that moment. Somebody who sees your swap coming can use that room. In a small pool, swap small amounts.
+- From one token to another there are two swaps. Between them you hold NOID, and the app must stay open.
+- Anybody can make a token with any name. Compare its code. Tokens on the launchpad are new, and can lose all their value.
+- NoidSafe takes no part of a swap. The 0.3% stay in the pool.
+
 ## What protects your privacy
 
 - **Your list of safes, accounts and contacts** is encrypted on your device (AES-256-GCM) with a key made from your recovery phrase, before it is stored online. The server keeps it under the hash of a second secret, also made from the words, so nobody who copies the storage can look up whose it is. Switching this off in Settings deletes the online copy. Do that on each of your devices, because another one that still keeps the list online puts it back.

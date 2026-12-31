@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.9.8 (31 December 2026)
+
+### Added
+
+- Swap, next to Send and Receive: NOID and every token on the DEX or the launchpad, in any direction.
+- The review shows the least you get, the network fee, the pool's fee and how much you move the price. If the price falls below that least amount, nothing is swapped.
+- From one token to another the app makes two swaps in a row. If the second one is not possible, you keep the NOID.
+- Swaps are in the list of transactions. Scan finds a token by its code.
+
 ## 2.9.7 (31 December 2026)
 
 ### Fixed

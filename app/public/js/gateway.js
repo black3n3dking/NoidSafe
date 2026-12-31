@@ -373,6 +373,71 @@ export function createGateway({
     }
   }
 
+  /** What a token trades at, on the DEX or on its launchpad. Null for anything else. */
+  function marketOf(a) {
+    const whole = (x) => /^[1-9]\d{0,18}$/.test(x);
+    const { kind, noid_side: noid, token_side: tokens } = a?.market ?? {};
+    if (a?.kind !== 'token' || !TXID.test(a.asset_id) || !whole(tokens)) return null;
+    const pool = kind === 33 && whole(noid) && { kind: 'pool', noid, tokens };
+    const curve = kind === 49 && whole(a.initial_supply) && { kind: 'curve', supply: a.initial_supply, left: tokens };
+    if (!pool && !curve) return null;
+    return {
+      asset: a.asset_id,
+      symbol: String(a.media?.symbol ?? '').slice(0, 20) || null,
+      picture: TXID.test(a.media?.image_hash) ? a.media.image_hash : null,
+      market: pool || curve,
+    };
+  }
+
+  /** Every token that can be traded, the busiest first, from the block explorer. */
+  async function tokenMarkets() {
+    if (!explorer) return { error: 'This server cannot list tokens.', code: 'unsupported' };
+    if (Date.now() - (memory.markets?.at ?? 0) < 10_000) return { result: memory.markets.list };
+    try {
+      const { assets } = await look('/native/assets?kind=token&sort=volume&limit=100');
+      const list = assets.map(marketOf).filter(Boolean);
+      memory.markets = { at: Date.now(), list };
+      return { result: list };
+    } catch {
+      return memory.markets
+        ? { result: memory.markets.list }
+        : { error: 'The prices cannot be reached right now.', code: 'busy' };
+    }
+  }
+
+  async function tokenMarket([asset]) {
+    if (!TXID.test(asset)) return { error: 'Bad request.' };
+    if (!explorer) return { error: 'This server cannot list tokens.', code: 'unsupported' };
+    try {
+      return { result: marketOf(await look(`/native/asset/${asset}`)) };
+    } catch {
+      return { error: 'The prices cannot be reached right now.', code: 'busy' };
+    }
+  }
+
+  /** How a trade ended. Nodes do not say it, because a block settles many trades in one transaction of its own. */
+  async function tradeResult([asset, id]) {
+    if (!TXID.test(asset) || !TXID.test(id)) return { error: 'Bad request.' };
+    if (!explorer) return { result: null };
+    try {
+      const { trades } = await look(`/native/asset/${asset}/trades?limit=100`);
+      const t = trades.find((x) => x.authorization_id === id);
+      return {
+        result: t
+          ? {
+              height: t.height,
+              spent: t.spent_input_units,
+              output: t.output_units,
+              fee: t.network_fee_micronoid,
+              block: t.group_txid,
+            }
+          : null,
+      };
+    } catch {
+      return { result: null };
+    }
+  }
+
   /** The picture of a token, named by its own hash, which the app checks. */
   async function tokenPicture([hash]) {
     if (!TXID.test(hash)) return { error: 'Bad request.' };
@@ -450,6 +515,9 @@ export function createGateway({
     if (c?.method === 'tokenPicture' && Array.isArray(c.params)) return tokenPicture(c.params);
     if (c?.method === 'tokenNotes' && Array.isArray(c.params))
       return lists(who) ? tokenNotes(c.params) : { error: 'Too many questions at once. Wait a minute.' };
+    const market = { tokenMarkets, tokenMarket, tradeResult };
+    if (Object.hasOwn(market, c?.method) && Array.isArray(c.params))
+      return lists(who) ? market[c.method](c.params) : { error: 'Too many questions at once. Wait a minute.' };
     if (c?.method === 'received' && Array.isArray(c.params))
       return lists(who) ? received(c.params) : { error: 'Too many questions at once. Wait a minute.' };
     if (c?.method === 'prepareNativeIntent' && Array.isArray(c.params))

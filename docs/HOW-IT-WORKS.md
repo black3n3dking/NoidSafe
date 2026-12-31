@@ -36,6 +36,8 @@ Whichever of them answers can only show something wrong or nothing. It never get
 
 A safe's address changes with every payment. If every record is lost, an app with its own node finds every payment into it again from its rules and the blockchain (in a safe under Settings, Share, “Money missing?”). To make that possible, NoidSafe rounds each payment's use of the limit to 0.01 NOID through the network fee, and keeps the change near the slot of the next reset ([`find.js`](../app/public/js/find.js)).
 
+**Swaps** ([`swap.js`](../app/public/js/swap.js), [`trade.rs`](../core/src/trade.rs)). The network has one kind of trade for its DEX and for its launchpad. The block explorer says how much is in a pool, and the app works out the rest with the network's own rules. Then it makes and signs the trade on the device. A block settles many trades in one transaction of its own, so a node does not know a swap by its number. The app sees that it went through because the coins behind it are gone, and asks the explorer what it brought. After its last block a swap that did not happen never can.
+
 **Payments without internet** ([`offline.js`](../app/public/js/offline.js)). For NOID in the wallet, not in a safe. In the app: Home, “Pay without internet”.
 
 1. The receiver opens Receive.

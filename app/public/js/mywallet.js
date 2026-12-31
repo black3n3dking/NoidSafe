@@ -36,6 +36,7 @@ import {
 } from './platform.js';
 import { movingCode } from './moving.js';
 import { canScan, scan } from './scan.js';
+import { readToken, swapping } from './swap.js';
 import { parts } from './pages.js';
 import { STORY, walletNoted } from './place.js';
 import { readShareCode, validateRecord, written } from './store.js';
@@ -68,6 +69,10 @@ import {
   spinner,
   svg,
   toast,
+  units,
+  unitsOf,
+  noidIcon,
+  problemLine,
   bigValue,
   inUsd,
   usd,
@@ -113,27 +118,7 @@ const passwordField = (label, input) => {
 const FREE_TRIES = 5; // wrong passwords in a row, before there is a pause
 const hexOf = (bytes) => Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
 
-const problemLine = () => h('p', { class: 'bad', role: 'alert' });
-
 /** Token amounts can be larger than JavaScript counts exactly. */
-const units = (n) => {
-  const v = BigInt(n);
-
-  const part = String(v % 1_000_000n)
-    .padStart(6, '0')
-    .replace(/0+$/, '');
-
-  return (v / 1_000_000n).toLocaleString('en-US') + (part && `.${part}`);
-};
-
-/** What was typed, in the smallest parts of a token, or zero. */
-const unitsOf = (text) => {
-  const m = /^(\d{1,11})(?:\.(\d{1,6}))?$/.exec(text.trim().replace(/,/g, ''));
-  return m ? BigInt(m[1]) * 1_000_000n + BigInt((m[2] ?? '').padEnd(6, '0')) : 0n;
-};
-
-const noidIcon = (size) => h('img', { src: '/noid.svg', alt: '', width: size, height: size });
-
 const onEnter = (input, press) =>
   input.addEventListener('keydown', (e) => {
     if (e.key === 'Enter') {
@@ -572,7 +557,7 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
 
   /** What it does. */
   const USES = [
-    ['wallet', 'Wallet', 'Send and receive NOID and tokens'],
+    ['wallet', 'Wallet', 'Send, receive and swap NOID and tokens'],
     ['lock', 'Safe', 'For you, or for someone you look after'],
     ['scan', 'Offline', 'Pay by QR code. Confirmed once online.'],
   ];
@@ -1773,6 +1758,8 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
   /** Looks at any code: an address or a request goes to Send, and a payment is taken. Nothing is paid without Sign or Send. */
   const scanAny = (people) =>
     scan((text) => {
+      const asset = readToken(text);
+      if (asset) return swap({ get: asset });
       const found = readRequest(text);
       if (!found) return false;
       send(people, { scanned: found });
@@ -2201,6 +2188,7 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
             'Send',
           ),
           h('button', { type: 'button', class: some ? '' : 'primary', onclick: receive }, icon('in'), 'Receive'),
+          !app.demo() && h('button', { type: 'button', onclick: () => swap() }, icon('swap'), 'Swap'),
           canScan() &&
             !app.demo() &&
             h('button', { type: 'button', onclick: () => scanAny(people) }, icon('scan'), 'Scan'),
@@ -2246,6 +2234,20 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
     store.write(`tokens.${address}`, list);
     return list;
   }
+
+  /** How a swap ended, or nothing while it is on its way. */
+  const swapEnded = (txid) => {
+    const b = book.read();
+    return b.pending.some((p) => p.txid === txid) ? null : b.activity.find((a) => a.txid === txid);
+  };
+  const swap = swapping({
+    app,
+    tokenIcon,
+    held: tokensOf,
+    loadHeld: loadTokens,
+    ended: swapEnded,
+    open: () => exists() && !loggedOut(),
+  });
 
   /* ---------- what all accounts of this recovery phrase hold ---------- */
   /** Every account with its NOID, or null while nobody has said, and its tokens. */
@@ -2553,6 +2555,8 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
     if (a.status === 'signed') return signedText(a);
     if (a.status === 'waiting') return app.offline() ? 'Not confirmed. Go online.' : 'Sending…';
     if (a.status === 'confirming' && slow(a)) return 'Taking longer than usual';
+    if (a.kind === 'swap' && a.status === 'expired') return 'Price moved. Not swapped.';
+    if (a.kind === 'swap' && a.status === 'unsure') return 'Unclear. Check your balance.';
     return TEXT[a.status];
   };
   const BAD = ['expired', 'unsure', 'refused', 'failed', 'later'];
@@ -2577,7 +2581,7 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
         .filter((p) => (!p.doubt || p.lost) && (!p.call || p.token) && p.from === s.active)
         .map((p) => ({
           ...p,
-          kind: 'sent',
+          kind: p.swap ? 'swap' : 'sent',
           height: null, // the block it was made after, not the one it is in
           status: p.lost && p.doubt ? 'unsure' : p.offline && !p.taken ? 'signed' : 'confirming',
         })),
@@ -2587,16 +2591,27 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
 
   const keyOf = (a) => a.txid ?? `${a.height} ${a.amount}`;
   const face = (a) =>
-    a.status === 'confirming' ? spinner(36) : h('span', { class: 'round' }, icon(a.kind === 'sent' ? 'out' : 'in'));
-  const title = (a) => (a.kind === 'sent' ? 'Sent' : 'Received');
+    a.status === 'confirming'
+      ? spinner(36)
+      : h('span', { class: 'round' }, icon({ sent: 'out', swap: 'swap' }[a.kind] ?? 'in'));
+  const title = (a) => ({ sent: 'Sent', swap: 'Swapped' })[a.kind] ?? 'Received';
+  /** What was given in a swap, and what came for it. */
+  const sides = (a) => {
+    const [noids, tokens] = a.swap.buy ? [a.swap.spent, a.swap.output] : [a.swap.output, a.swap.spent];
+    const token = `${units(tokens)} ${tokenName(a.token)}`;
+    return a.swap.buy ? [noid(Number(noids), 6), token] : [token, noid(Number(noids), 6)];
+  };
   const other = (a) => {
+    if (a.kind === 'swap') return `From ${sides(a)[0]}`;
     if (a.kind === 'sent') return `To ${app.nameOf(a.to)}`;
     return a.from && `From ${app.payerName(a.from)}`;
   };
   const sum = (a) =>
-    a.token
-      ? `${a.kind === 'sent' ? '-' : '+'}${units(a.token.units)} ${a.token.symbol ? tokenName(a.token) : 'tokens'}`
-      : `${a.kind === 'sent' ? '-' : '+'}${noid(a.amount)}`;
+    a.kind === 'swap'
+      ? `${a.status === 'done' ? '+' : '≈ '}${sides(a)[1]}`
+      : a.token
+        ? `${a.kind === 'sent' ? '-' : '+'}${units(a.token.units)} ${a.token.symbol ? tokenName(a.token) : 'tokens'}`
+        : `${a.kind === 'sent' ? '-' : '+'}${noid(a.amount)}`;
 
   const worth = (a) => (a.token ? h('strong', { class: 'num' }, sum(a)) : dollarsFirst(a.amount, sum(a)));
 
@@ -2712,15 +2727,19 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
             date: a.height
               ? `${app.dayText(a.height)}, ${app.timeText(a.height)}`
               : a.at && new Date(a.at).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }),
-            from: a.kind === 'sent' ? (a.address ?? a.from) : a.from,
-            to: a.kind === 'sent' ? a.to : a.address,
-            amount: a.token ? sum(a).slice(1) : a.amount,
+            from: a.kind === 'swap' ? null : a.kind === 'sent' ? (a.address ?? a.from) : a.from,
+            to: a.kind === 'swap' ? null : a.kind === 'sent' ? a.to : a.address,
+            amount: a.kind === 'swap' ? sides(a).join(' → ') : a.token ? sum(a).slice(1) : a.amount,
             fee: a.fee,
             block: a.status === 'done' && a.height,
-            txid: a.txid,
+            txid: a.swap?.block ?? a.txid,
             name: app.nameOf,
             // Until it is known which transaction brought the money, the explorer's list of the address has it.
-            link: a.txid ? known && explorerLink('tx', a.txid) : explorerLink('address', a.address),
+            link: a.swap
+              ? explorerLink(a.swap.block ? 'tx' : 'address', a.swap.block ?? a.address ?? a.from)
+              : a.txid
+                ? known && explorerLink('tx', a.txid)
+                : explorerLink('address', a.address),
           }),
           h(
             'div',

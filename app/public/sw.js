@@ -56,6 +56,7 @@ const FILES = [
     'scan',
     'signer',
     'store',
+    'swap',
     'turns',
     'ui',
     'updates',

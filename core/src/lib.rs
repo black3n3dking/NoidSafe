@@ -26,6 +26,7 @@ pub use parano1d_authorization::MAX_JOB_BYTES as MAX_JOB;
 
 mod password;
 mod token;
+mod trade;
 pub use password::stretch;
 
 type Result<T> = std::result::Result<T, String>;
@@ -69,6 +70,8 @@ enum Request {
     Token { plan: Box<NativeOperationPlan> },
     /// The same, planned here.
     Transfer(Box<token::Transfer>),
+    /// Buys or sells a token, on the DEX or on its launchpad.
+    Trade(Box<trade::Trade>),
     /// An ordinary payment: every coin belongs to `from`.
     Pay { from: String, inputs: Vec<Coin>, outputs: Vec<Output>, fee: String, anchor: String },
     /// A contract call on one coin. `keep_slot` receives what stays (or everything, when closing).
@@ -103,6 +106,7 @@ fn operation(json: &str) -> Result<WalletOperation> {
     Ok(WalletOperation::Spend(match serde_json::from_str(json).map_err(|_| "invalid request")? {
         Request::Token { plan } => return Ok(WalletOperation::Native(*plan)),
         Request::Transfer(t) => return Ok(WalletOperation::Native(t.plan()?)),
+        Request::Trade(t) => return Ok(WalletOperation::Native(t.plan()?)),
         Request::Pay { from, inputs, outputs, fee, anchor: a } => {
             let (from, a, fee) = (owner(&from)?, anchor(&a)?, number(&fee)?);
             if inputs.is_empty() || inputs.len() > 504 || outputs.is_empty() || outputs.len() > TX_OUTPUTS {
@@ -176,10 +180,13 @@ pub fn review(json: &str) -> Result<String> {
 
 /// Read token records after checking them against their own commitments: `{"holdings":[…]}`, `{"items":[…]}` or `{"manifest":…}`.
 /// `{"picture":"<hex>"}` tells the hash that a token's record names its picture by, and `{"balances":[…]}` under which addresses these amounts of tokens would be.
+/// `{"quote":{…}}` tells what a trade would bring right now.
 pub fn inspect(json: &str) -> Result<String> {
     let v: serde_json::Value = serde_json::from_str(json).map_err(|_| "invalid record")?;
     let out = if v["balances"].is_array() {
         token::places(serde_json::from_value(v["balances"].clone()).map_err(|_| "invalid record")?)?.into()
+    } else if v["quote"].is_object() {
+        trade::quote(serde_json::from_value(v["quote"].clone()).map_err(|_| "invalid record")?)?
     } else if let Some(picture) = v["picture"].as_str() {
         media::image_hash(&hex::decode(picture).map_err(|_| "invalid picture")?).into()
     } else if v["items"].is_array() {
