@@ -25,6 +25,11 @@ export function svg(tag, props, ...children) {
   return node;
 }
 
+/** On the last look, if an earlier payment that nobody knows the end of could still arrive as well. */
+export const againNote = (seen) =>
+  seen.again &&
+  h('p', { class: 'notice warn' }, icon('clock'), 'Your earlier payment may still arrive. Then both are paid.');
+
 /** How far somebody is: the ring of our logo, with one arc for each step. */
 export function stepRing(step, of) {
   const gap = 0.36; // of a radian on each side, with room for the round ends

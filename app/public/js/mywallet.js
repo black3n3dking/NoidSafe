@@ -46,6 +46,7 @@ import { NOID, tokenName } from './safe.js';
 import {
   $,
   action,
+  againNote,
   avatar,
   button,
   card,
@@ -2087,6 +2088,7 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
             offline && ['Valid until', clock(seen.until)],
           ]),
           offline && h('p', { class: 'notice' }, icon('clock'), h('span', {}, 'Offline. Sign, then let them scan it.')),
+          againNote(seen),
           h('p', { class: 'hint' }, d.token ? 'Names can be copied. Check the token’s code. No undo.' : 'No undo.'),
           patience,
           problem,

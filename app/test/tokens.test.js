@@ -66,14 +66,16 @@ async function world(t) {
     signer.open(newKey());
     const address = signer.address(0);
     let data = { ...emptyBook(), accounts: [{ index: 0, address, name: 'Account 1' }], known: { [address]: [] } };
+    const place = { way: (ask) => ask() };
     const rpc = walletTransport({
-      gateway: online,
+      gateway: (method, params) => place.way(() => online(method, params), method, params),
       signer,
       prove: remoteProver({ base }),
       unlock: async () => assert.fail('the wallet is open'),
       book: { read: () => structuredClone(data), write: (v) => (data = v) },
     });
-    return { address, signer, rpc, book: () => data };
+    const submit = (payment) => online('submitTxIntent', [payment]);
+    return { address, signer, rpc, place, submit, book: () => data };
   };
 
   const a = await member();
@@ -175,4 +177,52 @@ test('locked or invented tokens and an empty wallet are refused in plain words',
 
   await giveTokens(a.address, '900');
   await assert.rejects(a.rpc('walletPreviewToken', [FARM, '900', b.address]), /not have enough NOID/);
+});
+
+test('a token transfer that broke off can be sent again at once, and arrives once', { skip }, async (t) => {
+  for (const how of ['never sent', 'answer lost', 'kept by the server', 'coin hidden']) {
+    const { chain, explorer, a, member, giveTokens, holds, says } = await world(t);
+    const b = await member();
+    for (const n of [5_000_000, 3_000_000]) chain.give(a.address, n);
+    await giveTokens(a.address, '700');
+    await giveTokens(a.address, '700');
+    says(a.address, '1400');
+    explorer.trades = [{ payouts: [{ asset_id: FARM, owner: a.address, units: '700', unlock_height: 0 }] }];
+
+    let kept = null;
+    let hidden = null;
+    a.place.way = async (ask, method, params) => {
+      if (method === 'submitTxIntent' && !kept) {
+        kept = params[0];
+        if (how === 'answer lost') await ask();
+        if (how === 'coin hidden') hidden = a.book().pending[0].inputs;
+        throw new Error('The network said: temporarily unavailable');
+      }
+      const answer = await ask();
+      return method === 'getSlotsByOwner' && hidden
+        ? answer.filter((c) => !hidden.includes(`${c.slot_index}:${c.creation_id}`))
+        : answer;
+    };
+    const preview = () => a.rpc('walletPreviewToken', [FARM, '700', b.address]);
+    await assert.rejects(a.rpc('walletPayToken', [(await preview()).txid]), /unavailable/, how);
+
+    if (how === 'answer lost') {
+      await assert.rejects(preview(), /on its way after all/, 'it looks, and says so');
+      await chain.mine();
+      await a.rpc('walletGetBalance');
+      assert.equal(await holds(b.address, '700'), 1, how);
+      assert.equal(a.book().pending.length, 0);
+      assert.equal(a.book().news.length, 0, 'said once');
+      continue;
+    }
+
+    const again = await preview(); // no waiting
+    assert.equal(again.again, how === 'coin hidden', how);
+    await a.rpc('walletPayToken', [again.txid]);
+    if (how === 'kept by the server') await a.submit(kept).catch(() => {});
+    await chain.mine();
+    assert.equal(await holds(b.address, '700'), 1, how);
+    await a.rpc('walletGetBalance');
+    if (how !== 'coin hidden') assert.equal(a.book().pending.length, 0, how);
+  }
 });

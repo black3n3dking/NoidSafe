@@ -919,4 +919,16 @@ run('a connection that breaks while paying: the same payment goes out again, and
   const seen = await me.net.previewPay(bob.address, 5 * NOID);
   await assert.rejects(me.net.pay(seen), (e) => e.signed && e.offline && /by itself/.test(e.message));
   assert.equal(tries, 3);
+
+  // It can still pay without internet, with the same coin, so that only one of the two can go through.
+  const first = me.book().pending[0];
+  const offline = await me.net.rpc('walletPreviewOffline', [bob.address, 5 * NOID, null]);
+  assert.equal(offline.again, false);
+  await me.net.rpc('walletSignOffline', [offline.txid]);
+  assert.ok(
+    me
+      .book()
+      .pending.at(-1)
+      .inputs.some((i) => first.inputs.includes(i)),
+  );
 });

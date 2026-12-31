@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.9.7 (31 December 2026)
+
+### Fixed
+
+- A payment or token transfer that broke off can be sent again at once. There is no waiting for hours any more.
+- The app looks first whether the earlier one arrived or is on its way, and says so.
+- If that cannot be known, the last page before sending says that both may be paid, and you decide.
+- Paying without internet works after an attempt that broke off.
+
 ## 2.9.6 (30 December 2026)
 
 ### Changed

@@ -123,7 +123,7 @@ export function walletTransport({
      The network accepts a coin only once. So until a doubtful payment is surely over, every new one from the wallet also spends
      one of its coins, and a new one from a safe must use the same coin. Then only one of them can ever go through.
      If all its coins are gone, but the network knows nothing of it, it is `lost`: perhaps it went through, perhaps another device
-     was faster, or the server hides something. Then nothing is sent until that is certain. */
+     was faster, or the server hides something. Then the person reads that both may be paid, and decides. */
   const held = (s) => new Set(s.pending.filter((p) => !p.doubt).flatMap((p) => p.inputs));
   const over = (p, height) => epoch(height) > epoch(p.height);
   const surelyOver = (p, height) => over(p, height) && now() - (p.at ?? 0) > SURELY_OVER;
@@ -142,11 +142,19 @@ export function walletTransport({
   const open = (s, mine) =>
     s.pending.filter((p) => p.doubt && mine(p) && !s.pending.some((q) => !q.doubt && shares(p, q)));
 
-  const wait = () => {
-    throw new Error(
-      'It is not known yet whether an earlier payment went through. Look again in a few minutes. After three hours at most it is certain, and until then nothing is sent, so that it is not paid twice.',
-    );
-  };
+  /** Doubtful payments that shared no coin with the new one. Nobody has to wait for them, but the person is told before they send. */
+  const besides = (s, mine, inputs) => open(s, mine).some((p) => !p.inputs.some((i) => inputs.includes(i)));
+
+  /** One coin of each doubtful payment, as far as they are still there. */
+  function sharedWith(mine, coins) {
+    const keys = [];
+    for (const p of open(state(), mine)) {
+      if (keys.some((c) => p.inputs.includes(keyOf(c)))) continue;
+      const [key] = coins.filter((c) => p.inputs.includes(keyOf(c))).sort((a, b) => b.amount - a.amount);
+      if (key) keys.push(key);
+    }
+    return keys;
+  }
 
   /** Tell the person once, before they send again, that an attempt that seemed to fail went through. */
   function tell(about) {
@@ -155,6 +163,10 @@ export function walletTransport({
     change((x) => {
       x.news = x.news.filter((n) => n.about !== about);
     });
+    if (news.every((n) => n.waiting))
+      throw new Error(
+        'Your earlier payment is on its way after all. It is confirmed in about a minute. No need to send it again.',
+      );
     throw new Error(
       `${news.some((n) => n.sure) ? 'Your earlier payment went through after all.' : 'An earlier payment may have gone through after all.'} ` +
         'Look at the activity, or ask the person you paid, before you send again.',
@@ -181,7 +193,7 @@ export function walletTransport({
     if (before.near && now() - before.near.at < 3_600_000 && height < before.near.height - 3)
       throw Object.assign(new Error('The server is behind the network. Try again in a minute.'), { offline: true });
     const mine = before.pending.filter((p) => p.from === address);
-    const gone = (p) => !p.call && !p.inputs.some((i) => live.has(i));
+    const gone = (p) => (!p.call || (p.token && p.inputs.length > 0)) && !p.inputs.some((i) => live.has(i));
     const changed = (p) => (p.own ?? []).some((slot) => slots.has(slot));
 
     /** Without change, for example after sending everything, the money at the place it was sent to proves it. */
@@ -191,6 +203,7 @@ export function walletTransport({
       return !!there && num(there.value) === p.amount;
     };
 
+    const waiting = new Set(); // seemed to fail, but the network has it and will put it in a block
     const took = new Map(); // did the network take it, as far as it said
     const outcome = new Map(
       await Promise.all(
@@ -200,7 +213,11 @@ export function walletTransport({
           // Its change in our wallet proves it, even after the node has forgotten old transactions.
           if (gone(p) && (changed(p) || (await landed(p)))) return [p.txid, { status: 'done', height }];
           if (gone(p)) return [p.txid, surelyOver(p, height) ? { status: 'unsure', height } : null];
-          if (p.doubt) return [p.txid, surelyOver(p, height) ? { status: 'over', height } : null];
+          if (p.doubt && surelyOver(p, height)) return [p.txid, { status: 'over', height }];
+          if (p.doubt) {
+            if (await gateway('getMempoolEntry', [p.txid]).catch(() => null)) waiting.add(p.txid);
+            return [p.txid, null];
+          }
           if (over(p, height)) return [p.txid, { status: p.call ? 'unknown' : 'expired', height }];
           if (p.offline && !sent.has(p.txid) && keep?.get(p.txid)) sent.set(p.txid, keep.get(p.txid));
           const due = p.offline || height > p.height + 1;
@@ -271,6 +288,8 @@ export function walletTransport({
         sent.delete(p.txid);
         keep?.drop(p.txid);
         if (r.status === 'done') note(x, p, r.height);
+        if (r.status === 'done')
+          for (const n of x.news) if (n.txid === p.txid) Object.assign(n, { waiting: false, sure: true });
 
         const last =
           ['done', 'unsure'].includes(r.status) || r.beaten || surelyOver(p, height) || (p.call && !p.token && !p.coin);
@@ -281,6 +300,11 @@ export function walletTransport({
         if (!last) p.doubt = true;
         if (r.status !== 'over' && (!p.call || p.token)) write(p, r);
       }
+      for (const p of x.pending)
+        if (waiting.has(p.txid) && p.doubt) {
+          delete p.doubt;
+          x.news.push({ about: p.safe ?? address, waiting: true, txid: p.txid });
+        }
       for (const p of x.pending) if (p.from === address) p.lost = gone(p);
       for (const p of x.pending)
         if (p.offline && took.has(p.txid)) {
@@ -442,11 +466,6 @@ export function walletTransport({
 
   async function previewToken(asset, units, to) {
     const { address } = me();
-    if (state().pending.some((p) => p.doubt && p.token && p.from === address))
-      throw new Error(
-        'Your last token transfer may still arrive. Try again in a few hours, so that it is not sent twice.',
-      );
-
     const request = { action: 'transfer_token', asset_id: asset, units: String(units), recipient: to };
 
     const plan = await gateway('prepareNativeIntent', [address, request]).catch((e) => {
@@ -454,6 +473,8 @@ export function walletTransport({
       throw e;
     });
     if (!plan) return ownTransfer(asset, units, to);
+    await refresh();
+    tell(address);
     if (plan.owner !== address || num(plan.review.fee_micronoid) > FEE_CEILING)
       throw new Error('The network planned something else than you asked for. Nothing was sent.');
 
@@ -482,7 +503,7 @@ export function walletTransport({
       inputs: [],
       own: [],
     });
-    return { txid: d.txid, fee_micronoid: fee };
+    return { txid: d.txid, fee_micronoid: fee, again: besides(state(), (p) => p.token && p.from === address, []) };
   }
 
   /** The picture of a token as a file, or null. It counts only if it is the one its hash names, and only a small one is opened. */
@@ -536,6 +557,8 @@ export function walletTransport({
       gateway('getSlotHintsSalted', [3, salt()]),
     ]);
 
+    tell(address);
+
     const notes = [];
     let sum = 0n;
     for (const n of all.sort((a, b) => (BigInt(b.units) > BigInt(a.units) ? 1 : -1))) {
@@ -552,8 +575,10 @@ export function walletTransport({
       );
 
     const outputs = sum > BigInt(units) ? 3 : 2;
-    const byAmount = [...coins].sort((a, b) => b.amount - a.amount);
-    const { inputs, amount, fee } = await choose([], byAmount, 0, async (count) =>
+    const mine = (p) => p.token && p.from === address;
+    const keys = sharedWith(mine, coins); // so that only one of the two can go through
+    const byAmount = coins.filter((c) => !keys.includes(c)).sort((a, b) => b.amount - a.amount);
+    const { inputs, amount, fee } = await choose(keys, byAmount, 0, async (count) =>
       num((await gateway('estimateFeeDetailed', [notes.length + count, outputs])).fee_micronoid),
     );
     const rest = inputs.reduce((n, c) => n + c.amount, 0) - amount - fee;
@@ -584,7 +609,7 @@ export function walletTransport({
       inputs: inputs.map(keyOf),
       own: rest > 0 ? [num(slots[2])] : [],
     });
-    return { txid, fee_micronoid: fee };
+    return { txid, fee_micronoid: fee, again: besides(state(), mine, inputs.map(keyOf)) };
   }
 
   const sameOutputs = (made, asked) =>
@@ -613,20 +638,16 @@ export function walletTransport({
     ]);
 
     tell(address);
-    if (state().pending.some((p) => p.lost && p.from === address)) wait();
 
-    const keys = [];
-    for (const p of open(state(), (x) => x.from === address && !x.call)) {
-      if (keys.some((c) => p.inputs.includes(keyOf(c)))) continue;
-      const [key] = coins.filter((c) => p.inputs.includes(keyOf(c))).sort((a, b) => b.amount - a.amount);
-      if (key) keys.push(key);
-    }
+    const mine = (p) => p.from === address && !p.call;
+    const keys = sharedWith(mine, coins);
     const others = coins.filter((c) => !keys.includes(c)).sort((a, b) => b.amount - a.amount);
 
     const chosen = await choose(keys, others, amount, async (count, outputs) =>
       num((await gateway('estimateFeeDetailed', [count, outputs])).fee_micronoid),
     );
-    return build(address, to, chosen, { height, anchor, slots });
+    const seen = await build(address, to, chosen, { height, anchor, slots });
+    return { ...seen, again: besides(state(), mine, chosen.inputs.map(keyOf)) };
   }
 
   /** Which coins to spend. `keys` must be among them. `amount` may be 'max'. */
@@ -743,7 +764,7 @@ export function walletTransport({
     const { address } = me(s);
     const purse = s.purse?.[address];
     if (!purse) throw new Error('Connect to the internet once, so that NoidSafe knows your coins.');
-    if (s.pending.some((p) => p.from === address && (p.doubt || p.lost || p.token)))
+    if (s.pending.some((p) => p.from === address && p.token && !p.doubt))
       throw new Error('An earlier payment is not settled yet. Connect to the internet first.');
 
     const known = net ? { ...net, at: now() } : s.near;
@@ -755,13 +776,16 @@ export function walletTransport({
 
     const busy = held(s);
     const coins = purse.coins.filter((c) => !busy.has(keyOf(c)));
-    const chosen = await choose([], coins, amount, async (count) => known.fee + 100 * (count - 1));
+    const mine = (p) => p.from === address && !p.call;
+    const keys = sharedWith(mine, coins);
+    const others = coins.filter((c) => !keys.includes(c));
+    const chosen = await choose(keys, others, amount, async (count) => known.fee + 100 * (count - 1));
     const seen = await build(address, to, chosen, { ...known, height: likely(known) }, { offline: true });
     if (!net)
       change((x) => {
         x.near.slots = x.near.slots.slice(2);
       });
-    return { ...seen, until: until(known) };
+    return { ...seen, until: until(known), again: besides(s, mine, chosen.inputs.map(keyOf)) };
   }
 
   /** A payment that somebody handed over. It is kept, and sent as soon as there is a connection. */
@@ -876,8 +900,8 @@ export function walletTransport({
     throw new Error('The network is busy. Try again in a minute.');
   }
 
-  /** A payment from a safe must not go out next to an earlier one that may still arrive from another part of its money. */
-  async function onlyOnce(safe, coin, place) {
+  /** Is there an earlier payment from this safe that may still arrive, from another part of its money? */
+  async function another(safe, coin, place) {
     const about = (p) => p.safe === safe;
 
     // What a payment left in the safe exists only if that payment went through. This is certain whatever a server says of it: if the
@@ -915,14 +939,7 @@ export function walletTransport({
       });
     }
     tell(safe);
-    if (open(state(), about).some((p) => p.coin !== coin))
-      throw new Error(
-        'An earlier payment from this safe may still go through. Try again in a minute. After three hours at most it is certain, and until then nothing is sent, so that it is not paid twice.',
-      );
-    if (elsewhere().length)
-      throw new Error(
-        'Your last payment from this safe is not confirmed yet. Try again in about a minute, so that it is not paid twice.',
-      );
+    return elsewhere().some((p) => !p.doubt) || open(state(), about).some((p) => p.coin !== coin);
   }
 
   async function previewCall(r) {
@@ -932,7 +949,7 @@ export function walletTransport({
     const safe = r.payout ? safeOf(r.opening_hex) : null;
 
     const here = safe && contractAddress(decodeOpening(r.opening_hex));
-    if (safe) await onlyOnce(safe, coin, `${here}:${num(r.slot_index)}`);
+    const again = !!safe && (await another(safe, coin, `${here}:${num(r.slot_index)}`));
 
     const [tipHeight, anchor, estimate, slots] = await Promise.all([
       tip(),
@@ -987,6 +1004,7 @@ export function walletTransport({
 
     return {
       txid: d.txid,
+      again,
       call_height: height,
       authority: d.authority,
       recovery: height >= r.deadline,

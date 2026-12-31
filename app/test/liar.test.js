@@ -147,7 +147,9 @@ test('a payment the server kept can never be paid a second time', { skip }, asyn
     await assert.rejects(me.net.pay(await me.net.previewPay(bob.address, 90 * NOID)), /unavailable/);
     for (const c of (await chain.verify(chain.height() + 1, kept.payment)).inputs) kept.hidden.add(c.slot);
     await me.net.status();
-    await assert.rejects(me.net.previewPay(bob.address, 90 * NOID), /not known yet/);
+    const seen = await me.net.previewPay(bob.address, 90 * NOID);
+    assert.equal(seen.again, true, 'the person reads that both may be paid, and decides');
+    await assert.rejects(me.net.pay({ ...seen, again: false }), /may still arrive/, 'never without having read it');
     assert.equal(me.book().pending[0].lost, true, 'shown as uncertain, not as sent');
     assert.ok(!me.book().activity.some((a) => a.kind === 'sent'));
     await submit(kept.payment);
@@ -227,16 +229,19 @@ test('a safe is never made to pay twice either', { skip }, async (t) => {
 
   store.save(record);
 
-  const pay = async (amount = 8) => {
+  const review = async (amount = 8) => {
     const view = await readSafe(child.net, store, store.get('node', record.id), chain.height());
     const action = { payout: { address: bob.address, amount: amount * NOID } };
-    return child.net.submit(view.coins[0], action, await child.net.preview(view.coins[0], action));
+    return [view.coins[0], action, await child.net.preview(view.coins[0], action)];
   };
+  const pay = async (amount) => child.net.submit(...(await review(amount)));
 
   const received = async () => (await bob.net.status()).balance;
 
   await assert.rejects(pay(), /unavailable/);
-  await assert.rejects(pay(), /may still go through/, 'not from the other deposit');
+  const [coin, action, seen] = await review();
+  assert.equal(seen.again, true, 'the other deposit could pay a second time, and the person reads it');
+  await assert.rejects(child.net.submit(coin, action, { ...seen, again: false }), /may still arrive/, 'never unseen');
   await nodeTransport({ base })('submitTxIntent', [kept]);
   await chain.mine();
   await assert.rejects(pay(), /went through after all/, 'and the person is told');
@@ -259,7 +264,7 @@ test('a safe is never made to pay twice either', { skip }, async (t) => {
   // Now it says that the payment is on its way, but holds it back and hides the deposit.
   holdBack = true;
   await pay(2);
-  await assert.rejects(pay(2), /not confirmed yet/, 'not from the other deposit');
+  assert.equal((await review(1))[2].again, true);
   await nodeTransport({ base })('submitTxIntent', [kept]);
   await chain.mine();
   assert.equal(await received(), 11 * NOID, 'paid once');
@@ -358,7 +363,7 @@ test('a second try from a deposit that is spent already holds up nothing', { ski
 });
 
 test(
-  'a server that calls a payment done, but keeps it and the next try, cannot make a safe pay twice',
+  'a server that calls a payment done, but keeps it and the next try, cannot make a safe pay twice unseen',
   { skip },
   async (t) => {
     const { chain, base, member } = await world(t);
@@ -382,17 +387,18 @@ test(
         : answer;
     });
     const { store, record } = safeWith(chain, child, bob, [100, 50]);
-    const pay = async (amount) => {
+    const review = async (amount) => {
       const [coin] = (await readSafe(child.net, store, store.get('node', record.id), chain.height())).coins;
       const action = { payout: { address: bob.address, amount: amount * NOID } };
-      return child.net.submit(coin, action, await child.net.preview(coin, action));
+      return [coin, action, await child.net.preview(coin, action)];
     };
+    const pay = async (amount) => child.net.submit(...(await review(amount)));
     await pay(1);
     await child.net.status(); // the server calls it done
     child.book().paid[0].at -= 700_000;
     await assert.rejects(pay(2), /unavailable/);
     await child.net.status();
-    await assert.rejects(pay(2), /may still go through/, 'not from the other deposit');
+    assert.equal((await review(2))[2].again, true, 'the person reads that both may be paid');
     lying = false;
     await nodeTransport({ base })('submitTxIntent', [kept[1].bytes]);
     await chain.mine();
@@ -418,7 +424,9 @@ test('an unfinished payment from one deposit of a safe does not hold up the next
   const [large, small] = (await look()).coins;
   assert.equal(small.amount, 50 * NOID);
   await assert.rejects(pay(small, 8), /offline/);
-  await assert.rejects(pay(large, 2), /may still go through/, 'another deposit could pay a second time');
+  const other = { payout: { address: bob.address, amount: 2 * NOID } };
+  assert.equal((await child.net.preview(large, other)).again, true, 'another deposit could pay a second time');
+  assert.equal((await child.net.preview(small, other)).again, false, 'the same one cannot');
 
   fail = false;
   const { coins } = await look();
@@ -451,9 +459,9 @@ test('a lost answer never leads to false payments, or blocks the next one', { sk
 
     for (const n of [50, 40, 30]) chain.give(me.address, n * NOID);
     await assert.rejects(pay(5), /offline/);
-    await assert.rejects(pay(second));
+    if (second === 60) await chain.mine(); // it is in a block before anybody looks again
+    await assert.rejects(pay(second), second === 60 ? /went through after all/ : /on its way after all/, 'said once');
     await chain.mine();
-    await assert.rejects(pay(1), /went through after all/, 'said once');
     await pay(1);
     await chain.mine();
     await me.net.status();
@@ -470,7 +478,7 @@ test('a lost answer never leads to false payments, or blocks the next one', { sk
 });
 
 test(
-  'nothing is sent while a payment may have gone through, and none is shown as sent without proof',
+  'the person is told while a payment may have gone through, and none is shown as sent without proof',
   { skip },
   async (t) => {
     const { chain, base, clock, member } = await world(t);
@@ -492,7 +500,7 @@ test(
     for (let i = 0; i < 2; i++) chain.give(me.address, 50 * NOID);
     const pay = async () => me.net.pay(await me.net.previewPay(bob.address, 30 * NOID));
     await assert.rejects(pay(), /unavailable/);
-    for (let i = 0; i < 2; i++) await assert.rejects(pay(), /not known yet/);
+    assert.equal((await me.net.previewPay(bob.address, 30 * NOID)).again, true);
     await nodeTransport({ base })('submitTxIntent', [kept]);
     await chain.mine();
     assert.equal((await bob.net.status()).balance, 30 * NOID, 'paid once');

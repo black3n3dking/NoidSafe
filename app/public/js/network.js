@@ -252,6 +252,8 @@ function safeNumber(n) {
   return n;
 }
 
+const AGAIN = 'An earlier payment may still arrive. Go back and review once more.';
+
 export class Network {
   /** `checkHeight` refuses a block number that does not fit the clock. See clock.js. */
   constructor(rpc, { checkHeight = async () => {} } = {}) {
@@ -387,6 +389,7 @@ export class Network {
       asked: amount,
       fee: safeNumber(p.fee_micronoid),
       amount: safeNumber(p.amount_micronoid),
+      again: !!p.again,
     };
   }
 
@@ -397,6 +400,7 @@ export class Network {
     const moved = Math.abs(now.amount - seen.amount); // only “everything” may move, and only by what the fee did
     if (now.fee > seen.fee + FEE_MOVES || moved > (seen.asked === 'max' ? FEE_MOVES : 0))
       throw new Error('The details changed while you were reviewing. Please check them again.');
+    if (now.again && !seen.again) throw new Error(AGAIN);
     return this.rpc('walletPay', [now.txid]);
   }
 
@@ -458,7 +462,7 @@ export class Network {
     const resetsAt = local.successor && request.reset ? Number(local.successor.state[1]) : null;
     if (resetsAt > Math.max(height + request.reset?.period + DAY_BLOCKS, request.reset?.at))
       throw new Error('The next reset would be too far away. Nothing was sent.');
-    return { request, txid: p.txid, height, fee, resetsAt, ...local };
+    return { request, txid: p.txid, again: !!p.again, height, fee, resetsAt, ...local };
   }
 
   /** What only the wallet on this device knows of a safe: the deposits that an unfinished payment used, and the payments that went through. */
@@ -496,6 +500,8 @@ export class Network {
       e.changed = true;
       throw e;
     }
+
+    if (now.again && !reviewed.again) throw new Error(AGAIN);
 
     const r = await this.rpc('walletCallObject', [
       {
