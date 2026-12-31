@@ -212,7 +212,7 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
 
   const look = () => !document.hidden && !loggedOut() && lists.sync();
   setTimeout(look, 500);
-  setInterval(look, 60_000);
+  setInterval(look, 5 * 60_000); // and whenever somebody comes back to the app
   addEventListener('online', look);
   document.addEventListener('visibilitychange', look);
   /* Locks after some quiet minutes, ten unless the owner chose otherwise. Timers stand still while a computer sleeps or an app is in
@@ -370,7 +370,9 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
         ),
       );
       d.onclose = () => {
-        if (!done) no(Object.assign(new Error('Cancelled. Nothing was sent.'), { quiet: true }));
+        if (done) return;
+        if (touch) passkey.cancel();
+        no(Object.assign(new Error('Cancelled. Nothing was sent.'), { quiet: true }));
       };
       d.showModal();
       if (touch) go.click();
@@ -1822,7 +1824,7 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
   };
 
   /** Reads an address with the camera and hands it to `use`. */
-  const scanAddress = (use) =>
+  const scanAddress = (use, back = null) =>
     scan(
       (text) => {
         const found = readRequest(text);
@@ -1831,7 +1833,7 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
         use(found.address);
       },
       takePayment,
-      null,
+      back,
       false,
     );
 
@@ -2105,7 +2107,7 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
               return;
             }
             closeDialog();
-            toast(app.demo() ? 'Sent.' : 'Sent. It is confirmed in about a minute.');
+            toast(app.demo() ? 'Sent.' : 'Sent. It is confirmed in about a minute.', app.addContact(d.to) || null);
             await app.route();
           },
           { kind: 'primary', problem, busy: offline ? 'Signing…' : 'Sending…' },
@@ -2251,6 +2253,7 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
   };
   const swap = swapping({
     app,
+    store,
     tokenIcon,
     held: tokensOf,
     loadHeld: loadTokens,
@@ -2544,7 +2547,7 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
 
   /* Blocks come every half a minute on average, and now and then after three. */
   const SLOW = 'Taking longer than usual. Still on its way.';
-  const slow = (p) => Date.now() - (p.takenAt ?? p.at ?? Date.now()) > 4 * 60_000;
+  const slow = (p) => Date.now() - (p.takenAt ?? p.at ?? Date.now()) > (p.swap ? 1.5 : 4) * 60_000; // a swap ends sooner
 
   /** A payment that was signed without internet, and that the network does not have yet. */
   const signedText = (p) => {
@@ -2563,6 +2566,7 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
   const textOf = (a) => {
     if (a.status === 'signed') return signedText(a);
     if (a.status === 'waiting') return app.offline() ? 'Not confirmed. Go online.' : 'Sending…';
+    if (a.status === 'confirming' && a.swap && slow(a)) return 'Waiting for the price. Ends in a few minutes.';
     if (a.status === 'confirming' && slow(a)) return 'Taking longer than usual';
     if (a.kind === 'swap' && a.status === 'expired') return 'Price moved. Not swapped.';
     if (a.kind === 'swap' && a.status === 'unsure') return 'Unclear. Check your balance.';
@@ -2754,6 +2758,7 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
             'div',
             { class: 'buttons' },
             a.status === 'signed' && button('Show payment code', () => giveDialog(a)),
+            a.kind !== 'swap' && app.addContact(a.kind === 'sent' ? a.to : a.from),
             (a.status === 'later' || (a.status === 'expired' && !a.token)) &&
               button('Send now', () => sendAgain(a), 'primary'),
             a.status === 'later' &&

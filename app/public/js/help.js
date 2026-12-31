@@ -107,7 +107,7 @@ const TOPICS = [
       ],
       [
         'How do I swap?',
-        'Open Swap, choose two tokens and an amount. You always see the least you get. Below that, nothing is swapped.',
+        'Open Swap, choose two tokens and an amount. You always see the least you get. Below that, nothing is swapped. Max slippage is how much worse than the price of this moment it may get.',
       ],
       ['Is an offline payment safe to accept?', 'Only once confirmed. Until then it can be spent elsewhere.'],
     ],

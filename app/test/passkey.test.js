@@ -4,7 +4,7 @@ import { hkdfSync } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { toHexKey, toWords, readBackup } from '../public/js/keys.js';
-import { passkeys } from '../public/js/passkey.js';
+import { browserPasskeys, passkeys } from '../public/js/passkey.js';
 
 const secret = () => new Uint8Array(32).fill(7);
 const error = (name) => Object.assign(new Error(name), { name });
@@ -143,4 +143,35 @@ test('the website lists both Android apps, so that they may use its passkeys', (
     assert.ok(relation.includes('delegate_permission/common.get_login_creds'));
     assert.match(target.sha256_cert_fingerprints.join(), /^([0-9A-F]{2}:){31}[0-9A-F]{2}$/);
   }
+});
+
+test('a question that nobody answered does not block the next one', async (t) => {
+  let asked = 0;
+  let busy = false;
+  const was = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  t.after(() => Object.defineProperty(globalThis, 'navigator', was));
+  // Like a browser: one at a time, and the first one is never answered.
+  const get = ({ signal }) =>
+    new Promise((yes, no) => {
+      if (busy) return no(new DOMException('A request is already pending.', 'OperationError'));
+      busy = true;
+      signal.addEventListener('abort', () => {
+        busy = false;
+        no(new DOMException('Taken back.', 'AbortError'));
+      });
+      if (++asked > 1) {
+        busy = false;
+        yes({ rawId: new Uint8Array(4).buffer, response: {}, getClientExtensionResults: () => ({}) });
+      }
+    });
+  Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { credentials: { get } } });
+  const d = browserPasskeys({ hostname: 'app.noidsafe.com' });
+  const ask = () =>
+    d.get({ challenge: 'AAAA', allowCredentials: [], extensions: { prf: { eval: { first: 'AAAA' } } } });
+  const first = assert.rejects(ask(), { name: 'AbortError' });
+  await new Promise((r) => setTimeout(r));
+  await d.cancel();
+  await first;
+  assert.ok((await ask()).id);
+  assert.equal(asked, 2);
 });

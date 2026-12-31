@@ -3,6 +3,7 @@ import { keepTrying } from './again.js';
 import { choose } from './picker.js';
 import { stayAwake } from './platform.js';
 import { NOID, tokenName } from './safe.js';
+import { leastOf } from './wallet.js';
 import {
   action,
   againNote,
@@ -29,9 +30,15 @@ import {
   usdText,
 } from './ui.js';
 
+const OURS = 'cec13a18cbd63889a1b6f34732eefdd0ae80706479fe23e6cd7f72bc3477d384'; // NOIDSAFE, chosen until somebody picks another token
 const FRESH = 15_000; // milliseconds between two looks at the prices, while somebody types
+const LIMITS = [1, 3, 5, 10]; // percent that the price may get worse, at most
 const LARGE = 0.05; // a swap that moves the price this much gets a warning
 const FEE_ROOM = 20_000; // a network fee, with some to spare
+const brief = (n) =>
+  new Intl.NumberFormat('en', { notation: 'compact', maximumSignificantDigits: 3 }).format(
+    Math.max(1, Math.round(n / 1e6)),
+  );
 const percent = (n) => (n < 0.0001 ? 'under 0.01%' : `${(n * 100).toFixed(n < 0.01 ? 2 : 1)}%`);
 
 /** The code of a token, from a QR code or a link of the block explorer. */
@@ -39,17 +46,21 @@ export const readToken = (text) =>
   /^(?:https:\/\/noidexplorer\.org\/token\/)?([0-9a-f]{64})\/?$/.exec(text.trim())?.[1] ?? null;
 
 /** `held` lists the tokens of the account in use, and `ended` tells how a swap ended, or nothing while it is on its way. */
-export function swapping({ app, held, loadHeld, tokenIcon, ended, open }) {
+export function swapping({ app, store, held, loadHeld, tokenIcon, ended, open }) {
   const rpc = (...a) => app.net().rpc(...a);
-  let known = []; // every token that can be swapped, the busiest first
+  let known = []; // every token that can be swapped, those traded most in the last month first
 
   /** Two empty strings stand for NOID. `amount` is filled in after a swap that got only half way. */
   function swap({ pay = '', get = null, amount = 0 } = {}) {
     const problem = problemLine();
     const { active } = app.status();
     let max = false;
+    const kept = Number(store.read('swapLimit', 1));
+    let limit = LIMITS.includes(kept) ? kept : 1;
+    const tooMuch = (impact) => `Price impact ${percent(impact)}, max ${limit}%. Try less.`;
 
     const market = (asset) => known.find((t) => t.asset === asset);
+    const usual = () => (market(OURS) ?? known[0])?.asset ?? '';
     const mine = (asset) => BigInt(held(active).find((t) => t.asset === asset)?.units ?? 0);
     const name = (asset) => (asset ? tokenName(market(asset) ?? { asset }) : 'NOID');
     const much = (asset, n) => `${asset ? units(n) : money(Number(n), 6)} ${name(asset)}`;
@@ -66,11 +77,15 @@ export function swapping({ app, held, loadHeld, tokenIcon, ended, open }) {
     /** From one token to another there is NOID in between. */
     const steps = () => [pay && { asset: pay, buy: false }, get && { asset: get, buy: true }].filter(Boolean);
 
+    /** Our own token says the same as every other one, in calm colours. */
+    const ours = () => pay === OURS || get === OURS;
+
     let turn = 0;
     async function draw() {
       const now = ++turn;
       const gross = typed();
       note.textContent = worth.textContent = '';
+      onward.disabled = false;
       if (!gross) return (result.textContent = '0');
       if (!pay) worth.textContent = usdText(Number(gross));
       let n = String(gross);
@@ -88,7 +103,12 @@ export function swapping({ app, held, loadHeld, tokenIcon, ended, open }) {
       }
       if (now !== turn) return;
       result.textContent = get ? units(n) : money(Number(n), 6);
-      const large = impact > LARGE && `Moves the price by ${percent(impact)}. Try less.`;
+      const over = impact > limit / 100;
+      note.classList.toggle('bad', over && !ours());
+      onward.disabled = over;
+      const large = over
+        ? tooMuch(impact)
+        : impact > LARGE && `Price impact ${percent(impact)}. Less gets a better price.`;
       const young = steps().some((s) => market(s.asset).market.kind === 'curve') && 'Launchpad token: new and risky.';
       note.textContent = [large, young].filter(Boolean).join(' ');
     }
@@ -98,10 +118,11 @@ export function swapping({ app, held, loadHeld, tokenIcon, ended, open }) {
       const t = market(asset);
       const own = mine(asset);
       const place = t.market.kind === 'curve' && 'Launchpad';
+      const month = t.month === 0 ? 'No trades in 30 days' : t.month > 0 && `${brief(t.month)} NOID in 30 days`;
       return {
         value: asset,
         label: name(asset),
-        note: [own > 0n && units(own), place, short(asset)].filter(Boolean).join(' · '), // names can be copied
+        note: [own > 0n && units(own), place, own === 0n && month, short(asset)].filter(Boolean).join(' · '), // names can be copied
         words: asset,
         picture: (size) => tokenIcon(t, size),
       };
@@ -127,7 +148,7 @@ export function swapping({ app, held, loadHeld, tokenIcon, ended, open }) {
       problem.textContent = '';
       [pay, get] = [nextPay, nextGet];
       if (pay && !mine(pay)) pay = '';
-      if (pay === get) get = pay ? '' : known[0].asset;
+      if (pay === get) get = pay ? '' : usual();
       drawSides();
     }
 
@@ -137,6 +158,19 @@ export function swapping({ app, held, loadHeld, tokenIcon, ended, open }) {
       draw();
     });
 
+    const limits = choose(
+      LIMITS.map((n) => [n, `${n}%`]),
+      limit,
+      (n) => {
+        limit = Number(n);
+        store.write('swapLimit', limit);
+        problem.textContent = '';
+        draw();
+      },
+    );
+    limits.setAttribute('aria-label', 'Max slippage');
+
+    const onward = action('Next', next, { kind: 'primary', problem, busy: 'Checking…' });
     const first = () =>
       openDialog(
         'Swap',
@@ -162,10 +196,11 @@ export function swapping({ app, held, loadHeld, tokenIcon, ended, open }) {
             iconButton('swap', 'Turn around', () => sides(get, pay)),
           ),
           h('div', { class: 'field' }, 'You get', h('span', { class: 'suffix' }, result, to), note),
+          h('div', { class: 'title-row' }, h('span', { class: 'hint' }, 'Max slippage'), limits),
           problem,
         ],
         button('Cancel', closeDialog),
-        action('Next', next, { kind: 'primary', problem, busy: 'Checking…' }),
+        onward,
       );
 
     async function next() {
@@ -173,18 +208,30 @@ export function swapping({ app, held, loadHeld, tokenIcon, ended, open }) {
       if (!gross) throw new Error('Enter an amount, for example 6 or 6.5.');
       if (pay && gross > mine(pay)) throw new Error(`You have ${much(pay, mine(pay))}.`);
       const [one, two] = steps();
+      // The whole way first, so that nobody signs half of a swap that is over the limit.
+      let through = String(gross);
+      let whole = 0;
+      for (const s of max ? [] : steps()) {
+        const q = await rpc('walletQuote', [market(s.asset).market, s.buy, through]);
+        through = q.output;
+        whole = 1 - (1 - whole) * (1 - q.impact);
+      }
+      if (whole > limit / 100) throw new Error(tooMuch(whole));
       const seen = await rpc('walletPreviewSwap', [
         one.asset,
         one.buy,
         max ? 'max' : pay ? String(gross) : Number(gross),
+        null,
+        limit / 100,
       ]);
       const plan = { seen, two, output: seen.output, minimum: seen.minimum, impact: seen.impact };
       if (two) {
         const at = (n) => rpc('walletQuote', [market(two.asset).market, true, n]);
         const [usual, worst] = [await at(seen.output), await at(seen.minimum)];
         plan.output = usual.output;
-        plan.minimum = String((BigInt(worst.output) * 98n) / 100n || 1n);
         plan.impact = 1 - (1 - seen.impact) * (1 - usual.impact);
+        if (plan.impact > limit / 100) throw new Error(tooMuch(plan.impact));
+        plan.minimum = leastOf(usual.output, worst.output, plan.impact, limit / 100);
       }
       await review(plan);
     }
@@ -205,20 +252,20 @@ export function swapping({ app, held, loadHeld, tokenIcon, ended, open }) {
             ['You get at least', h('strong', {}, much(get, minimum))],
             ['Network fee', `up to ${noid(seen.fee_micronoid * (two ? 2 : 1), 6)}`],
             pools > 0 && ['Pool fee', pools > 1 ? '0.3% twice' : '0.3%'],
-            ['Price impact', percent(impact)],
+            ['Price impact', `${percent(impact)} (max ${limit}%)`],
             [name(code), h('span', { class: 'mono' }, short(code), copyButton(code, 'Copy token'))],
           ]),
           impact > LARGE &&
             h(
               'p',
-              { class: 'notice warn' },
+              { class: ours() ? 'notice' : 'notice warn' },
               icon('help'),
-              `Moves the price by ${percent(impact)}. Less gets a better price.`,
+              `Price impact ${percent(impact)}. Less gets a better price.`,
             ),
           young && h('p', { class: 'notice warn' }, icon('help'), 'Launchpad token: new and risky.'),
           two &&
             h('p', { class: 'notice' }, icon('clock'), 'Two swaps in a row. Keep the app open for about 2 minutes.'),
-          againNote(seen),
+          againNote(seen, 'Your earlier swap may still happen. Then both are done.'),
           h('p', { class: 'hint' }, 'If the price moves too far, nothing is swapped. Names can be copied. No undo.'),
           problem,
         ],
@@ -262,6 +309,7 @@ export function swapping({ app, held, loadHeld, tokenIcon, ended, open }) {
           if (!same()) return;
           if (!ended(txid)) await rpc('walletGetBalance').catch(() => {});
         }
+        if (got.status === 'unsure') throw new Error('The first swap is unclear. Check your balance before you go on.');
         if (got.status !== 'done') throw new Error('The price moved. Nothing was swapped.');
         step.textContent = 'Step 2 of 2';
         const { spendable_micronoid: free } = await keepTrying(() => rpc('walletGetBalance'), { here: same });
@@ -275,9 +323,10 @@ export function swapping({ app, held, loadHeld, tokenIcon, ended, open }) {
         if (body.isConnected) closeDialog();
         toast('Swapping. Done in about a minute.');
       } catch (e) {
-        if (e.quiet) return;
+        if (!same()) return;
         const half = got?.status === 'done';
-        const text = half ? `You have ${noid(Number(got.swap.output), 6)} now. ${explain(e)}` : explain(e);
+        const why = e.quiet ? 'The second swap was not made.' : explain(e); // quiet: somebody did not want to unlock
+        const text = half ? `You have ${noid(Number(got.swap.output), 6)} now. ${why}` : why;
         if (!body.isConnected) toast(text);
         else
           openDialog(
@@ -298,7 +347,7 @@ export function swapping({ app, held, loadHeld, tokenIcon, ended, open }) {
       if (list.length) known = list;
     };
     const show = () => {
-      if (get === null) get = pay ? '' : (known[0]?.asset ?? '');
+      if (get === null) get = pay ? '' : usual();
       for (const asset of [pay, get]) if (asset && !market(asset)) throw new Error('This token cannot be swapped.');
       sides(pay, get);
       if (amount) value.value = money(amount).replace(/,/g, '');

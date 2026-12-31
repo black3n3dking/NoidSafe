@@ -26,9 +26,8 @@ export function svg(tag, props, ...children) {
 }
 
 /** On the last look, if an earlier payment that nobody knows the end of could still arrive as well. */
-export const againNote = (seen) =>
-  seen.again &&
-  h('p', { class: 'notice warn' }, icon('clock'), 'Your earlier payment may still arrive. Then both are paid.');
+export const againNote = (seen, words = 'Your earlier payment may still arrive. Then both are paid.') =>
+  seen.again && h('p', { class: 'notice warn' }, icon('clock'), words);
 
 /** How far somebody is: the ring of our logo, with one arc for each step. */
 export function stepRing(step, of) {
@@ -364,10 +363,11 @@ export function span(blocks) {
 export const short = (a) => `${a.slice(0, 7)}…${a.slice(-5)}`;
 export const explain = (e) => e?.message || 'Something went wrong.';
 
-export function toast(message) {
-  $('toast').replaceChildren(h('p', {}, message));
+/** `more` is a button beside the message, which then stays a little longer. */
+export function toast(message, more = null) {
+  $('toast').replaceChildren(h('p', {}, message, more));
   clearTimeout(toast.timer);
-  toast.timer = setTimeout(() => $('toast').replaceChildren(), 4000);
+  toast.timer = setTimeout(() => $('toast').replaceChildren(), more ? 10_000 : 4000);
 }
 
 /** A button that runs once at a time and reports any problem. Without network it waits and goes on by itself, unless its window is closed. */

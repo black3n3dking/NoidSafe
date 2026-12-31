@@ -2104,11 +2104,18 @@ dialog footer {
   max-width: calc(100vw - 2rem);
 }
 #toast p {
+  display: flex;
+  align-items: center;
+  gap: 0.875rem;
   background: var(--card);
   border: 1px solid var(--line);
   font-weight: 600;
   padding: 0.75rem 1.125rem;
   border-radius: 0.75rem;
+}
+
+#toast button {
+  flex: none;
 }
 
 @media (max-width: 1080px) {

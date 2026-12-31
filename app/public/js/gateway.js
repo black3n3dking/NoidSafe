@@ -7,6 +7,7 @@ import { believable } from './clock.js';
 // Visitors who ask the same thing at the same moment share one answer. "tip" answers may also be reused for a second.
 const TIP = new Set(['getContractProtocol', 'getEpochAnchor', 'estimateFeeDetailed']);
 
+const DAY = 2880; // blocks
 const READS = new Set([
   ...TIP,
   'getNativeHoldings',
@@ -55,6 +56,10 @@ const BURST = 20; // questions that one node takes in a moment, and then so many
 const EACH_SECOND = 8;
 const TIRED = 3_000; // a node that has refused is left alone for so long
 const WAITING = 25_000; // for a turn, before the person hears that the network is busy
+
+/** Cloudflare keeps a good answer for so many seconds, for all visitors nearby. Everybody else ignores this. */
+const keep = (seconds) => ({ cf: { cacheEverything: true, cacheTtlByStatus: { '200-299': seconds, '300-599': -1 } } });
+const SAME = 3000; // how long the Worker gives everybody the same height of the chain
 
 const MOST = 8 << 20; // bytes of one answer
 const MOST_PICTURE = 400_000;
@@ -273,7 +278,11 @@ export function createGateway({
       if (names.size > 5000) names.clear();
       names.set(
         hash,
-        fetcher(`${MEDIA}/metadata/${hash}.json`, { signal: AbortSignal.timeout(8000), redirect: 'manual' })
+        fetcher(`${MEDIA}/metadata/${hash}.json`, {
+          ...keep(86_400),
+          signal: AbortSignal.timeout(8000),
+          redirect: 'manual',
+        })
           .then(async (r) => {
             const t = r.ok ? await r.text() : '';
             return t.length < 20_000 ? JSON.parse(t || 'null') : null;
@@ -327,7 +336,7 @@ export function createGateway({
     const part = (offset) => look(`${path}/${name}?limit=100&offset=${offset}`);
     const first = await part(0);
     const more = [];
-    for (let at = 100; at < Math.min(first.total ?? 0, 800); at += 100) more.push(part(at).then((x) => x[name]));
+    for (let at = 100; at < Math.min(first.total ?? 0, 2000); at += 100) more.push(part(at).then((x) => x[name]));
     return [...first[name], ...(await Promise.all(more)).flat()];
   }
 
@@ -389,13 +398,62 @@ export function createGateway({
     };
   }
 
-  /** Every token that can be traded, the busiest first, from the block explorer. */
+  /** How much NOID was traded for each token in the last 30 days, and on how many of them. The explorer only knows it since the
+   *  launch, which would keep a token at the top that nobody trades any more. Worked out once an hour, with few questions: what
+   *  was traded in a month is never more than since the launch, so the end of the list needs no look. */
+  async function months(assets) {
+    const now = Math.max(...assets.map((a) => a.market?.height ?? 0));
+    const from = now - 30 * DAY;
+    const all = assets.slice(0, 30).map((a) => ({ id: a.asset_id, noid: 0, days: new Set(), at: 0, seen: now }));
+    let left = 42; // Cloudflare allows 50 questions for one answer
+    const turn = async (t) => {
+      const { trades } = await look(`/native/asset/${t.id}/trades?limit=100&offset=${t.at}`, 1800);
+      for (const x of trades) {
+        const n = Number(x.side === 'buy' ? x.spent_input_units : x.output_units);
+        if (!(x.height > from) || !Number.isSafeInteger(n) || n < 0) continue;
+        t.noid += n;
+        t.days.add(Math.floor((now - x.height) / DAY));
+      }
+      t.at += 100;
+      t.seen = trades.at(-1)?.height ?? from;
+      t.over = trades.length < 100 || !(t.seen > from);
+    };
+    // One look at each, then the busy ones again for as long as there are questions left.
+    for (let queue = all; queue.length && left > 0; queue = all.filter((t) => !t.over)) {
+      const next = queue.slice(0, left);
+      left -= next.length;
+      await Promise.all(
+        [1, 2, 3, 4].map(async () => {
+          for (let t; (t = next.shift());) await turn(t);
+        }),
+      );
+    }
+    // Whoever is too busy to be counted to the end is taken to go on like that.
+    const share = (t) => (t.over ? 1 : (30 * DAY) / Math.max(1, now - t.seen));
+    return Object.fromEntries(
+      all.map((t) => [t.id, { noid: Math.round(t.noid * share(t)), days: Math.min(30, t.days.size * share(t)) }]),
+    );
+  }
+
+  /** Every token that can be traded, from the block explorer. First come those that were traded much, and on many days, in the last
+   *  month, so that one busy day does not bring a new token to the top. */
   async function tokenMarkets() {
     if (!explorer) return { error: 'Swaps are not available here. See Settings, Network.', code: 'unsupported' };
     if (Date.now() - (memory.markets?.at ?? 0) < 10_000) return { result: memory.markets.list };
     try {
-      const { assets } = await look('/native/assets?kind=token&sort=volume&limit=100');
-      const list = assets.map(marketOf).filter(Boolean);
+      const { assets } = await look('/native/assets?kind=token&sort=volume&limit=100', 10);
+      if (Date.now() - (memory.months?.at ?? 0) > 3_600_000 && Date.now() - (memory.monthsTried ?? 0) > 60_000) {
+        memory.monthsTried = Date.now();
+        const found = await months(assets).catch(() => null);
+        if (found) memory.months = { at: Date.now(), found };
+      }
+      const month = (t) => memory.months?.found[t.asset];
+      const worth = (t) => (month(t) ? month(t).noid * month(t).days : -1);
+      const list = assets
+        .map(marketOf)
+        .filter(Boolean)
+        .map((t) => ({ ...t, month: month(t)?.noid ?? null }))
+        .sort((a, b) => worth(b) - worth(a));
       memory.markets = { at: Date.now(), list };
       return { result: list };
     } catch {
@@ -409,19 +467,24 @@ export function createGateway({
     if (!TXID.test(asset)) return { error: 'Bad request.' };
     if (!explorer) return { error: 'Swaps are not available here. See Settings, Network.', code: 'unsupported' };
     try {
-      return { result: marketOf(await look(`/native/asset/${asset}`)) };
+      return { result: marketOf(await look(`/native/asset/${asset}`, 3)) };
     } catch {
       return { error: 'The prices cannot be reached right now.', code: 'busy' };
     }
   }
 
   /** How a trade ended. Nodes do not say it, because a block settles many trades in one transaction of its own. */
-  async function tradeResult([asset, id]) {
-    if (!TXID.test(asset) || !TXID.test(id)) return { error: 'Bad request.' };
+  async function tradeResult([asset, id, since]) {
+    if (!TXID.test(asset) || !TXID.test(id) || !Number.isSafeInteger(since)) return { error: 'Bad request.' };
     if (!explorer) return { result: null };
     try {
-      const { trades } = await look(`/native/asset/${asset}/trades?limit=100`);
-      const t = trades.find((x) => x.authorization_id === id);
+      let t = null;
+      // The newest first, and no further back than when it was signed.
+      for (let at = 0; !t && at < 1000; at += 100) {
+        const { trades } = await look(`/native/asset/${asset}/trades?limit=100&offset=${at}`, 3);
+        t = trades.find((x) => x.authorization_id === id);
+        if (trades.length < 100 || trades.at(-1).height < since) break;
+      }
       return {
         result: t
           ? {
@@ -443,6 +506,7 @@ export function createGateway({
     if (!TXID.test(hash)) return { error: 'Bad request.' };
     try {
       const r = await fetcher(`${MEDIA}/images/${hash}.png`, {
+        ...keep(30 * 86_400), // its name is its content
         signal: AbortSignal.timeout(8000),
         redirect: 'manual',
       });
@@ -456,8 +520,12 @@ export function createGateway({
     }
   }
 
-  async function look(path) {
-    const r = await fetcher(`${explorer}${path}`, { signal: AbortSignal.timeout(8000), redirect: 'manual' });
+  async function look(path, seconds = 0) {
+    const r = await fetcher(`${explorer}${path}`, {
+      signal: AbortSignal.timeout(8000),
+      redirect: 'manual',
+      ...(seconds && keep(seconds)),
+    });
     return JSON.parse(r.ok ? await limited(r) : '');
   }
 
@@ -530,7 +598,16 @@ export function createGateway({
     const safe = c.method === 'walletWatchObject' && key;
     if (safe && !watched.has(safe) && !watches(who))
       return { error: 'Too many safes were opened at once. Try again in a few minutes.' };
+    const said = !shared && TIP.has(c.method) && (memory.said ??= new Map());
+    const last = said && said.get(key);
+    if (last && Date.now() - last.at < SAME) return last.answer;
     const answer = c.method === 'submitTxIntent' ? submit(c.params) : relay(c.method, c.params);
+    if (said)
+      answer.then((a) => {
+        if (a.error) return;
+        if (said.size > 500) said.clear();
+        said.set(key, { at: Date.now(), answer: a });
+      });
     if (safe && shared)
       answer.then((a) => {
         if (a.error) return;

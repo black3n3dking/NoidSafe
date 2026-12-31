@@ -58,6 +58,26 @@ async function abilities(at) {
   return can['extension:prf'] ? can : null;
 }
 
+/** A browser answers one question at a time. One that nobody answered would block the next, so it is taken back first. */
+let open = null;
+async function alone(start) {
+  await takeBack();
+  const stop = new AbortController();
+  const answer = start(stop.signal);
+  const mine = { stop, over: answer.catch(() => {}) };
+  open = mine;
+  try {
+    return await answer;
+  } finally {
+    if (open === mine) open = null;
+  }
+}
+async function takeBack() {
+  const old = open;
+  old?.stop.abort();
+  await Promise.race([old?.over, new Promise((r) => setTimeout(r, 1000))]); // should a browser not listen
+}
+
 /** The browser's own passkeys. The Android app has the same two questions, with the same names, in Passkeys.java. */
 export const browserPasskeys = (at = globalThis.location) => ({
   home: at?.hostname === 'noidsafe.com' || at?.hostname.endsWith('.noidsafe.com') ? HOME : at?.hostname,
@@ -80,33 +100,42 @@ export const browserPasskeys = (at = globalThis.location) => ({
   },
 
   async create(o) {
-    const made = await navigator.credentials.create({
-      publicKey: {
-        ...o,
-        challenge: un64(o.challenge),
-        user: { ...o.user, id: un64(o.user.id) },
-        extensions: { prf: { eval: { first: un64(o.extensions.prf.eval.first) } } },
-      },
-    });
+    const made = await alone((signal) =>
+      navigator.credentials.create({
+        signal,
+        publicKey: {
+          ...o,
+          challenge: un64(o.challenge),
+          user: { ...o.user, id: un64(o.user.id) },
+          extensions: { prf: { eval: { first: un64(o.extensions.prf.eval.first) } } },
+        },
+      }),
+    );
     const prf = made.getClientExtensionResults().prf;
     return { id: url64(made.rawId), enabled: prf?.enabled, secret: prf?.results?.first };
   },
 
   async get(o) {
-    const answer = await navigator.credentials.get({
-      publicKey: {
-        ...o,
-        challenge: un64(o.challenge),
-        allowCredentials: o.allowCredentials.map((c) => ({ ...c, id: un64(c.id) })),
-        extensions: { prf: { eval: { first: un64(o.extensions.prf.eval.first) } } },
-      },
-    });
+    const answer = await alone((signal) =>
+      navigator.credentials.get({
+        signal,
+        publicKey: {
+          ...o,
+          challenge: un64(o.challenge),
+          allowCredentials: o.allowCredentials.map((c) => ({ ...c, id: un64(c.id) })),
+          extensions: { prf: { eval: { first: un64(o.extensions.prf.eval.first) } } },
+        },
+      }),
+    );
     return {
       id: url64(answer.rawId),
       user: answer.response.userHandle,
       secret: answer.getClientExtensionResults().prf?.results?.first,
     };
   },
+
+  /** Closes the question of the browser, because the person changed their mind. */
+  cancel: takeBack,
 
   /** Lets the password manager drop a passkey that opens nothing. */
   forget: (rpId, credentialId) =>
@@ -186,6 +215,7 @@ export function passkeys(device) {
 
   return {
     likely: () => device.likely().catch(() => false),
+    cancel: () => device.cancel?.(),
     phone: async () => Boolean(await device.phone?.().catch(() => false)),
 
     /** Makes a passkey and a wallet from it: { key, vault }. */
