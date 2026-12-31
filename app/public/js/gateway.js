@@ -391,7 +391,7 @@ export function createGateway({
 
   /** Every token that can be traded, the busiest first, from the block explorer. */
   async function tokenMarkets() {
-    if (!explorer) return { error: 'This server cannot list tokens.', code: 'unsupported' };
+    if (!explorer) return { error: 'Swaps are not available here. See Settings, Network.', code: 'unsupported' };
     if (Date.now() - (memory.markets?.at ?? 0) < 10_000) return { result: memory.markets.list };
     try {
       const { assets } = await look('/native/assets?kind=token&sort=volume&limit=100');
@@ -407,7 +407,7 @@ export function createGateway({
 
   async function tokenMarket([asset]) {
     if (!TXID.test(asset)) return { error: 'Bad request.' };
-    if (!explorer) return { error: 'This server cannot list tokens.', code: 'unsupported' };
+    if (!explorer) return { error: 'Swaps are not available here. See Settings, Network.', code: 'unsupported' };
     try {
       return { result: marketOf(await look(`/native/asset/${asset}`)) };
     } catch {

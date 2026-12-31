@@ -1,4 +1,6 @@
 // Ordinary addresses for every page, what the servers answer to them, and old addresses with a # in them.
+import { isAddress } from '../public/js/address.js';
+import { DONATE, tip } from '../public/js/donate.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
@@ -107,6 +109,19 @@ test('the page asks for all its files at once, and only for files that it needs'
     ...at('index.html').matchAll(/(?:modulepreload" href|script type="module" src)="\/js\/([\w-]+)\.js"/g),
   ];
   assert.deepEqual(asked.map((m) => m[1]).sort(), [...needed].sort());
+});
+
+test('a donation is never more than a tenth of what somebody has', () => {
+  assert.ok(isAddress(DONATE));
+  for (const [has, filled] of [
+    [5000, 50],
+    [500, 50],
+    [499, 15],
+    [60, 5],
+    [10, 1],
+    [9, 0],
+  ])
+    assert.equal(tip(has * 1e6), filled * 1e6);
 });
 
 test('whoever reads without JavaScript finds the same words as on the front page', () => {

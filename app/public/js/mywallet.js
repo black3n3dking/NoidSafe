@@ -21,6 +21,7 @@ import { keepTrying } from './again.js';
 import { myLists } from './lists.js';
 import { explorerLink, txDetails } from './explorer.js';
 import { believable } from './clock.js';
+import { DONATE, tip } from './donate.js';
 import { DOWNLOADS } from './downloads.js';
 import { FILE, paymentFile, readPaymentFile, readRequest, requestText } from './offline.js';
 import {
@@ -1842,7 +1843,7 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
     });
 
   /** Sends NOID or a token. `asset` is the token to start with, and `later` the note that is done once this is paid. */
-  function send(people, { scanned = null, asset = '', later = null } = {}) {
+  function send(people, { scanned = null, asset = '', later = null, title = 'Send' } = {}) {
     const net = app.net();
     const { active } = app.status();
     const problem = problemLine();
@@ -1956,10 +1957,11 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
 
     const first = () =>
       openDialog(
-        'Send',
+        title,
         [
           h('label', {}, 'To', to, named),
-          canScan() &&
+          scanned?.address !== DONATE &&
+            canScan() &&
             !app.demo() &&
             h(
               'div',
@@ -2122,6 +2124,13 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
         () => {},
       );
   }
+
+  /** The same page, filled in. The person can change everything, and nothing is sent before they have looked at it. */
+  const donate = (people) =>
+    send([...people, [DONATE, 'NoidSafe']], {
+      title: 'Donate',
+      scanned: { address: DONATE, amount: tip(app.status().balance) },
+    });
 
   /** Few people expect that a payment works without internet, so the wallet says it and shows how. */
   const offlineHelp = (people) =>
@@ -3025,6 +3034,7 @@ export function myWallet({ store, signer, gateway, askLists, app }) {
     picture,
     takePayment,
     send,
+    donate,
     haveText,
     walletCard,
     accountNow,

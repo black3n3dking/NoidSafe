@@ -347,6 +347,9 @@ main:focus-visible {
   min-width: 0;
   max-width: 100%;
 }
+.donate .icon {
+  color: var(--accent);
+}
 .chip,
 .menu > summary {
   display: flex;

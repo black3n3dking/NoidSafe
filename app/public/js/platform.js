@@ -432,6 +432,14 @@ const phoneGateway =
           }),
       })
     : others;
+/** What only a block explorer knows. The built-in node would refuse to answer, so it is not asked. */
+const LISTED = new Set(['tokenList', 'tokenNotes', 'tokenMarkets', 'tokenMarket', 'tradeResult']);
+const listed = async (method, params) => {
+  if (remote) return remote(method, params);
+  throw Object.assign(new Error('Not available with only your own node. See Settings, Network.'), {
+    code: 'unsupported',
+  });
+};
 /** Has nobody answered for a minute, although there is internet? */
 export const allDown = () => navigator.onLine && !!phoneGateway?.down?.();
 /** Has the phone's own node been started because of that? */
@@ -440,19 +448,21 @@ export const steppedIn = () => !!phoneGateway?.started?.();
 const network = !builtIn
   ? phoneGateway || remote
   : (method, params = []) =>
-      !remote
-        ? local(method, params)
-        : Object.hasOwn(HISTORY, method)
-          ? merged(method, params)
-          : caughtUp
-            ? either(
-                () => local(method, params),
-                () => remote(method, params),
-              )
-            : either(
-                () => remote(method, params),
-                () => local(method, params),
-              );
+      LISTED.has(method)
+        ? listed(method, params)
+        : !remote
+          ? local(method, params)
+          : Object.hasOwn(HISTORY, method)
+            ? merged(method, params)
+            : caughtUp
+              ? either(
+                  () => local(method, params),
+                  () => remote(method, params),
+                )
+              : either(
+                  () => remote(method, params),
+                  () => local(method, params),
+                );
 /** What an address received is a slow question that a node cannot answer. So the built-in node is not asked, and a late answer does not
  *  count as a server that is gone. */
 const asking = patient(network);

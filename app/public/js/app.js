@@ -43,6 +43,7 @@ import { appUpdates } from './updates.js';
 import { openUpdate } from './loading.js';
 import { VERSION } from './version.js';
 import { getPage } from './get.js';
+import { DONATE } from './donate.js';
 import { footer, helpPage, privacyPage } from './help.js';
 import { canScan } from './scan.js';
 import { appLink, readLink } from './links.js';
@@ -313,6 +314,7 @@ const book = () => store.read(`book.${mode}`, {});
 const paidTo = (r, address) => store.read(`funding.${r.network}.${r.id}`, []).some((f) => f.to === address);
 
 function nameOf(address, record = safe) {
+  if (address === DONATE) return 'NoidSafe';
   return (
     (mode === 'node' && status?.addresses.find((a) => a.address === address)?.name) ||
     store.ownNames(mode, record)[address] ||
@@ -326,7 +328,10 @@ function nameOf(address, record = safe) {
 
 /** Is the name shown for this address one the person on this device chose, or is it their own address? */
 const vouched = (address) =>
-  mode === 'demo' || !!store.ownNames(mode)[address] || !!status?.addresses.some((a) => a.address === address);
+  mode === 'demo' ||
+  address === DONATE ||
+  !!store.ownNames(mode)[address] ||
+  !!status?.addresses.some((a) => a.address === address);
 
 const nameNote = (address) =>
   vouched(address)
@@ -770,6 +775,14 @@ function topbar() {
   return h(
     'div',
     { class: 'pill' },
+    !safe &&
+      canDonate() &&
+      h(
+        'button',
+        { type: 'button', class: 'chip donate', onclick: () => mine.donate(knownPeople()) },
+        icon('heart'),
+        'Donate',
+      ),
     demo &&
       menu(
         [h('span', { class: 'net practice' }), h('span', { class: 'word' }, 'Demo')],
@@ -1943,6 +1956,7 @@ const howItWorks = () =>
   );
 
 /** Whom this wallet can pay by name. */
+const canDonate = () => mode !== 'demo' && !guest() && status && status.active !== DONATE;
 const knownPeople = () => Object.entries(store.ownNames(mode)).filter(([a]) => isAddress(a) && a !== status.active);
 
 /* ---------- accounts ---------- */

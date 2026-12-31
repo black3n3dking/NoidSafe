@@ -24,6 +24,7 @@ const FILES = [
     'contract',
     'currencies',
     'demo',
+    'donate',
     'downloads',
     'explorer',
     'find',

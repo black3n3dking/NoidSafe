@@ -10,7 +10,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 const PUBLIC = fileURLToPath(new URL('../public', import.meta.url));
 
 /** What platform.js offers in an app of this kind. */
-function offers({ lite = false, tauri = false, phone = null, agent = 'Windows' }) {
+function offers({ lite = false, tauri = false, phone = null, agent = 'Windows', ask = null }) {
   const folder = mkdtempSync(join(tmpdir(), 'noidsafe-kind-'));
   try {
     cpSync(join(PUBLIC, 'js'), join(folder, 'js'), { recursive: true });
@@ -22,10 +22,20 @@ function offers({ lite = false, tauri = false, phone = null, agent = 'Windows' }
       globalThis.localStorage = { getItem: (k) => kept.get(k) ?? null, setItem: (k, v) => kept.set(k, v), removeItem: (k) => kept.delete(k) };
       globalThis.location = { hostname: 'x', origin: 'https://x', href: 'https://x/', reload() {} };
       globalThis.setInterval = () => 0;
+      kept.set('noidsafe.server', '"https://server"');
+      globalThis.fetch = async (url, { body }) => ({ ok: true, status: 200, json: async () => JSON.parse(body).map(() => ({ result: 'from the server' })) });
       Object.defineProperty(globalThis, 'navigator', { value: { userAgent: '${agent}', onLine: true } });
-      if (${tauri}) globalThis.__TAURI__ = { core: { invoke: async () => ({}) } };
+      if (${tauri}) globalThis.__TAURI__ = { core: { invoke: async (name) =>
+        name === 'node_status' ? { synced: ${!!ask}, peers: 5 } :
+        name === 'rpc' ? [{ error: 'NoidSafe does not use that method.' }] : {} } };
       if (${phone !== null}) globalThis.NoidSafeApp = { hasNode: () => ${phone}, runNode() {}, ask() {} };
       const p = await import('${pathToFileURL(join(folder, 'js/platform.js'))}');
+      if (${!!ask}) {
+        await new Promise((r) => setTimeout(r, 50));
+        const answer = await p.gateway('${ask}', []).catch((e) => e.message);
+        console.log(JSON.stringify(answer));
+        process.exit(0);
+      }
       const said = { nodeStatus: !!p.nodeStatus, ownNode: p.ownNode?.get(), inside: !!p.insideNode, other: !!p.otherApp,
         page: !!p.updater?.page, install: !!p.updater?.install };
       console.log(JSON.stringify(said));
@@ -52,4 +62,10 @@ test('every kind of app offers its own ways to the blockchain', () => {
   );
   assert.deepEqual(offers({ phone: false }), { ...NONE, ownNode: '', other: true, install: true }, 'Android Lite');
   assert.deepEqual(offers({ phone: true }), { ...NONE, ownNode: '', inside: true, install: true }, 'Android with node');
+});
+
+test('a built-in node that has caught up is not asked what only the explorer knows', () => {
+  for (const ask of ['tokenList', 'tokenNotes', 'tokenMarkets', 'tokenMarket', 'tradeResult'])
+    assert.equal(offers({ tauri: true, ask }), 'from the server', ask);
+  assert.equal(offers({ tauri: true, ask: 'getTx' }), 'NoidSafe does not use that method.', 'the node leads');
 });

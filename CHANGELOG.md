@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.9.9 (31 December 2026)
+
+### Added
+
+- Donate, at the top of the page: a payment to NoidSafe that is already filled in. You can change it, and you look at it before it is sent.
+
+### Fixed
+
+- The Windows and Mac apps with a node ask the server for tokens and their prices, because a node does not know them.
+
 ## 2.9.8 (31 December 2026)
 
 ### Added
