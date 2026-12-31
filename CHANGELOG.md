@@ -1,5 +1,11 @@
 # Changelog
 
+## 3.0.1 (31 December 2026)
+
+### Changed
+
+- The website offers the 3.0.0 apps for Windows and Android.
+
 ## 3.0.0 (31 December 2026)
 
 ### Added
