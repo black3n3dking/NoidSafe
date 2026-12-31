@@ -49,6 +49,8 @@ const MOST_TOKENS = 100; // tokens received that are listed, so that nobody can 
 const MOST_NOTES = 100; // balances of a token spent at once
 const FEE_MOVES = 10_000; // the network fee of a swap may rise this much after somebody has looked at it
 const TRADE_BLOCKS = 10; // a swap happens within this many blocks, or not at all
+const LATE = 20; // blocks after its end until a swap that nobody can tell about is called unclear
+const FEES_LEFT = 20_000; // stays behind when all NOID is swapped, or nobody could pay for the way back
 const SLIP = 200n; // of 10,000: how much less than the quote a swap may bring
 const PURSE = 64; // coins remembered for them
 
@@ -59,6 +61,15 @@ export function tokenWorth(units, price) {
   const [n, noid, tokens] = [units, price.noid, price.tokens].map(BigInt);
   const worth = tokens ? (n * noid) / (price.pool ? tokens + n : tokens) : 0n;
   return worth <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(worth) : null;
+}
+
+/** The least a swap may bring: a little under `worst`, but never past the limit that somebody chose. `output` is expected, and
+ *  `impact` is how much worse that already is than the price of this moment. */
+export function leastOf(output, worst, impact, limit) {
+  const room = (BigInt(worst) * (10_000n - SLIP)) / 10_000n;
+  const kept = Math.min(1, (1 - limit) / (1 - Math.min(impact, 0.999999)));
+  const floor = (BigInt(output) * BigInt(Math.floor(kept * 1e9))) / 1_000_000_000n;
+  return String((floor > room ? floor : room) || 1n);
 }
 
 export const emptyBook = () => ({
@@ -117,6 +128,7 @@ export function walletTransport({
 
   const tip = async () => num((await gateway('getContractProtocol')).tip_height);
 
+  let lookedBack = 0; // when unclear swaps were last asked for
   const coinsOf = async (address) =>
     (await gateway('getSlotsByOwner', [address]))
       .filter((c) => !c.empty && !(c.slot_index === 0 && String(c.creation_id) === '0')) // that one only stands on cards, see introduce
@@ -170,6 +182,10 @@ export function walletTransport({
       throw new Error(
         'Your earlier payment is on its way after all. It is confirmed in about a minute. No need to send it again.',
       );
+    if (news.every((n) => n.swap))
+      throw new Error(
+        `Your earlier swap ${news.some((n) => n.sure) ? 'went' : 'may have gone'} through after all. Look at your balance before you swap again.`,
+      );
     throw new Error(
       `${news.some((n) => n.sure) ? 'Your earlier payment went through after all.' : 'An earlier payment may have gone through after all.'} ` +
         'Look at the activity, or ask the person you paid, before you send again.',
@@ -208,12 +224,10 @@ export function walletTransport({
 
     /** A block settles a swap in a transaction of its own, so no node knows it by its number. But once the coins behind it are gone,
      *  it went through, and after its last block it never can. The explorer only adds what it brought. */
-    const traded = async (p) => {
-      if (!gone(p)) return height > p.until + 2 ? { status: 'expired', height, final: true } : undefined;
-      const t = await gateway('tradeResult', [p.token.asset, p.txid]).catch(() => null);
+    const brought = async (p) => {
+      const t = await gateway('tradeResult', [p.token.asset, p.txid, p.since ?? p.height]).catch(() => null);
       const whole = (x) => /^\d{1,19}$/.test(x);
-      if (!t || ![t.spent, t.output].every(whole) || !Number.isSafeInteger(t.height) || t.height > height + 1)
-        return height > p.until + EPOCH ? { status: 'unsure', height } : null;
+      if (!t || ![t.spent, t.output].every(whole) || !Number.isSafeInteger(t.height)) return null;
       const { spent, output } = t;
       const block = /^[0-9a-f]{64}$/.test(t.block) ? t.block : null;
       if (BigInt(output) < BigInt(p.swap.minimum) || BigInt(spent) > BigInt(p.swap.gross)) return null; // the network never does that
@@ -224,6 +238,18 @@ export function walletTransport({
         fee: Math.min(num(t.fee), p.fee),
       };
     };
+    const traded = async (p) => {
+      const end = (gone(p) || height > p.until + 2) && (await brought(p));
+      if (end) return end;
+      if (gone(p)) return height > p.until + LATE ? { status: 'unsure', height } : null;
+      return height > p.until + 3 ? { status: 'expired', height, final: true } : undefined; // one server may be a little behind another
+    };
+    /** Swaps that ended unclear, because the explorer was away. It is asked again for a day. */
+    const unclear = before.activity
+      .filter((a) => a.swap && a.status === 'unsure' && a.address === address && now() - a.at < 86_400_000)
+      .slice(0, now() - lookedBack > 30_000 ? 5 : 0);
+    if (unclear.length) lookedBack = now();
+    const cleared = new Map(await Promise.all(unclear.map(async (a) => [a.txid, await brought(a)])));
 
     const waiting = new Set(); // seemed to fail, but the network has it and will put it in a block
     const took = new Map(); // did the network take it, as far as it said
@@ -288,6 +314,12 @@ export function walletTransport({
       x.known[address] = [...live];
       x.past = (x.past ?? []).filter((p) => now() - p.at < REMEMBER && !settledNow.some((q) => shares(p, q)));
       x.news ??= [];
+      for (const a of x.activity) {
+        const end = a.swap && a.status === 'unsure' && cleared.get(a.txid);
+        if (!end) continue;
+        Object.assign(a, end);
+        remember(x, a);
+      }
 
       const write = (p, r) => {
         x.activity = x.activity.filter((a) => a.txid !== p.txid || a.kind === 'received'); // it may have been called expired before
@@ -303,7 +335,10 @@ export function walletTransport({
           height: r.height,
           status: r.status,
           own: p.own,
+          ...(p.swap && { since: p.height }),
+          left: p.left,
         });
+        if (r.status === 'done') remember(x, x.activity[0]);
       };
 
       for (const p of [...x.pending]) {
@@ -324,7 +359,7 @@ export function walletTransport({
         if (last) x.pending.splice(x.pending.indexOf(p), 1);
         if (last && !['done', 'unsure'].includes(r.status) && !r.beaten && !p.token) x.past = [...x.past, p].slice(-20);
         if ((p.doubt && r.status === 'done') || r.status === 'unsure')
-          x.news.push({ about: p.safe ?? address, sure: r.status === 'done' });
+          x.news.push({ about: p.safe ?? address, sure: r.status === 'done', ...(p.swap && { swap: true }) });
         if (!last) p.doubt = true;
         if (r.status !== 'over' && (!p.call || p.token)) write(p, r);
       }
@@ -553,11 +588,18 @@ export function walletTransport({
   async function notesOf(asset) {
     const { address } = me();
     const [list, seen] = await Promise.all([
-      gateway('tokenList', [address]),
+      gateway('tokenList', [address]).catch((e) => {
+        if (!remembered(state(), address, asset).length) throw e;
+        return [];
+      }),
       gateway('tokenNotes', [address, asset]).catch(() => []),
     ]);
     const total = list.find((t) => t.asset === asset)?.units;
-    const named = total ? [{ units: total, unlock_height: '0' }, ...seen] : seen;
+    const named = [
+      ...(total ? [{ units: total, unlock_height: '0' }] : []),
+      ...remembered(state(), address, asset),
+      ...seen,
+    ];
     const notes = named.filter((n, i) => named.findIndex((m) => same(m, n)) === i).slice(0, 256);
     if (!notes.length) return [];
 
@@ -579,11 +621,30 @@ export function walletTransport({
   }
   const same = (a, b) => a.units === b.units && a.unlock_height === b.unlock_height;
 
-  /** The largest balances first, until there is enough. */
+  /** Balances of a token that a swap or transfer left here. The explorer only looks through the latest ones of everybody. */
+  function remember(x, a) {
+    const left = a.swap?.buy ? a.swap.output : a.swap ? BigInt(a.left ?? 0) - BigInt(a.swap.spent) : a.left;
+    if (!a.token || !left || BigInt(left) <= 0n) return;
+    const place = `${a.address} ${a.token.asset}`;
+    const list = [String(left), ...(x.notes?.[place] ?? [])];
+    x.notes = { ...x.notes, [place]: [...new Set(list)].slice(0, 60) };
+  }
+  const remembered = (s, address, asset) =>
+    [
+      ...(s.notes?.[`${address} ${asset}`] ?? []),
+      ...s.activity
+        .filter((a) => a.kind === 'received' && a.address === address && a.token?.asset === asset)
+        .map((a) => a.token.units),
+    ].map((units) => ({ units, unlock_height: '0' }));
+
+  /** The largest balances first, until there is enough. What is on its way already is left out. */
   function enough(all, units, height) {
     const notes = [];
+    const away = new Set(state().pending.flatMap((p) => (p.doubt ? [] : (p.notes ?? []))));
     let sum = 0n;
-    for (const n of all.sort((a, b) => (BigInt(b.units) > BigInt(a.units) ? 1 : -1))) {
+    for (const n of all
+      .filter((n) => !away.has(keyOf(n)))
+      .sort((a, b) => (BigInt(b.units) > BigInt(a.units) ? 1 : -1))) {
       if (sum >= BigInt(units) || notes.length === MOST_NOTES) break;
       if (num(n.unlock_height) > height) continue;
       notes.push(n);
@@ -645,6 +706,8 @@ export function walletTransport({
       fee,
       inputs: inputs.map(keyOf),
       own: rest > 0 ? [num(slots[2])] : [],
+      notes: notes.map(keyOf),
+      left: String(sum - BigInt(units)),
     });
     return { txid, fee_micronoid: fee, again: besides(state(), mine, inputs.map(keyOf)) };
   }
@@ -669,8 +732,9 @@ export function walletTransport({
   }
 
   /** Work out a swap between NOID and a token. `gross` is what is given and may be 'max' for NOID. Whoever tells us the price can be
-   *  wrong, but never cost more than this: the network swaps for at least `minimum`, or not at all. */
-  async function previewSwap(asset, buy, gross, least = null) {
+   *  wrong, but never cost more than this: the network swaps for at least `minimum`, or not at all. `limit` is how much worse than the
+   *  price of this moment it may get, 0.1 for 10%. */
+  async function previewSwap(asset, buy, gross, least = null, limit = 1) {
     const { address } = me();
     const [{ coins, height }, all, anchor, found] = await Promise.all([
       refresh(),
@@ -686,7 +750,7 @@ export function walletTransport({
     if (until < height + 2)
       throw Object.assign(new Error('The network needs a moment. Try again in a minute.'), { busy: true });
 
-    const { notes } = buy ? { notes: [] } : enough(all, gross, height);
+    const { notes, sum } = buy ? { notes: [], sum: 0n } : enough(all, gross, height);
     const mine = (p) => p.swap && p.from === address;
     const keys = sharedWith(mine, coins); // so that only one of the two can go through
     const others = coins.filter((c) => !keys.includes(c)).sort((a, b) => b.amount - a.amount);
@@ -695,10 +759,12 @@ export function walletTransport({
       num((await gateway('estimateFeeDetailed', [notes.length + count + 1, 4])).fee_micronoid),
     );
     const { inputs, fee } = chosen;
-    const given = buy ? chosen.amount : gross;
+    const given = !buy ? gross : gross === 'max' ? chosen.amount - FEES_LEFT : chosen.amount;
+    if (given <= 0) throw new Error('You do not have enough NOID for this and the network fee.');
 
     const q = await quote(found.market, buy, given);
-    const minimum = least ?? String((BigInt(q.output) * (10_000n - SLIP)) / 10_000n || 1n);
+    if (q.impact > limit) throw new Error('This is over your max slippage. Try less.');
+    const minimum = least ?? leastOf(q.output, q.output, q.impact, limit);
     if (BigInt(q.output) < BigInt(minimum)) throw new Error('The price moved. Go back and look again.');
 
     const request = {
@@ -727,6 +793,8 @@ export function walletTransport({
       amount: 0,
       fee,
       inputs: inputs.map(keyOf),
+      notes: notes.map(keyOf),
+      left: String(sum),
       own: [],
     });
     return {

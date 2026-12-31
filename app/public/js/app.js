@@ -202,6 +202,7 @@ const mine = myWallet({
     actAs: (address) => actAs(address),
     ensureOpen: () => ready(),
     nameOf: (a) => nameOf(a),
+    addContact: (a) => addContact(a),
     /** Who paid. A name that only came with somebody's safe code could be a stranger's idea, so then it is the address. */
     payerName: (a) => (vouched(a) || store.read(`funding.${mode}.${a}`, null) ? nameOf(a) : short(a)),
     nameNote: (a) => [!store.read(`funding.${mode}.${a}`, null) && nameNote(a), safeNote(a)], // a safe made here needs no doubt
@@ -1957,7 +1958,10 @@ const howItWorks = () =>
 
 /** Whom this wallet can pay by name. */
 const canDonate = () => mode !== 'demo' && !guest() && status && status.active !== DONATE;
-const knownPeople = () => Object.entries(store.ownNames(mode)).filter(([a]) => isAddress(a) && a !== status.active);
+/** NoidSafe itself is in everybody's address book. */
+const ourselves = () => (mode === 'demo' ? {} : { [DONATE]: 'NoidSafe' });
+const knownPeople = () =>
+  Object.entries({ ...store.ownNames(mode), ...ourselves() }).filter(([a]) => isAddress(a) && a !== status.active);
 
 /* ---------- accounts ---------- */
 async function accountsPage() {
@@ -3565,8 +3569,65 @@ function sendPage() {
 }
 
 /* ---------- address book ---------- */
+const saveBook = (all) => {
+  store.write(`book.${mode}`, all);
+  route();
+};
+
+/** `found` is an address that is known already, from a QR code or a payment, so that only the name is missing. */
+function editContact(address = '', name = '', found = '') {
+  const n = h('input', { value: name, maxlength: 40 });
+  const a = h('input', { value: address || found, placeholder: 'o1…', spellcheck: 'false', disabled: !!address });
+  const look = () =>
+    mine.scanAddress(
+      (seen) => editContact('', book()[seen] ?? n.value, seen),
+      () => editContact('', n.value, a.value),
+    );
+  const problem = h('p', { class: 'bad', role: 'alert' });
+
+  openDialog(
+    address ? 'Edit contact' : 'Add contact',
+    [
+      h('label', {}, 'Name', n),
+      h('label', {}, 'Address', a),
+      !address &&
+        !found &&
+        canScan() &&
+        h(
+          'div',
+          { class: 'buttons' },
+          h('button', { type: 'button', class: 'small', onclick: look }, icon('scan'), 'Scan QR code'),
+        ),
+      problem,
+    ],
+    button('Cancel', closeDialog),
+    action(
+      'Save',
+      async () => {
+        if (!n.value.trim()) throw new Error('Enter a name.');
+        const key = a.value.trim();
+        if (!isAddress(key)) throw new Error('Check the address. It should start with o1.');
+        if (canActAs(key)) throw new Error('This is your own account.');
+        closeDialog();
+        saveBook({ ...book(), [key]: n.value.trim() });
+      },
+      { kind: 'primary', problem },
+    ),
+  );
+  if (found && !n.value) n.focus();
+}
+
+/** For somebody who was paid, or who paid, and has no name here yet. */
+const addContact = (address) =>
+  isAddress(address) &&
+  mode === 'node' &&
+  !guest() &&
+  !vouched(address) &&
+  !store.read('safes', []).some((r) => r.id === address || paidTo(r, address)) &&
+  button('Add contact', () => editContact('', '', address), 'small');
+
 function bookPage() {
-  const entries = Object.entries({ ...(safe ? safe.names : store.ownNames(mode)), ...book() })
+  const entries = Object.entries({ ...(safe ? safe.names : { ...store.ownNames(mode), ...ourselves() }), ...book() })
     .filter(([a]) => isAddress(a) && (safe || !canActAs(a))) // one's own accounts have a page of their own
     .sort((a, b) => a[1].localeCompare(b[1]));
 
@@ -3583,33 +3644,6 @@ function bookPage() {
           : a === t.recovery
             ? 'Remaining funds go to'
             : 'Contact';
-  const save = (all) => {
-    store.write(`book.${mode}`, all);
-    route();
-  };
-
-  function edit(address = '', name = '') {
-    const n = h('input', { value: name, maxlength: 40 });
-    const a = h('input', { value: address, placeholder: 'o1…', spellcheck: 'false', disabled: !!address });
-    const problem = h('p', { class: 'bad', role: 'alert' });
-
-    openDialog(
-      address ? 'Edit contact' : 'Add contact',
-      [h('label', {}, 'Name', n), h('label', {}, 'Address', a), problem],
-      button('Cancel', closeDialog),
-      action(
-        'Save',
-        async () => {
-          if (!n.value.trim()) throw new Error('Enter a name.');
-          const key = a.value.trim();
-          if (!isAddress(key)) throw new Error('Check the address. It should start with o1.');
-          closeDialog();
-          save({ ...book(), [key]: n.value.trim() });
-        },
-        { kind: 'primary', problem },
-      ),
-    );
-  }
 
   return h(
     'div',
@@ -3622,7 +3656,7 @@ function bookPage() {
         'button',
         {
           type: 'button',
-          onclick: () => (guest() ? needWallet() : edit()),
+          onclick: () => (guest() ? needWallet() : editContact()),
         },
         icon('plus'),
         'Add contact',
@@ -3653,13 +3687,13 @@ function bookPage() {
                 'span',
                 { class: 'tools' },
                 copyButton(a),
-                iconButton('pen', `Edit ${n}`, () => (guest() ? needWallet() : edit(a, n))),
+                a !== DONATE && iconButton('pen', `Edit ${n}`, () => (guest() ? needWallet() : editContact(a, n))),
                 !guest() &&
                   Object.hasOwn(saved, a) &&
                   iconButton('trash', `Remove ${n}`, () => {
                     const rest = book();
                     delete rest[a];
-                    save(rest);
+                    saveBook(rest);
                   }),
               ),
             ),
@@ -4574,10 +4608,13 @@ const lastPrice = () => {
 };
 
 let askedDirectly = 0;
+let pricedAt = 0;
 async function followPrice() {
   setUnit(unitNow()); // it may have been changed in another tab
   setPrice(lastPrice());
+  if (Date.now() - pricedAt < 4.5 * 60_000) return; // the server asks for a new one every five minutes
   let p = await gateway('price').catch(() => null);
+  if (p) pricedAt = Date.now();
   // The price website often refuses servers, because many of them share an address. Then this device asks it.
   if (!nodeStatus && Date.now() - (p?.at ?? 0) > 15 * 60_000 && Date.now() - askedDirectly > 5 * 60_000) {
     askedDirectly = Date.now();
@@ -4785,13 +4822,17 @@ const alerts = browserAlerts({
 
 pullToRefresh(refreshable, refresh);
 
-// Look often while something is being confirmed, and less often otherwise.
+// Look often while something is being confirmed, and otherwise as often as there are new blocks, which is every half a minute.
 let beat = 0;
+let tries = 0;
+let nextTry = 0;
 let retrying = false;
 /** Tries again by itself while the page says there is no connection. One try at a time, because one can take long. */
 async function retry() {
   if (retrying || document.hidden || $('dialog').open || $('unlock').open) return;
   retrying = true;
+  // Slower each time, and not all devices at once, or a server that comes back would be overrun.
+  nextTry = Date.now() + Math.min(45_000, 6000 * 1.5 ** tries++) * (0.7 + Math.random() * 0.6);
   await route().catch(() => {});
   retrying = false;
 }
@@ -4809,14 +4850,19 @@ function tellOutage() {
 }
 setInterval(() => {
   tellOutage();
-  if ($('main').querySelector('.connecting')) return ++beat % 2 === 0 ? retry() : undefined;
-  if (++beat % 4 === 0 || (safe && confirming()) || (!away() && onTheWay())) follow();
+  if ($('main').querySelector('.connecting')) return Date.now() >= nextTry ? retry() : undefined;
+  tries = 0;
+  const moving = (safe && confirming()) || (!away() && onTheWay());
+  if (++beat % (moving ? 2 : 10) === 0) follow();
 }, 3000);
 // The line above the page follows the internet at once, not with the next question.
 window.addEventListener('offline', () => {
   if (mode === 'node' && status) setStale({ at: store.read('last.node', null)?.at, offline: true });
 });
-window.addEventListener('online', () => stale && setStale({ ...stale, offline: false }));
+window.addEventListener('online', () => {
+  tries = nextTry = 0;
+  if (stale) setStale({ ...stale, offline: false });
+});
 window.addEventListener('online', followPrice);
 for (const event of ['online', 'focus'])
   window.addEventListener(event, () => {

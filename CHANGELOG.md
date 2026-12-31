@@ -1,5 +1,28 @@
 # Changelog
 
+## 3.0.0 (31 December 2026)
+
+### Added
+
+- Add contact, right after a payment to a new address and next to every payment with one. Only the name is missing.
+- Scan the QR code of somebody to add them to your address book. NoidSafe itself is in it from the start.
+
+### Fixed
+
+- Cancelling while the browser waits for a passkey no longer blocks the next try.
+- A swap that nobody can tell about for a while is called unclear after about 15 minutes, not after more than an hour. It is cleared up once the block explorer answers again.
+- A swap whose price ran away ends after about 6 minutes, and the money is free again.
+- The wallet remembers the token balances that its own swaps left, so they can be swapped again at once.
+- From one token to another: cancelling before the second swap tells you that you have the NOID, and offers to go on.
+
+### Changed
+
+- You choose the max slippage of a swap: 1%, 3%, 5% or 10%. Above it the swap cannot go on, and the network keeps to it as well. It starts at 1%.
+- The list of tokens to swap starts with those that were traded much, and on many days, in the last 30 days. Each one shows how much that was.
+- Swap starts with NOIDSAFE, the token of NoidSafe. Any other token is one tap away.
+- An open app asks the server about three times less, and the server asks the network about seven times less. After an outage not all devices come back at the same moment.
+- Swapping all NOID leaves 0.02 NOID behind, for the network fee of the way back.
+
 ## 2.9.9 (31 December 2026)
 
 ### Added

@@ -105,10 +105,26 @@ export function worker(
         .then((r) => r?.json())
         .catch(() => null));
     if (kept?.at > (memory.price?.at ?? 0)) memory.price = kept;
+    // And what was traded in a month, which takes many questions to find out.
+    const ranks = calls.some((c) => c?.method === 'tokenMarkets') && globalThis.caches?.default;
+    const board = `${new URL(request.url).origin}/last-months`;
+    const before = memory.months?.at ?? 0;
+    if (ranks && Date.now() - before > 3_600_000) {
+      const known = await ranks
+        .match(board)
+        .then((r) => r?.json())
+        .catch(() => null);
+      if (known?.at > before) memory.months = known;
+    }
+    const had = memory.months?.at ?? 0;
     const answers = await Promise.all(calls.map((c) => call(c, who)));
     if (shelf && memory.price && memory.price.at > (kept?.at ?? 0))
       await shelf
         .put(place, new Response(JSON.stringify(memory.price), { headers: { 'cache-control': 'max-age=86400' } }))
+        .catch(() => {});
+    if (ranks && memory.months?.at > had)
+      await ranks
+        .put(board, new Response(JSON.stringify(memory.months), { headers: { 'cache-control': 'max-age=86400' } }))
         .catch(() => {});
     return answers;
   }

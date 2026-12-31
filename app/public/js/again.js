@@ -1,7 +1,8 @@
 // Nothing gives up because the network is away. It is tried again until it works, or until the person has gone on to something else.
 const LONGEST = 15_000; // milliseconds between two tries
 
-/** Waits a little longer each time, but no longer than until the internet is back. */
+/** Waits a little longer each time, but no longer than until the internet is back. Not all devices at the same moment, or a server
+ *  that comes back would be overrun. */
 const comeback = (n) =>
   new Promise((yes) => {
     const done = () => {
@@ -9,7 +10,7 @@ const comeback = (n) =>
       globalThis.removeEventListener?.('online', done);
       yes();
     };
-    const timer = setTimeout(done, Math.min(LONGEST, 1000 * 2 ** n));
+    const timer = setTimeout(done, Math.min(LONGEST, 1000 * 2 ** n) * (0.7 + Math.random() * 0.6));
     globalThis.addEventListener?.('online', done);
   });
 
