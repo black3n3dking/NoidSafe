@@ -1,5 +1,11 @@
 # Changelog
 
+## 3.0.3 (1 January 2027)
+
+### Security
+
+- `zbus` is updated to 5.19.3 (RUSTSEC-2026-0752). Only a Linux build would use it. The apps for Windows, Mac and Android do not contain it.
+
 ## 3.0.2 (1 January 2027)
 
 ### Added
