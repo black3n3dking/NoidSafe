@@ -54,7 +54,18 @@ import { askPrice } from './gateway.js';
 import { elsewhere, inApp, isFront, noteWallet } from './place.js';
 import { explorerLink, txDetails } from './explorer.js';
 import { buildTransactions, spreadsheet } from './history.js';
-import { Store, paidIn, readSafe, sameFirst, settled, readShareCode, shareCode, validateRecord } from './store.js';
+import {
+  Store,
+  hasEnded,
+  isOver,
+  paidIn,
+  readSafe,
+  sameFirst,
+  settled,
+  readShareCode,
+  shareCode,
+  validateRecord,
+} from './store.js';
 import {
   BLOCK_SECONDS,
   DAY_BLOCKS,
@@ -376,7 +387,7 @@ const person = (address, sub, record) =>
   );
 
 const isBeneficiary = () => status.active === safe.terms.beneficiary;
-const ended = () => status.height + 1 >= safe.terms.endHeight;
+const ended = () => hasEnded(safe.terms, status.height);
 
 async function actAs(address) {
   const own = status.addresses.find((a) => a.address === address);
@@ -850,6 +861,7 @@ function safePicker() {
         store.list(mode).length > 5 && safeSearch(),
         store
           .list(mode)
+          .filter((r) => r.id === safe.id || !isOver(r, store.read(`last.${r.id}`, null), status.height))
           .map((r) =>
             h(
               'a',
@@ -960,7 +972,7 @@ function draw(content) {
           'header',
           { class: 'top' },
           inSafe
-            ? [h('a', { class: 'home only-small', href: '/', 'aria-label': 'All safes' }, logo(32)), safePicker()]
+            ? [h('a', { class: 'button to-wallet', href: '/' }, icon('left'), 'Wallet'), safePicker()]
             : h('a', { class: 'home only-small', href: '/' }, logo(32), 'NoidSafe'),
           (status || guest()) && topbar(),
         ),
@@ -1060,7 +1072,8 @@ function recall(id) {
   const { accounts, active } = mine.book.read();
   if (!last || last.status.active !== ((!guest() && accounts[active]?.address) || null) || (record && !seen))
     return null;
-  if (seen?.place === 'lost') seen.place = 'settling'; // only a fresh answer may say so
+  // Only a fresh answer may say so. An ended safe is not searched for, so nothing flickers there.
+  if (seen?.place === 'lost' && !isOver(record, seen, last.status.height)) seen.place = 'settling';
   return { at: last.at, status: last.status, record, view: seen && { ...seen, built: buildSafe(record.terms) } };
 }
 
@@ -1973,6 +1986,8 @@ async function accountsPage() {
   const named = demo || guest() ? [] : mine.lists.waiting();
   const shared = named.length > 3 ? [] : named;
   // Safes appear at once and fill in as they are read.
+  const current = h('section', { class: 'card flush' });
+  const finished = h('section', { class: 'card flush' });
   const lines = list.map((r) => {
     const last = demo ? null : store.read(`last.${r.id}`, null);
     const total = h('strong', { class: 'num' }, last ? dollarsFirst(last.total) : '…');
@@ -1980,7 +1995,13 @@ async function accountsPage() {
 
     const mark = (v) => {
       const count = v.queue.filter((t) => t.coin.signer === status.active).length;
-      if (v.place === 'lost') total.textContent = 'Not synced';
+      const over = isOver(r, v, status.height);
+      if (over !== finished.contains(line)) {
+        (over ? finished : current).append(line);
+        arrange();
+      }
+      if (over) total.textContent = v.place === 'lost' ? 'No money found' : 'Closed';
+      else if (v.place === 'lost') total.textContent = 'Not synced';
       else if (v.place === 'failed') total.textContent = 'Failed';
       else if (v.place === 'arriving' && !v.total) total.textContent = 'Pending';
       else total.replaceChildren(dollarsFirst(v.total));
@@ -2001,7 +2022,7 @@ async function accountsPage() {
         if (last) mark(last);
         else total.textContent = 'Unavailable';
       });
-    return h(
+    const line = h(
       'a',
       { class: 'line account', href: `/${at(r.id)}` },
       h(
@@ -2015,7 +2036,40 @@ async function accountsPage() {
       total,
       icon('right'),
     );
+    const over = isOver(r, last, status.height);
+    (over ? finished : current).append(line);
+    if (over) mark(last);
+    return line;
   });
+
+  const noSafes = card(
+    null,
+    null,
+    empty(
+      'wallet',
+      'No safes yet',
+      h(
+        'div',
+        { class: 'buttons' },
+        demo
+          ? action('Create demo safe', sampleSafe, { kind: 'primary', busy: 'Setting up…' })
+          : h('a', { class: 'button', href: '/new' }, 'Create safe'),
+        button('Add existing safe', importDialog),
+      ),
+    ),
+  );
+  const count = h('span');
+  const past = h('details', { class: 'more' }, h('summary', {}, count), finished);
+  /** Ended safes wait folded below the others, so that nothing is in the way and nothing is gone either. */
+  function arrange() {
+    const open = current.childElementCount;
+    const done = finished.childElementCount;
+    current.hidden = !open;
+    past.hidden = !done;
+    count.textContent = `Ended safes (${done})`;
+    noSafes.hidden = open + done + shared.length > 0;
+  }
+  arrange();
 
   const main = h(
     'div',
@@ -2049,25 +2103,9 @@ async function accountsPage() {
         ),
       ),
     ),
-    lines.length
-      ? h('section', { class: 'card flush' }, lines)
-      : !shared.length &&
-          card(
-            null,
-            null,
-            empty(
-              'wallet',
-              'No safes yet',
-              h(
-                'div',
-                { class: 'buttons' },
-                demo
-                  ? action('Create demo safe', sampleSafe, { kind: 'primary', busy: 'Setting up…' })
-                  : h('a', { class: 'button', href: '/new' }, 'Create safe'),
-                button('Add existing safe', importDialog),
-              ),
-            ),
-          ),
+    current,
+    noSafes,
+    past,
   );
 
   const side = (!demo && !guest() && mine.activityCard()) || (!lines.length && howItWorks());
@@ -2414,7 +2452,7 @@ const lost = () => view.place === 'lost';
 
 function lookFor(record, bar, note) {
   if (searches.get(record.id)?.running) return;
-  const s = { running: true, share: 0 };
+  const s = { running: true, share: 0, nothing: false };
   searches.set(record.id, s);
 
   const show = () => {
@@ -2441,6 +2479,7 @@ function lookFor(record, bar, note) {
       for (const state of added) store.addState(kept, state);
       store.swept.delete(record.id); // look at all of them now
       if (added.length) toast(`${record.name}: found on the blockchain.`);
+      s.nothing = !states.length;
       s.text = states.length ? 'Done. Everything is shown.' : 'Nothing found. New safe? Try again in a minute.';
     } catch (e) {
       s.text = explain(e);
@@ -2451,8 +2490,28 @@ function lookFor(record, bar, note) {
   })();
 }
 
+/** Ended, and there is nothing to collect as far as this device can tell. Only what is known for sure is said. */
+const overCard = () =>
+  h(
+    'section',
+    { class: 'card stack' },
+    h('h2', {}, 'This safe has ended'),
+    h(
+      'p',
+      {},
+      view.place === 'closed'
+        ? 'All its money was collected.'
+        : view.place === 'empty'
+          ? 'Nothing was ever paid in.'
+          : 'No money found. Expected some? Enter its latest safe code.',
+    ),
+    lost() && h('div', { class: 'buttons' }, button('Enter safe code', importDialog)),
+  );
+
 function lostCard() {
   if (!lost()) return null;
+  // With its own node the app looks once whether something is left. Without one, an ended safe is most likely just finished.
+  if (isOver(safe, view, status.height) && (!canSearch() || searches.get(safe.id)?.nothing)) return null;
   if (!canSearch())
     return h(
       'section',
@@ -2478,8 +2537,8 @@ function lostCard() {
   const box = h(
     'section',
     { class: 'card hand-over stack' },
-    h('h2', {}, 'Syncing safe'),
-    h('p', {}, 'Your money is safe. Looking it up…'),
+    h('h2', {}, ended() ? 'This safe has ended' : 'Syncing safe'),
+    h('p', {}, ended() ? 'Checking if money is left…' : 'Your money is safe. Looking it up…'),
     h('div', { class: 'meter' }, bar),
     note,
     again,
@@ -2597,6 +2656,9 @@ const mostFrom = (coin, guarded) =>
 function overview() {
   if (view.place === 'failed') return failedCard();
 
+  const searching = lostCard();
+  const over = isOver(safe, view, status.height);
+
   const t = safe.terms;
   const coin = view.coins[0];
   const left = ended() ? 0 : availableNow();
@@ -2617,9 +2679,10 @@ function overview() {
       confirmingNote(),
       attentionLine(),
       watchNote(),
-      lostCard(),
-      ended() && !lost() && collectCard(),
+      searching,
+      over ? !searching && overCard() : ended() && (!lost() || view.queue.length > 0) && collectCard(),
       !lost() &&
+        !over &&
         h(
           'div',
           { class: 'widgets' },

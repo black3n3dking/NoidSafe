@@ -334,9 +334,16 @@ export function readShareCode(code) {
 
 /** Where a safe's money is. A coin that cannot be seen is rarely lost: it may still be on its way in, or a block may have arrived between two questions.
  *  here: visible (or collected). arriving: sent, not in a block yet. failed: never went in. settling: gone for a moment. lost: moved on without this device.
- *  empty: made to be filled later, and nothing has come in yet. */
+ *  empty: made to be filled later, and nothing has come in yet. closed: ended, and everything in it was collected. */
 const ARRIVE = 20;
 const SETTLE = 3; // blocks
+
+/** From here on the rules allow nothing but collecting what is left. */
+export const hasEnded = (terms, height) => height + 1 >= terms.endHeight;
+
+/** Ended, and no money in it as far as this device can tell. Such a safe no longer stands among the others. */
+export const isOver = (record, view, height) =>
+  hasEnded(record.terms, height) && ['closed', 'lost', 'empty'].includes(view?.place) && !view.requests?.length;
 
 export function placeOf(store, record, view, height, book = {}) {
   const key = `place.${record.id}`;
@@ -344,15 +351,23 @@ export function placeOf(store, record, view, height, book = {}) {
 
   if (!view.total && !known.seen && record.goal && !record.states.length && !paidIn(store, record, book).length)
     return 'empty';
-  if (record.network !== 'node' || view.history.some((t) => t.kind === 'collect')) return 'here';
   // Anybody can send a speck to a safe. Real money of a safe is never less than its fee ceiling, which the contract keeps back.
-  if (view.coins.some((c) => c.amount >= record.terms.maxFee)) {
-    if (!known.seen || known.missing != null) store.write(key, { seen: true });
+  const real = view.coins.some((c) => c.amount >= record.terms.maxFee);
+  const over = hasEnded(record.terms, height);
+  const nothing = over && !real && !view.requests?.length;
+  const collected = view.history.some((t) => t.kind === 'collect');
+  if (nothing && collected) return 'closed';
+  if (record.network !== 'node' || collected) return 'here';
+  if (real) {
+    if (!known.seen || known.missing != null || (over && !known.over))
+      store.write(key, { seen: true, ...(over && { over }) });
     return 'here';
   }
   if (known.seen) {
-    if (known.missing == null || known.missing > height) store.write(key, { seen: true, missing: height });
-    return height < (known.missing ?? height) + SETTLE ? 'settling' : 'lost';
+    if (known.missing == null || known.missing > height) store.write(key, { ...known, missing: height });
+    if (height < (known.missing ?? height) + SETTLE) return 'settling';
+    // After the end the rules allow nothing but collecting. So money that was still seen then and is gone now was collected.
+    return nothing && known.over ? 'closed' : 'lost';
   }
   const [paid] = paidIn(store, record, book);
   if (!paid) return !record.states.length && height < record.terms.start + ARRIVE ? 'arriving' : 'lost'; // a code shared right after creating

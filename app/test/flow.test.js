@@ -7,7 +7,7 @@ import { browserAlerts } from '../public/js/alerts.js';
 import { contactsFile, readContacts } from '../public/js/contacts.js';
 import { demoTransport, newDemoState } from '../public/js/demo.js';
 import { Network, nodeTransport } from '../public/js/network.js';
-import { Store, settled, readSafe, readShareCode, shareCode, validateRecord } from '../public/js/store.js';
+import { Store, settled, readSafe, readShareCode, shareCode, validateRecord, isOver } from '../public/js/store.js';
 import { DAY_BLOCKS, NO_CAP, NOID, buildSafe } from '../public/js/safe.js';
 import { createServer } from '../server.js';
 
@@ -423,6 +423,72 @@ test('a new safe opens at once and is never called lost while its money is on it
   assert.equal(at(none, 1006).place, 'settling');
   assert.equal(at(none, 1009).place, 'lost');
   assert.equal(at({ ...none, history: [{ kind: 'collect' }] }, 1010).place, 'here');
+});
+
+test('an ended safe is closed once its money was collected, and never while some is left', () => {
+  const me = JSON.stringify(JSON.parse(readFileSync(new URL('./vectors.json', import.meta.url)))).match(
+    /o1[a-z0-9]{50,}/,
+  )[0];
+  const end = 10_520_200;
+  const record = validateRecord({
+    name: 'Mine',
+    network: 'node',
+    states: [],
+    terms: {
+      beneficiary: me,
+      recovery: me,
+      signers: [],
+      start: 1000,
+      period: 86_400,
+      endHeight: end,
+      limit: 590_000,
+      maxFee: 100_000,
+      maxRequest: 590_000,
+      rules: 2,
+    },
+  });
+  const device = () => {
+    const kept = new Map();
+    const store = new Store({ getItem: (k) => kept.get(k) ?? null, setItem: (k, v) => kept.set(k, v) });
+    return (view, height) => {
+      const seen = settled(store, record, view, height);
+      return [seen.place, isOver(record, seen, height)];
+    };
+  };
+  const none = { coins: [], total: 0, requests: [], queue: [], history: [] };
+  const full = { ...none, coins: [{ amount: 72e6 }], total: 72e6 };
+  const collected = { ...none, history: [{ kind: 'collect' }] };
+
+  // Seen after the end and gone now: the rules allow nothing else than that it was collected, wherever that was done.
+  let at = device();
+  assert.deepEqual(at(full, end - 10), ['here', false]);
+  assert.deepEqual(at(full, end), ['here', false], 'ended, and the money still waits');
+  assert.deepEqual(at(none, end + 5), ['settling', false], 'one missing answer proves nothing');
+  assert.deepEqual(at(none, end + 9), ['closed', true]);
+  assert.deepEqual(at(full, end + 10), ['here', false], 'a wrong answer hides nothing for good');
+
+  // Last seen before the end: a payment may have moved the money on, so this device says only that it found none.
+  at = device();
+  at(full, end - 10);
+  at(none, end - 9);
+  assert.deepEqual(at(none, end - 2), ['lost', false], 'not ended yet');
+  assert.deepEqual(at(none, end), ['lost', true]);
+
+  // Collected with this wallet.
+  at = device();
+  assert.deepEqual(at(collected, end), ['closed', true]);
+  assert.deepEqual(
+    at({ ...full, ...{ history: collected.history } }, end),
+    ['here', false],
+    'a second deposit is left',
+  );
+
+  // A request above the limit still holds money that can be collected.
+  at = device();
+  at(full, end);
+  const asked = { ...none, requests: [{ amount: 5e6 }] };
+  at(asked, end + 1);
+  assert.deepEqual(at(asked, end + 9), ['lost', false]);
 });
 
 test('the history opens in a spreadsheet, and a name cannot run as a formula', async () => {

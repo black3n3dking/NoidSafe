@@ -1,5 +1,16 @@
 # Changelog
 
+## 3.0.2 (1 January 2027)
+
+### Added
+
+- Inside a safe, a button at the top leads back to your wallet.
+
+### Fixed
+
+- A safe that has ended no longer says “Not synced”. Once its money was collected it is closed, and waits folded under “Ended safes”.
+- Requests that were still open when a safe ended can be collected even if nothing else is left in it.
+
 ## 3.0.1 (31 December 2026)
 
 ### Changed

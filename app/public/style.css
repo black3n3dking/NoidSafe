@@ -180,6 +180,13 @@ main:focus-visible {
 .top .pill:last-child {
   margin-left: auto;
 }
+.top > .to-wallet {
+  flex: none;
+  padding-left: 0.625rem;
+}
+.more > .card {
+  margin-top: 0.625rem;
+}
 #sidebar {
   position: sticky;
   top: 0;
