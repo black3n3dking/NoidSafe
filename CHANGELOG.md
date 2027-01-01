@@ -1,5 +1,11 @@
 # Changelog
 
+## 3.0.4 (1 January 2027)
+
+### Changed
+
+- The website offers the 3.0.2 apps for Windows and Android.
+
 ## 3.0.3 (1 January 2027)
 
 ### Security
